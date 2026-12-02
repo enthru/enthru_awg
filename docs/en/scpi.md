@@ -39,7 +39,7 @@ def q(cmd):
     f.write(cmd.encode() + b"\n"); f.flush()
     return f.readline().decode().strip()
 
-print(q("*IDN?"))                     # enthru,AWG1,0,3.10
+print(q("*IDN?"))                     # enthru,AWG1,0,3.11
 q("*RST;:FREQ 7.1 MHz;:POW -20;:OUTP ON;*OPC?")
 q("FREQ:STAR 1kHz;STOP 10MHz;:SWE:SPAC LOG;TIME 2;STAT ON;*OPC?")
 print(q("SYST:ERR?"))                 # 0,"No error"
@@ -142,6 +142,17 @@ current frequency becomes the center. Parameters can be set in advance.
 | `[SOURce:]TWOTone:SPACing` | spacing, Hz |
 | `[SOURce:]TWOTone:BALance` | tone 2 relative to tone 1, −60…60 dB |
 | `[SOURce:]TWOTone:PHASe` | tone 2 phase, ° |
+
+## Inv-sinc
+
+Compensation of the DAC sin(x)/x droop (bitstream v3.11+ required). The level
+(`POW`) includes the loss: with inv-sinc on it cannot exceed `ISIN:LOSS?`.
+
+| Command | Values |
+|---|---|
+| `[SOURce:]ISINc[:STATe]` | `ON`/`OFF` |
+| `[SOURce:]ISINc:FMAX` | top of the corrected band, 6.1…55.3 MHz (default 49.152 MHz) |
+| `[SOURce:]ISINc:LOSS?` | level loss, dB (0 — off) |
 
 ## Multitone
 

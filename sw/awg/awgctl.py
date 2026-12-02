@@ -15,6 +15,7 @@
   sudo ./awgctl.py set burst=ncyc bst_cycles=5 trig_src=timer trig_period=1e-3 sync_src=burst
   sudo ./awgctl.py att 10.5                аттенюатор PE4302, дБ
   sudo ./awgctl.py set level=-23.7         итоговый уровень: аттенюатор + ЦАП
+  sudo ./awgctl.py set invsinc=1 invsinc_fmax=49e6   inv-sinc: ровная АЧХ до 49 МГц
   sudo ./awgctl.py on | off | reset | trig | burst | stop | clock
       (trig — запуск свипа SWP_TRIG, burst — общий триггер, stop — стоп пачки)
 
@@ -47,6 +48,7 @@ DOC_EN = """Command-line control of the AWG.
   sudo ./awgctl.py set burst=ncyc bst_cycles=5 trig_src=timer trig_period=1e-3 sync_src=burst
   sudo ./awgctl.py att 10.5                PE4302 attenuator, dB
   sudo ./awgctl.py set level=-23.7         total level: attenuator + DAC
+  sudo ./awgctl.py set invsinc=1 invsinc_fmax=49e6   inv-sinc: flat response up to 49 MHz
   sudo ./awgctl.py on | off | reset | trig | burst | stop | clock
       (trig — sweep start SWP_TRIG, burst — common trigger, stop — stop burst)
 
@@ -93,6 +95,8 @@ def show(st):
         for k in ("tt_center", "tt_spacing", "tt_balance", "tt_phase", "tt_f1", "tt_f2",
                   "tt_imd3", "tt_level1", "tt_level2", "tt_pep"):
             print("%-14s %s" % (k, st[k]))
+    if st.get("invsinc"):
+        print("%-14s on, up to %.4g MHz, level %.2f dB" % ("invsinc", st["invsinc_fmax"] / 1e6, st["invsinc_loss"]))
     if st["wave"] == "multitone":
         print("%-14s %s (%s, +%.2f dB)" % ("mt_norm", st["mt_norm"], st["mt_norm_used"], st["mt_gain"]))
         for n, (t, lv) in enumerate(zip(st["mt_tones"], st["mt_levels"]), 1):
@@ -186,7 +190,7 @@ def conv(k, v):
         if len(p) > 4:
             c["level"] = float(p[4])
         return c
-    if k in ("am_dsbsc", "bandlimit", "swp_single", "sync_inv", "level_auto"):
+    if k in ("am_dsbsc", "bandlimit", "swp_single", "sync_inv", "level_auto", "invsinc"):
         return v.lower() in ("1", "true", "on", "yes")
     if k == "bst_cycles":
         return int(v)

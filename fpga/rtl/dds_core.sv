@@ -39,6 +39,7 @@ module dds_core (
     input  logic signed [15:0] arb_i,        // WAVE_ARB: отсчёт (I) из arb_engine
     input  logic signed [15:0] arb_q_i,      // WAVE_ARB, I/Q: Q
     input  logic               arb_iq_i,     // 1 — y = I·cos(ф) - Q·sin(ф), ф — фаза несущей
+    input  logic [8:0][17:0]   invs_c_i,     // inv-sinc: коэффициенты Q2.16 (δ — без коррекции)
     output logic               bst_run_o,    // пачка идёт (с аккумулятора)
     output logic               cyc_o,        // импульс: переход фазы несущей через 0
     output logic               ph_msb_o,     // старший бит фазы (меандр на частоте несущей)
@@ -268,13 +269,18 @@ module dds_core (
         else                          y_am <= 16'(pa >>> 15);
     end
 
+    // --- inv-sinc: КИХ 17 отводов (после сброса — δ, y = x) --------------------
+    logic signed [15:0] y_is;
+    logic               is_clip;
+    invsinc_fir u_is (.clk, .x_i(y_am), .c_i(invs_c_i), .y_o(y_is), .clip_o(is_clip));
+
     // --- амплитуда, смещение, насыщение -------------------------------------
     logic signed [31:0] prod;
     logic signed [17:0] s;
     logic signed [15:0] sat;
     logic               clip;
     always_ff @(posedge clk) begin
-        prod <= y_am * ampl_i;
+        prod <= y_is * ampl_i;
         s    <= 18'(prod >>> 15) + 18'(offs_i);
         if (s > 18'sd32767) begin
             sat <= 16'sd32767;  clip <= 1'b1;
@@ -284,7 +290,7 @@ module dds_core (
             sat <= 16'(s);      clip <= 1'b0;
         end
         sample_o <= enable_i ? sat[15:2] : 14'sd0;
-        clip_o   <= enable_i & clip;
+        clip_o   <= enable_i & (clip | is_clip);
     end
 
 endmodule

@@ -12,6 +12,8 @@ import struct
 import threading
 import time
 
+import invsinc
+
 BASE = 0x4000_0000
 SIZE = 0x1_0000
 
@@ -92,6 +94,14 @@ TT_DEFAULTS = {"tt_center": 10e6, "tt_spacing": 10e3, "tt_balance": 0.0, "tt_pha
 # слишком длинный — как sum). После смены тонов фазы всех тонов сбрасываются.
 R_MT = 0x100
 MT_N = 8
+
+# Inv-sinc (битстрим v3.11+): КИХ 17 отводов после AM, до AMPL — компенсация
+# спада ЦАП sinc(f/fs) до invsinc_fmax (коэффициенты — invsinc.py). Уровень
+# при этом ниже на invsinc_loss дБ на всех частотах (пик усиления фильтра = 1).
+# Коэффициенты: INVS_CADDR — номер (0..8), INVS_CDATA — запись Q2.16 с
+# автоинкрементом, действуют по APPLY. После сброса — δ (без коррекции).
+R_INVS_CADDR, R_INVS_CDATA = 0xF0, 0xF4
+INVS_DEFAULTS = {"invsinc": False, "invsinc_fmax": 49.152e6}
 MT_NORMS = ["sum", "peak"]
 MT_PHASES = ["zero", "schroeder", "random"]
 MT_LEVEL_MIN = -80.0
@@ -140,7 +150,7 @@ class _SimRegs:
     """Модель регистров для отладки без платы (поведение как у awg_regs)."""
 
     def __init__(self):
-        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_000A,
+        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_000B,
                   R_ARB_STEP: 0x8000_0000, R_ARB_CADDR: 0, R_ARB_CTRL: 0, R_ARB_BASE: ARB_BUF_BASE, R_ARB_LEN: 64, R_ARB_STAT: 0, R_ARB_POS: 0, R_ATT: 0, R_BST_NCYC: 1, R_TRG_PERIOD: 122880,
                   R_BST_CTRL: 0, R_TRG_CTRL: 0, R_TRG_DELAY: 0, R_SYNC_CTRL: 0, R_TRG_STAT: 0,
                   R_TT_FTW: 0, R_TT_FTW + 4: 0, R_TT_POFF: 0, R_TT_AMP: 0x4000_4000, R_MOD_FTW_HI: 0, R_CTRL: 0,
@@ -151,12 +161,18 @@ class _SimRegs:
         for k in range(MT_N):
             for j in range(4):
                 self.r[R_MT + 16 * k + 4 * j] = 0x4000 if j == 3 and k < 2 else 0
+        self.invs = [0] * 8 + [0x10000]
+        self.r[R_INVS_CADDR] = 0
         self.t0 = time.monotonic()
 
     _TT_ALIAS = {R_TT_FTW: R_MT + 0x10, R_TT_FTW + 4: R_MT + 0x14, R_TT_POFF: R_MT + 0x18}
 
     def read(self, off):
         off = self._TT_ALIAS.get(off, off)
+        if off == R_INVS_CDATA:
+            a = self.r[R_INVS_CADDR]
+            v = self.invs[a] if a < 9 else 0
+            return v | 0xFFFC_0000 if v & 0x20000 else v
         if off == R_TT_AMP:
             return (self.r[R_MT + 0x1C] & 0xFFFF) << 16 | self.r[R_MT + 0x0C] & 0xFFFF
         if R_MT <= off < R_MT + 16 * MT_N and off & 12 == 12:
@@ -178,7 +194,14 @@ class _SimRegs:
 
     def write(self, off, val):
         off = self._TT_ALIAS.get(off, off)
-        if off == R_TT_AMP:
+        if off == R_INVS_CADDR:
+            self.r[off] = val & 15
+        elif off == R_INVS_CDATA:
+            a = self.r[R_INVS_CADDR]
+            if a < 9:
+                self.invs[a] = val & 0x3FFFF
+            self.r[R_INVS_CADDR] = (a + 1) & 15
+        elif off == R_TT_AMP:
             self.r[R_MT + 0x0C], self.r[R_MT + 0x1C] = val & 0xFFFF, val >> 16 & 0xFFFF
         elif R_MT <= off < R_MT + 16 * MT_N:
             if off & 12 == 12:
@@ -345,6 +368,9 @@ class Awg:
         self._load_sweep()
         self.tt = dict(TT_DEFAULTS)
         self._load_tt()
+        self.invs = dict(INVS_DEFAULTS)
+        self._invs_q = None      # коэффициенты, записанные для self.invs
+        self._load_invs()
         self.mt = copy.deepcopy(MT_DEFAULTS)
         self._mt_last = (None, None)   # (регистры, параметры) последней записи
         self._load_mt()
@@ -444,7 +470,7 @@ class Awg:
     # ---- сохранение / восстановление настроек ----------------------------
     _SNAP_KEYS = (("wave", "ampl", "offset", "duty", "phase", "bandlimit")
                   + tuple(MOD_DEFAULTS) + tuple(SWEEP_DEFAULTS) + tuple(TT_DEFAULTS)
-                  + tuple(MT_DEFAULTS) + tuple(TRIG_DEFAULTS))
+                  + tuple(MT_DEFAULTS) + tuple(INVS_DEFAULTS) + tuple(TRIG_DEFAULTS))
 
     def snapshot(self):
         """Все настройки, которые задаёт пользователь (для restore())."""
@@ -860,6 +886,51 @@ class Awg:
                 norm, peak = "peak", min(p * MT_PEAK_MARGIN, sum(lin))
         return on, [a / peak for a in lin], norm
 
+    # ---- inv-sinc ----------------------------------------------------------------
+    def _invs_read(self):
+        rd, wr = self.regs.read, self.regs.write
+        q = []
+        for k in range(9):
+            wr(R_INVS_CADDR, k)
+            v = rd(R_INVS_CDATA) & 0x3FFFF
+            q.append(v - (1 << 18) if v & 0x20000 else v)
+        return q
+
+    def _load_invs(self):
+        """Состояние inv-sinc из коэффициентов (δ — выключен)."""
+        if self.version < 0x0003_000B:
+            self.invs["invsinc"] = False
+            return
+        q = self._invs_read()
+        if q == invsinc.DELTA:
+            self.invs["invsinc"] = False
+        else:
+            self.invs["invsinc"] = True
+            if q != self._invs_q:     # чужие коэффициенты: частоту не знаем
+                self._invs_q = q
+
+    def _invs_loss(self, v=None):
+        """Потеря уровня от inv-sinc, дБ (≤ 0)."""
+        v = v or self.invs
+        if not v["invsinc"]:
+            return 0.0
+        return 20 * math.log10(invsinc.sinc(v["invsinc_fmax"] / self.fs))
+
+    def _check_invs(self, v):
+        v["invsinc"] = bool(v["invsinc"])
+        v["invsinc_fmax"] = _clamp(float(v["invsinc_fmax"]), invsinc.FMAX_MIN * self.fs,
+                                   invsinc.FMAX_MAX * self.fs)
+        if v["invsinc"] and self.version < 0x0003_000B:
+            raise AwgError("inv-sinc: нужен битстрим v3.11+")
+        return v
+
+    def _invs_write(self, v):
+        q = invsinc.taps(v["invsinc_fmax"] / self.fs)[0] if v["invsinc"] else list(invsinc.DELTA)
+        self.regs.write(R_INVS_CADDR, 0)
+        for c in q:
+            self.regs.write(R_INVS_CDATA, c & 0x3FFFF)
+        self._invs_q = q
+
     def _load_sweep(self):
         """Восстановить параметры свипа из регистров."""
         rd, w = self.regs.read, self.swp
@@ -977,6 +1048,9 @@ class Awg:
             st.update(self.tt)
             self._load_mt()
             st.update(copy.deepcopy(self.mt))
+            self._load_invs()
+            st.update(self.invs, invsinc_loss=self._invs_loss(),
+                      invsinc_avail=self.version >= 0x0003_000B)
             self._load_trig()
             st.update(self.trg)
             ts = rd(R_TRG_STAT)
@@ -1006,7 +1080,7 @@ class Awg:
                       swp_freq=rd(R_SWP_CUR) * self.fs / 2**32,
                       swp_time_min=self.swp_time_min())
         a = abs(st["ampl"])
-        st["level"] = (20 * math.log10(a) if a > 0 else LEVEL_MIN_DB) - st["atten"]
+        st["level"] = (20 * math.log10(a) if a > 0 else LEVEL_MIN_DB) + st["invsinc_loss"] - st["atten"]
         st.update(dac_phase_steps=DACPH_STEPS,
                   dac_phase_step_ps=1e12 / (self.fs * DACPH_STEPS))
         st.update(fs=self.fs, version="%d.%d" % (self.version >> 16, self.version & 0xFFFF),
@@ -1058,7 +1132,7 @@ class Awg:
         (0…−0.5 дБ, ниже −31.5 — дальше ЦАП); знак амплитуды сохраняется.
         level_auto — только флаг интерфейса (какие органы показывать)."""
         bad = (set(mod) - set(MOD_DEFAULTS) - set(SWEEP_DEFAULTS) - set(TT_DEFAULTS)
-               - set(MT_DEFAULTS) - set(TRIG_DEFAULTS) - {"mt_comb"})
+               - set(MT_DEFAULTS) - set(INVS_DEFAULTS) - set(TRIG_DEFAULTS) - {"mt_comb"})
         if bad:
             raise AwgError("неизвестные параметры: %s" % ", ".join(sorted(bad)))
         wr, rd = self.regs.write, self.regs.read
@@ -1066,6 +1140,12 @@ class Awg:
             prev = self.mod["mod"]
             kw = dict(mod)
             comb = kw.pop("mt_comb", None)
+            iv = {k: kw.pop(k) for k in list(kw) if k in INVS_DEFAULTS}
+            if iv:
+                iv = self._check_invs(dict(self.invs, **iv))
+                if iv != self.invs or self._invs_q is None:
+                    self._invs_write(iv)
+                self.invs = iv
             if wave is not None and wave not in WAVES:
                 raise AwgError("неизвестная форма: %r" % (wave,))
             cw = rd(R_WAVE)
@@ -1194,8 +1274,9 @@ class Awg:
             att_new = None
             if level_auto is not None:
                 self.level_auto = bool(level_auto)
-            if level is not None:
-                lv = _clamp(float(level), LEVEL_MIN_DB, 0.0)
+            if level is not None:   # inv-sinc: потеря L дБ, уровень не выше L
+                loss = self._invs_loss()
+                lv = _clamp(float(level), LEVEL_MIN_DB, loss) - loss
                 att_new = min(ATT_MAX_DB, math.floor(-lv * 2 + 1e-9) / 2)
                 sign = -1.0 if _s16(rd(R_AMPL)) < 0 else 1.0
                 a = sign * 10 ** ((lv + att_new) / 20)

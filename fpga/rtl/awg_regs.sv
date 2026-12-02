@@ -5,7 +5,7 @@
 // атомарно записью в APPLY: частота, фаза, форма и амплитуда меняются
 // в одном такте.
 module awg_regs #(
-    parameter logic [31:0] VERSION = 32'h0003_000A,
+    parameter logic [31:0] VERSION = 32'h0003_000B,
     parameter logic [31:0] FS_HZ   = 32'd122_880_000
 ) (
     input  logic        clk,
@@ -68,6 +68,9 @@ module awg_regs #(
     output logic [7:0][47:0]   mt_ftw_o,
     output logic [7:0][31:0]   mt_poff_o,
     output logic [7:0][15:0]   mt_amp_o,     // знаковые Q1.15
+
+    // inv-sinc: 9 коэффициентов Q2.16 (c[8] — центральный), теневые, по APPLY
+    output logic [8:0][17:0]   invs_c_o,
 
     // бурст, триггер, sync
     output logic               bst_en_o,
@@ -178,6 +181,9 @@ module awg_regs #(
     localparam logic [7:0] A_ARB_STEP   = 8'hE4;
     localparam logic [7:0] A_ARB_CADDR  = 8'hE8;
     localparam logic [7:0] A_ARB_CDATA  = 8'hEC;
+    localparam logic [7:0] A_INVS_CADDR = 8'hF0;
+    localparam logic [7:0] A_INVS_CDATA = 8'hF4;
+    localparam logic [8:0][17:0] INVS_RST = {18'h10000, 144'd0};   // δ: c[8] = 1.0
 
     // теневые
     logic [47:0]        sh_ftw;
@@ -198,6 +204,8 @@ module awg_regs #(
     logic [7:0][47:0]   sh_mt_ftw;
     logic [7:0][31:0]   sh_mt_poff;
     logic [7:0][15:0]   sh_mt_amp;
+    logic [8:0][17:0]   sh_invs;
+    logic [3:0]         invs_addr;
     logic [3:0]         sh_wave_tag;          // WAVE[7:4]: метка для ПО, в PL не используется
     localparam logic [7:0][15:0] MT_AMP_RST = {96'd0, 16'h4000, 16'h4000};
     logic [2:0] wk, rk;                       // номер тона в банке MT (0x100 + 0x10·k)
@@ -259,6 +267,8 @@ module awg_regs #(
             sh_mt_poff   <= '0;       mt_poff_o <= '0;
             sh_mt_amp    <= MT_AMP_RST; mt_amp_o <= MT_AMP_RST;
             sh_wave_tag  <= '0;
+            sh_invs      <= INVS_RST; invs_c_o <= INVS_RST;
+            invs_addr    <= '0;
             sh_bst_en    <= 1'b0;     bst_en_o     <= 1'b0;
             sh_bst_gated <= 1'b0;     bst_gated_o  <= 1'b0;
             sh_bst_ncyc  <= 32'd1;    bst_ncyc_o   <= 32'd1;
@@ -323,6 +333,7 @@ module awg_regs #(
                         swp_mark_o  <= sh_swp_mark;
                         mt_ftw_o <= sh_mt_ftw;  mt_poff_o <= sh_mt_poff;
                         mt_amp_o <= sh_mt_amp;
+                        invs_c_o <= sh_invs;
                         bst_en_o <= sh_bst_en;  bst_gated_o <= sh_bst_gated;
                         bst_ncyc_o <= sh_bst_ncyc;
                         trg_src_o <= sh_trg_src;  trg_edge_o <= sh_trg_edge;
@@ -406,6 +417,11 @@ module awg_regs #(
                     A_ARB_STAT: if (s_wdata[2]) arb_under_sticky <= 1'b0;  // W1C
                     A_ARB_STEP: arb_step_o <= s_wdata;
                     A_ARB_CADDR: caddr <= s_wdata[14:0];
+                    A_INVS_CADDR: invs_addr <= s_wdata[3:0];
+                    A_INVS_CDATA: begin                   // запись и адрес + 1
+                        if (invs_addr <= 4'd8) sh_invs[invs_addr] <= s_wdata[17:0];
+                        invs_addr <= invs_addr + 4'd1;
+                    end
                     A_ARB_CDATA: begin                    // запись и адрес + 1
                         coef_we_o   <= 1'b1;
                         coef_addr_o <= caddr;
@@ -492,6 +508,9 @@ module awg_regs #(
                     A_ARB_POS:    s_rdata <= {4'd0, arb_pos_i};
                     A_ARB_STEP:   s_rdata <= arb_step_o;
                     A_ARB_CADDR:  s_rdata <= {17'd0, caddr};
+                    A_INVS_CADDR: s_rdata <= {28'd0, invs_addr};
+                    A_INVS_CDATA: s_rdata <= (invs_addr <= 4'd8)
+                                  ? {{14{sh_invs[invs_addr][17]}}, sh_invs[invs_addr]} : 32'd0;
                     A_STATUS:  s_rdata <= {31'd0, clip_sticky};
                     A_CLKCNT:  s_rdata <= clk_cnt;
                     A_FS:      s_rdata <= FS_HZ;

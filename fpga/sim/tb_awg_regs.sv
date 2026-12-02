@@ -34,6 +34,7 @@ module tb_awg_regs;
     logic [7:0][47:0]   mt_ftw;
     logic [7:0][31:0]   mt_poff;
     logic [7:0][15:0]   mt_amp;
+    logic [8:0][17:0]   invs_c;
     logic [47:0]        tt_ftw;
     logic [31:0]        tt_poff;
     logic signed [15:0] tt_a1, tt_a2;
@@ -78,7 +79,7 @@ module tb_awg_regs;
         .swp_hold_stop_o(swp_holde), .swp_hold_start_o(swp_holds),
         .swp_mark_o(swp_mark), .swp_trig_o(swp_trig),
         .swp_running_i(1'b1), .swp_marker_i(1'b0), .swp_ftw_i(48'h1234_5678_9ABC),
-        .mt_ftw_o(mt_ftw), .mt_poff_o(mt_poff), .mt_amp_o(mt_amp),
+        .mt_ftw_o(mt_ftw), .mt_poff_o(mt_poff), .mt_amp_o(mt_amp), .invs_c_o(invs_c),
         .trg_ext_i(1'b0), .bst_run_i(1'b0), .trg_count_i(16'd0),
         .att_code_o(att_code), .att_load_o(att_load), .att_busy_i(att_busy),
         .lcd_ctl_o(lcd_ctl),
@@ -98,7 +99,7 @@ module tb_awg_regs;
         .ampl_i(ampl), .offs_i(offs),
         .mod_type_i(mod_type), .mod_shape_i(mod_shape), .mod_ftw_i(mod_ftw),
         .mod_dev_i(mod_dev), .mod_amc_i(mod_amc),
-        .mt_ftw_i(mt_ftw), .mt_poff_i(mt_poff), .mt_amp_i(mt_amp),
+        .mt_ftw_i(mt_ftw), .mt_poff_i(mt_poff), .mt_amp_i(mt_amp), .invs_c_i(invs_c),
         .bst_en_i(1'b0), .bst_gated_i(1'b0), .bst_ncyc_i(32'd0), .bst_trig_i(1'b0),
         .bst_stop_i(1'b0), .gate_i(1'b0), .bst_run_o(), .cyc_o(), .ph_msb_o(),
         .sample_o(sample), .clip_o(clip)
@@ -174,7 +175,7 @@ module tb_awg_regs;
         // включить, сбросить фазу, проверить период пилы
         axi_write(16'h08, 32'd3);          // enable + phase_rst
         axi_read (16'h08, r);  check("CTRL", r, 32'd1);
-        repeat (32) @(posedge clk);   // переходный процесс включения/сброса фазы
+        repeat (64) @(posedge clk);   // переходный процесс включения/сброса фазы
         begin
             int t0 = -1, t1 = -1;
             logic signed [13:0] prev;
@@ -193,11 +194,11 @@ module tb_awg_regs;
         axi_write(16'h1C, 32'd5);
         axi_write(16'h28, 32'h0000_4000);
         axi_write(16'h0C, 32'd1);
-        repeat (20) @(posedge clk);
+        repeat (60) @(posedge clk);
         axi_read (16'h2C, r);  check("STATUS clip", r, 32'd1);
         axi_write(16'h28, 32'h0);
         axi_write(16'h0C, 32'd1);
-        repeat (20) @(posedge clk);
+        repeat (60) @(posedge clk);
         axi_write(16'h2C, 32'd1);          // W1C
         axi_read (16'h2C, r);  check("STATUS cleared", r, 32'd0);
 
@@ -220,7 +221,7 @@ module tb_awg_regs;
         check("mod_dev", mod_dev, 32'hF000_0001);
         axi_write(16'h40, 32'h0);
         axi_write(16'h0C, 32'd1);
-        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_000A);
+        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_000B);
 
         // PE4302: после сброса передан 0; запись 0x2D (22.5 дБ), две подряд — передаётся последняя
         wait (!att_busy);
@@ -330,6 +331,22 @@ module tb_awg_regs;
         check("wave 6", {29'd0, wave}, 32'd6);
         axi_write(16'h01C, 32'h0000_0000);
         axi_write(16'h17C, 32'h0);
+        axi_write(16'h0C, 32'd1);
+
+        // inv-sinc: сброс — δ, запись с автоинкрементом, тень до APPLY
+        check("invs c8 reset", {14'd0, invs_c[8]}, 32'h10000);
+        axi_write(16'hF0, 32'd0);
+        for (int k = 0; k < 9; k++) axi_write(16'hF4, 32'(-k * 1000 - 1));
+        axi_read (16'hF0, r);  check("INVS_CADDR after 9", r, 32'd9);
+        axi_write(16'hF0, 32'd3);
+        axi_read (16'hF4, r);  check("INVS c3 shadow", r, 32'hFFFF_F447);   // -3001
+        check("invs c3 before apply", {14'd0, invs_c[3]}, 32'h0);
+        axi_write(16'h0C, 32'd1);
+        @(posedge clk);
+        check("invs c3", {{14{invs_c[3][17]}}, invs_c[3]}, 32'hFFFF_F447);
+        check("invs c8", {{14{invs_c[8][17]}}, invs_c[8]}, 32'hFFFF_E0BF);  // -8001
+        axi_write(16'hF0, 32'd0);                    // обратно δ
+        for (int k = 0; k < 9; k++) axi_write(16'hF4, (k == 8) ? 32'h10000 : 32'd0);
         axi_write(16'h0C, 32'd1);
 
         // регистры свипа: тень, APPLY, TRIG (импульс, без APPLY), STAT/CUR

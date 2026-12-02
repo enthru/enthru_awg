@@ -28,7 +28,7 @@ module tb_mod;
         .ampl_i(16'sh7FFF), .offs_i(16'sd0),
         .mod_type_i(mtype), .mod_shape_i(mshape), .mod_ftw_i(mftw),
         .mod_dev_i(mdev), .mod_amc_i(amc),
-        .mt_ftw_i(mt_ftw), .mt_poff_i(mt_poff), .mt_amp_i(mt_amp),
+        .mt_ftw_i(mt_ftw), .mt_poff_i(mt_poff), .mt_amp_i(mt_amp), .invs_c_i({18'h10000, 144'd0}),
         .bst_en_i(1'b0), .bst_gated_i(1'b0), .bst_ncyc_i(32'd0), .bst_trig_i(1'b0),
         .bst_stop_i(1'b0), .gate_i(1'b0), .bst_run_o(), .cyc_o(), .ph_msb_o(),
         .sample_o(y), .clip_o()

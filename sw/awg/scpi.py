@@ -737,6 +737,12 @@ setting("[SOURce]:TWOTone:SPACing", "tt_spacing", hz)
 setting("[SOURce]:TWOTone:BALance", "tt_balance", lambda s, p: number(p, "DB", -60, 60, -60, 60, 0))
 setting("[SOURce]:TWOTone:PHASe", "tt_phase", deg(-360, 360))
 
+# ---- inv-sinc ----------------------------------------------------------------------
+setting("[SOURce]:ISINc:[STATe]", "invsinc", lambda s, p: boolean(p), nb)
+setting("[SOURce]:ISINc:FMAX", "invsinc_fmax",
+        lambda s, p: number(p, "HZ", 0.05 * s.a.fs, 0.45 * s.a.fs, 0.05 * s.a.fs, 0.45 * s.a.fs))
+cmd("[SOURce]:ISINc:LOSS", query=lambda s, a: (_none(a), nr(s.st()["invsinc_loss"]))[1])
+
 # ---- мультитон ---------------------------------------------------------------------
 # MTONe<n> (n = 1..8, без суффикса — тон 1): STATe, FREQuency, LEVel (дБ отн.), PHASe.
 def _mt_tone(n, key, parse, fmt):

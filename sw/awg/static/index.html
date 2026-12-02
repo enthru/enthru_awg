@@ -558,6 +558,15 @@ body[data-tab="arb"]     section[data-tab="arb"] { display: block; }
           <span>Сглаживание фронтов меандра и пилы (BLEP) — без двоения фронтов и наложения спектра</span>
           <span class="pill" id="bl_state"></span>
         </label>
+        <label class="toggle" id="is_row">
+          <input type="checkbox" id="isinc">
+          <span>Inv-sinc — ровная АЧХ: компенсация спада ЦАП sin(x)/x (−3.9 дБ к fs/2) до частоты ниже; уровень при этом ниже на всех частотах</span>
+          <span class="pill" id="is_state"></span>
+        </label>
+        <div class="frow" id="is_frow">
+          <label for="isinc_fmax">Inv-sinc до, МГц</label>
+          <input id="isinc_fmax" type="number" min="6.144" max="55.296" step="0.1" class="span2">
+        </div>
       </div>
     </section>
 
@@ -614,6 +623,9 @@ const EN = {
   "Аттен., дБ": "Atten., dB", "Скважн., %": "Duty, %",
   "% от полной шкалы ЦАП. Калибровка в вольтах — позже.": "% of DAC full scale. Calibration in volts — later.",
   "ЦАП {0} dBFS + аттенюатор {1} дБ": "DAC {0} dBFS + attenuator {1} dB",
+  " + inv-sinc {0} дБ": " + inv-sinc {0} dB", "уровень {0} дБ": "level {0} dB", "Inv-sinc до, МГц": "Inv-sinc up to, MHz",
+  "Inv-sinc — ровная АЧХ: компенсация спада ЦАП sin(x)/x (−3.9 дБ к fs/2) до частоты ниже; уровень при этом ниже на всех частотах":
+    "Inv-sinc — flat response: compensates the DAC sin(x)/x droop (−3.9 dB at fs/2) up to the frequency below; the level drops at all frequencies",
   "PE4302: итого {0} dB от полной шкалы ЦАП": "PE4302: total {0} dB re DAC full scale",
   "PE4302, шаг 0.5 дБ": "PE4302, 0.5 dB step",
   "Включён свип {0} → {1} — <a href=\"#sweep\">вкладка «Свип»</a>": "Sweep {0} → {1} is on — <a href=\"#sweep\">Sweep tab</a>",
@@ -879,11 +891,17 @@ function render(s) {
   const lv = +s.level.toFixed(2);
   setIfIdle($("level"), lv); setIfIdle($("level_r"), lv);
   $("level_info").textContent = a > 0 ?
-    t("ЦАП {0} dBFS + аттенюатор {1} дБ", (20 * Math.log10(a)).toFixed(2), s.atten.toFixed(1)) : "";
+    t("ЦАП {0} dBFS + аттенюатор {1} дБ", (20 * Math.log10(a)).toFixed(2), s.atten.toFixed(1)) +
+    (s.invsinc ? t(" + inv-sinc {0} дБ", s.invsinc_loss.toFixed(2)) : "") : "";
   $("att_info").textContent = a > 0 && s.atten > 0 ?
     t("PE4302: итого {0} dB от полной шкалы ЦАП", (20 * Math.log10(a) - s.atten).toFixed(2)) : t("PE4302, шаг 0.5 дБ");
   $("duty_row").classList.toggle("hidden", s.wave !== "square" || s.mod === "pwm");
   $("bl").checked = !!s.bandlimit;
+  $("is_row").classList.toggle("hidden", !s.invsinc_avail);
+  $("is_frow").classList.toggle("hidden", !s.invsinc_avail || !s.invsinc);
+  $("isinc").checked = !!s.invsinc;
+  setIfIdle($("isinc_fmax"), +(s.invsinc_fmax / 1e6).toFixed(3));
+  $("is_state").textContent = !s.invsinc ? t("выкл") : t("уровень {0} дБ", s.invsinc_loss.toFixed(2));
   const edgy = s.wave === "square" || s.wave === "saw";
   $("bl_state").textContent = !s.bandlimit ? t("выкл") : !edgy ? t("для меандра и пилы") :
     s.bandlimit_active ? t("активно") : t("неактивно: низкая частота или свип/ЧМ");
@@ -1233,6 +1251,8 @@ $("key_src").onchange = () => push({ key_src: $("key_src").value });
 $("am_dsbsc").onchange = () => push({ am_dsbsc: $("am_dsbsc").checked });
 window.addEventListener("resize", draw);
 $("bl").onchange = () => push({ bandlimit: $("bl").checked });
+$("isinc").onchange = () => push({ invsinc: $("isinc").checked });
+$("isinc_fmax").onchange = () => { const v = parseFloat($("isinc_fmax").value) * 1e6; if (!isNaN(v)) push({ invsinc_fmax: v }); };
 const N_PH = 448;
 const setPh = (v) => push({ dac_phase: ((Math.round(v) % N_PH) + N_PH) % N_PH });
 $("dacph_r").oninput = () => { $("dacph").value = $("dacph_r").value; setPh(+$("dacph_r").value); };

@@ -1,4 +1,4 @@
-# AWG register map (v3.10)
+# AWG register map (v3.11)
 
 **English** · [Русский](../regmap.md)
 
@@ -66,6 +66,8 @@ shadow value) and moved to the working registers atomically by writing
 | 0xE4 | ARB_STEP | RW | waveform sample rate: Fin/fs·2^32 (with ARB_CTRL[3]). 0x8000_0000 after reset |
 | 0xE8 | ARB_CADDR | RW | interpolator coefficient address: `[14:10]` tap 0…31, `[9:0]` entry 0…512 |
 | 0xEC | ARB_CDATA | W | Q2.16 coefficient (`[17:0]`), written at ARB_CADDR, then ARB_CADDR + 1 |
+| 0xF0 | INVS_CADDR | RW | inv-sinc: coefficient number 0…8 for INVS_CDATA (immediate) |
+| 0xF4 | INVS_CDATA | RW* | Q2.16 coefficient (`[17:0]`, 65536 = 1.0) at INVS_CADDR, then INVS_CADDR + 1; read — at INVS_CADDR. c[k] (k < 8) — taps ±(8−k), c[8] — center. After reset δ (c[8] = 1.0) — no correction |
 | 0x100 + 0x10·k | MTk_FTW_LO | RW* | multitone, tone k = 0…7: frequency [31:0]. Tone 0 uses FTW (write ignored, reads 0) |
 | 0x104 + 0x10·k | MTk_FTW_HI | RW* | tone k frequency [47:32] |
 | 0x108 + 0x10·k | MTk_POFF | RW* | tone k phase, 2^32 = 360°. Tone 0 uses POFF (write ignored, reads 0) |
@@ -73,8 +75,16 @@ shadow value) and moved to the working registers atomically by writing
 
 \* — shadow register, takes effect on APPLY.
 
-Chain: `x` (waveform, ±32767) → `x·AMPL >> 15` → `+ OFFS` → saturation to
-16 bits → upper 14 bits → DAC (straight binary).
+Chain: `x` (waveform, ±32767) → AM → inv-sinc (17-tap FIR, saturation to ±32767)
+→ `x·AMPL >> 15` → `+ OFFS` → saturation to 16 bits → upper 14 bits → DAC
+(straight binary). Saturation in the inv-sinc also sets STATUS.clip.
+
+Inv-sinc (invsinc_fir): y = Σ c[k]·(x[n−k] + x[n−16+k]) + c[8]·x[n−8], >> 16
+with rounding; linear phase, group delay 8 clocks (+ 6 pipeline), the delay is the
+same for any coefficients. The driver (`sw/awg/invsinc.py`) computes coefficients
+so that H(f)·sinc(f/fs) = g over 0…fmax, g = sinc(fmax/fs): the in-band peak
+gain is 1 and the level drops by 20·log10(g) (−2.42 dB at fmax = 0.4·fs =
+49.15 MHz; ripple ±0.014 dB). Checked by tb_invsinc (bit-exact against a model).
 
 BLEP: square and saw are built with amplitude 28000 (0.855 FS) instead of
 32767 — headroom for the overshoot of a band-limited step (kernel — sinc
@@ -119,7 +129,7 @@ phase POFF), each phase wrap through 0 is one cycle; on the N-th wrap the
 accumulator stops at 0 (the burst is exactly N cycles). Gated: starts on the
 active input level, ends on the first phase wrap while inactive. Stop — on the
 nearest wrap. A trigger during a burst is lost. Trigger → DAC output latency
-≈ 20 clocks (160 ns). Enabling BST_CTRL goes straight to idle. The two-tone
+≈ 37 clocks (300 ns). Enabling BST_CTRL goes straight to idle. The two-tone
 tone 2 accumulator is held at 0 together with the main one.
 
 Pins: J6.5 (U14) — trigger input, pulled down, 0…3.3 V only; J6.15 (U15) — sync.

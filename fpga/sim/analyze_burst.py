@@ -50,7 +50,7 @@ check("timer", len(b) >= 4 and all(L == 2 * P for _, L in b) and sp == {1000},
 
 b, rows = bursts("gated")
 rise = next(i for i, r in enumerate(rows) if r[1])
-check("gated", len(b) == 1 and b[0][1] == 5 * P and 5 <= b[0][0] - rise <= 25,
+check("gated", len(b) == 1 and b[0][1] == 5 * P and 5 <= b[0][0] - rise <= 45,
       "bursts %s, gate 1 at %d for 300 (exp 320 = 5 periods), latency %d"
       % (b, rise, b[0][0] - rise if b else -1))
 

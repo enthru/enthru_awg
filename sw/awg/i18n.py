@@ -34,6 +34,7 @@ CATALOG = {
     "модуляция и свип недоступны в режиме двухтона": "modulation and sweep are not available in two-tone mode",
     "модуляция и свип недоступны в режиме мультитона": "modulation and sweep are not available in multitone mode",
     "мультитон: нужен битстрим v3.10+": "multitone: bitstream v3.10+ required",
+    "inv-sinc: нужен битстрим v3.11+": "inv-sinc: bitstream v3.11+ required",
     "мультитон: нет включённых тонов": "multitone: no tones enabled",
     "mt_tones: нужен список до %d тонов": "mt_tones: a list of up to %d tones is required",
     "mt_comb: неизвестные фазы %r": "mt_comb: unknown phases %r",

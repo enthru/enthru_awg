@@ -43,7 +43,7 @@ def main():
     def err():
         return q("SYST:ERR?")
 
-    check("*IDN?", q("*IDN?"), "enthru,AWG1,0,3.10")
+    check("*IDN?", q("*IDN?"), "enthru,AWG1,0,3.11")
     q("*RST")
     check("*RST -> output off", q("OUTP?"), "0")
     close("*RST -> 1 MHz", q("FREQ?"), 1e6)
@@ -119,6 +119,16 @@ def main():
     check("twotone", (st["wave"], round(st["tt_spacing"], 3)), ("twotone", 1000.0))
     close("FREQ? = center", q("FREQ?"), 7.1e6)
     q("FUNC SIN")
+
+    # inv-sinc: потеря уровня входит в POW
+    q("ISIN:FMAX 49.152MHz;STAT ON")
+    check("isinc on", q("ISIN?"), "1")
+    close("isinc loss", float(q("ISIN:LOSS?")), -2.42007)
+    q("POW -10")
+    close("POW with isinc", float(q("POW?")), -10.0)
+    q("ISIN OFF")
+    check("isinc off", (q("ISIN?"), q("ISIN:LOSS?")), ("0", "0"))
+    check("isinc err", err(), '0,"No error"')
 
     # мультитон: гребёнка, отдельные тоны, норма, центр
     q("MTON:COMB 1MHz,100kHz,8,SCHR;:MTON:NORM PEAK;:FUNC MTON")

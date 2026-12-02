@@ -137,8 +137,8 @@ Everything runs at 122.88 MHz, 1 sample per clock.
              ┌──────────── sources ─────────────┐
  FTW/PO ──► │ DDS (48-bit phase) ─► sine LUT    │
              │ standard waveforms (from phase)  │
-             │ Arb DDR + interpolator, I/Q      ├─► MUX ─► ×A ─► +offset ─► inv-sinc FIR ─► clip ─► MSB^ ─► DAC
-             │ two-tone (2 DDS)                 │     ▲         ▲         (planned, bypass)
+             │ Arb DDR + interpolator, I/Q      ├─► MUX ─► AM ─► inv-sinc FIR ─► ×A ─► +offset ─► clip ─► MSB^ ─► DAC
+             │ multitone (8 DDS)                │     ▲                                    (δ — no correction)
              │ noise                            │     │         │
              │                                  │  modulators (AM/FM/PM/FSK/PSK/PWM), sweep, burst gate
              └──────────────────────────────────┘
@@ -186,8 +186,12 @@ Everything runs at 122.88 MHz, 1 sample per clock.
 
 - Digital amplitude scaling (18×18 DSP) and offset, saturation without
   wrap-around.
-- **Inverse-sinc FIR** (optional, bypass): compensates the DAC sinc roll-off
-  (−0.6 dB at 25 MHz, −2.4 dB at 49 MHz) at the cost of some headroom.
+- **Inverse-sinc FIR** — done (v3.11): 17 taps, linear phase, programmable
+  coefficients. Compensates the DAC sinc roll-off (−0.9 dB at fs/4, −2.4 dB at
+  49 MHz) up to a set frequency (default 0.4·fs = 49 MHz, ripple ±0.014 dB);
+  the level then drops by 20·log10 sinc(fmax/fs) (−2.4 dB). Off means δ
+  coefficients with the same delay. The same coefficients can later include
+  the board's analog filter roll-off (M5).
 - Clip detector → flag in the status register.
 
 ---
@@ -355,7 +359,7 @@ Next: calibration in volts (Vpp / dBm into 50 Ω), profiles, authentication
 | DDS ×2 (main + modulator) | ~1k | 2–4 | 4–6 |
 | Multitone 8× | ~3k | 8 | 16 |
 | Arb BRAM 128K×16 | ~0.5k | ~60 | 1–2 |
-| Inv-sinc FIR (~11 taps) | ~0.5k | 0 | ~6 |
+| Inv-sinc FIR (17 taps, symmetric) | ~0.5k | 0 | 9 |
 | DMA + interconnect | ~5k | ~10 | 0 |
 | **Total** | **~10k (≈20 %)** | **~85 (≈60 %)** | **~30 (≈15 %)** |
 | **Actual v3.9** (no multitone or inv-sinc; Arb is DDR + interpolator) | **5.7k (11 %)** | **27 (19 %)** | **156 (71 %)** |
@@ -404,7 +408,7 @@ sw/
 | M3 | Functions | AM/FM/PM/FSK/PSK/PWM modulation — done (M3a); lin/log sweep — done (M3b); two-tone (IMD3), burst, trigger, sync — done (M3c); PE4302 attenuator — done; ILI9341 display link — done, status screen — next; SCPI — done |
 | M3d | Arb / IQ | DDR buffer + HP0 reader, interpolator, I/Q, file formats, web, CLI — done |
 | M3e | Languages | web, CLI and docs in Russian and English — done |
-| M4 | Bells and whistles | multitone (8 tones) — done; sequencer, inv-sinc, 10 MHz reference |
+| M4 | Bells and whistles | multitone (8 tones), inv-sinc — done; sequencer, 10 MHz reference |
 | M5 | Analog v2 | attenuator, offset, **calibration in volts (Vpp / dBm)**, DAC clock phase tuning — postponed: functionality first, accuracy later |
 
 ---

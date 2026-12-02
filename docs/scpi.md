@@ -38,7 +38,7 @@ def q(cmd):
     f.write(cmd.encode() + b"\n"); f.flush()
     return f.readline().decode().strip()
 
-print(q("*IDN?"))                     # enthru,AWG1,0,3.10
+print(q("*IDN?"))                     # enthru,AWG1,0,3.11
 q("*RST;:FREQ 7.1 MHz;:POW -20;:OUTP ON;*OPC?")
 q("FREQ:STAR 1kHz;STOP 10MHz;:SWE:SPAC LOG;TIME 2;STAT ON;*OPC?")
 print(q("SYST:ERR?"))                 # 0,"No error"
@@ -141,6 +141,17 @@ pyvisa: ресурс `TCPIP::192.168.100.21::5025::SOCKET`,
 | `[SOURce:]TWOTone:SPACing` | разнос, Гц |
 | `[SOURce:]TWOTone:BALance` | тон 2 относительно тона 1, −60…60 дБ |
 | `[SOURce:]TWOTone:PHASe` | фаза тона 2, ° |
+
+## Inv-sinc
+
+Компенсация спада ЦАП sin(x)/x (нужен битстрим v3.11+). Уровень (`POW`)
+учитывает потерю: при включённом inv-sinc он не выше `ISIN:LOSS?`.
+
+| Команда | Значения |
+|---|---|
+| `[SOURce:]ISINc[:STATe]` | `ON`/`OFF` |
+| `[SOURce:]ISINc:FMAX` | верх полосы коррекции, 6.1…55.3 МГц (по умолчанию 49.152 МГц) |
+| `[SOURce:]ISINc:LOSS?` | потеря уровня, дБ (0 — выключен) |
 
 ## Мультитон
 
