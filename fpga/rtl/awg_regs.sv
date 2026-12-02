@@ -5,7 +5,7 @@
 // атомарно записью в APPLY: частота, фаза, форма и амплитуда меняются
 // в одном такте.
 module awg_regs #(
-    parameter logic [31:0] VERSION = 32'h0003_0004,
+    parameter logic [31:0] VERSION = 32'h0003_0005,
     parameter logic [31:0] FS_HZ   = 32'd122_880_000
 ) (
     input  logic        clk,
@@ -69,6 +69,23 @@ module awg_regs #(
     output logic signed [15:0] tt_a1_o,
     output logic signed [15:0] tt_a2_o,
 
+    // бурст, триггер, sync
+    output logic               bst_en_o,
+    output logic               bst_gated_o,
+    output logic [31:0]        bst_ncyc_o,
+    output logic [1:0]         trg_src_o,
+    output logic               trg_edge_o,
+    output logic               trg_sweep_o,
+    output logic [31:0]        trg_period_o,
+    output logic [31:0]        trg_delay_o,
+    output logic               trg_sw_o,      // импульс
+    output logic               bst_stop_o,    // импульс
+    output logic [2:0]         sync_src_o,
+    output logic               sync_inv_o,
+    input  logic               trg_ext_i,
+    input  logic               bst_run_i,
+    input  logic [15:0]        trg_count_i,
+
     // фаза такта ЦАП (MMCM)
     output logic [8:0]         dacph_o,
     input  logic [8:0]         dacph_pos_i,
@@ -118,6 +135,14 @@ module awg_regs #(
     localparam logic [7:0] A_TT_FTW_HI  = 8'h94;
     localparam logic [7:0] A_TT_POFF    = 8'h98;
     localparam logic [7:0] A_TT_AMP     = 8'h9C;
+    localparam logic [7:0] A_BST_CTRL   = 8'hA0;
+    localparam logic [7:0] A_BST_NCYC   = 8'hA4;
+    localparam logic [7:0] A_TRG_CTRL   = 8'hA8;
+    localparam logic [7:0] A_TRG_PERIOD = 8'hAC;
+    localparam logic [7:0] A_TRG_DELAY  = 8'hB0;
+    localparam logic [7:0] A_TRG_CMD    = 8'hB4;
+    localparam logic [7:0] A_SYNC_CTRL  = 8'hB8;
+    localparam logic [7:0] A_TRG_STAT   = 8'hBC;
 
     // теневые
     logic [47:0]        sh_ftw;
@@ -138,6 +163,10 @@ module awg_regs #(
     logic [47:0]        sh_tt_ftw;
     logic [31:0]        sh_tt_poff;
     logic signed [15:0] sh_tt_a1, sh_tt_a2;
+    logic               sh_bst_en, sh_bst_gated, sh_trg_edge, sh_trg_sweep, sh_sync_inv;
+    logic [31:0]        sh_bst_ncyc, sh_trg_period, sh_trg_delay;
+    logic [1:0]         sh_trg_src;
+    logic [2:0]         sh_sync_src;
 
     logic        clip_sticky;
     logic [31:0] clk_cnt;
@@ -150,6 +179,8 @@ module awg_regs #(
     always_ff @(posedge clk) begin
         phase_rst_o <= 1'b0;
         swp_trig_o  <= 1'b0;
+        trg_sw_o    <= 1'b0;
+        bst_stop_o  <= 1'b0;
         if (clip_i) clip_sticky <= 1'b1;
 
         if (!rstn) begin
@@ -182,6 +213,16 @@ module awg_regs #(
             sh_tt_poff   <= '0;       tt_poff_o <= '0;
             sh_tt_a1     <= 16'sh4000; tt_a1_o  <= 16'sh4000;
             sh_tt_a2     <= 16'sh4000; tt_a2_o  <= 16'sh4000;
+            sh_bst_en    <= 1'b0;     bst_en_o     <= 1'b0;
+            sh_bst_gated <= 1'b0;     bst_gated_o  <= 1'b0;
+            sh_bst_ncyc  <= 32'd1;    bst_ncyc_o   <= 32'd1;
+            sh_trg_src   <= '0;       trg_src_o    <= '0;
+            sh_trg_edge  <= 1'b0;     trg_edge_o   <= 1'b0;
+            sh_trg_sweep <= 1'b0;     trg_sweep_o  <= 1'b0;
+            sh_trg_period <= 32'd122_880; trg_period_o <= 32'd122_880;   // 1 мс
+            sh_trg_delay <= '0;       trg_delay_o  <= '0;
+            sh_sync_src  <= '0;       sync_src_o   <= '0;
+            sh_sync_inv  <= 1'b0;     sync_inv_o   <= 1'b0;
             clip_sticky <= 1'b0;
             dacph_o     <= '0;
         end else begin
@@ -219,6 +260,12 @@ module awg_regs #(
                         swp_mark_o  <= sh_swp_mark;
                         tt_ftw_o <= sh_tt_ftw;  tt_poff_o <= sh_tt_poff;
                         tt_a1_o  <= sh_tt_a1;   tt_a2_o   <= sh_tt_a2;
+                        bst_en_o <= sh_bst_en;  bst_gated_o <= sh_bst_gated;
+                        bst_ncyc_o <= sh_bst_ncyc;
+                        trg_src_o <= sh_trg_src;  trg_edge_o <= sh_trg_edge;
+                        trg_sweep_o <= sh_trg_sweep;
+                        trg_period_o <= sh_trg_period;  trg_delay_o <= sh_trg_delay;
+                        sync_src_o <= sh_sync_src;  sync_inv_o <= sh_sync_inv;
                     end
                     A_FTW_LO: sh_ftw[31:0]  <= s_wdata;
                     A_FTW_HI: sh_ftw[47:32] <= s_wdata[15:0];
@@ -261,6 +308,26 @@ module awg_regs #(
                     A_TT_AMP: begin
                         sh_tt_a1 <= s_wdata[15:0];
                         sh_tt_a2 <= s_wdata[31:16];
+                    end
+                    A_BST_CTRL: begin
+                        sh_bst_en    <= s_wdata[0];
+                        sh_bst_gated <= s_wdata[1];
+                    end
+                    A_BST_NCYC:   sh_bst_ncyc <= s_wdata;
+                    A_TRG_CTRL: begin
+                        sh_trg_src   <= s_wdata[1:0];
+                        sh_trg_edge  <= s_wdata[4];
+                        sh_trg_sweep <= s_wdata[8];
+                    end
+                    A_TRG_PERIOD: sh_trg_period <= s_wdata;
+                    A_TRG_DELAY:  sh_trg_delay  <= s_wdata;
+                    A_TRG_CMD: begin                       // сразу, без APPLY
+                        trg_sw_o   <= s_wdata[0];
+                        bst_stop_o <= s_wdata[1];
+                    end
+                    A_SYNC_CTRL: begin
+                        sh_sync_src <= s_wdata[2:0];
+                        sh_sync_inv <= s_wdata[8];
                     end
                     A_STATUS: if (s_wdata[0]) clip_sticky <= 1'b0;  // W1C
                     A_DACPH:  dacph_o <= s_wdata[8:0];
@@ -312,6 +379,13 @@ module awg_regs #(
                     A_TT_FTW_HI:  s_rdata <= {16'd0, sh_tt_ftw[47:32]};
                     A_TT_POFF:    s_rdata <= sh_tt_poff;
                     A_TT_AMP:     s_rdata <= {sh_tt_a2, sh_tt_a1};
+                    A_BST_CTRL:   s_rdata <= {30'd0, sh_bst_gated, sh_bst_en};
+                    A_BST_NCYC:   s_rdata <= sh_bst_ncyc;
+                    A_TRG_CTRL:   s_rdata <= {23'd0, sh_trg_sweep, 3'd0, sh_trg_edge, 2'd0, sh_trg_src};
+                    A_TRG_PERIOD: s_rdata <= sh_trg_period;
+                    A_TRG_DELAY:  s_rdata <= sh_trg_delay;
+                    A_SYNC_CTRL:  s_rdata <= {23'd0, sh_sync_inv, 5'd0, sh_sync_src};
+                    A_TRG_STAT:   s_rdata <= {trg_count_i, 14'd0, bst_run_i, trg_ext_i};
                     A_STATUS:  s_rdata <= {31'd0, clip_sticky};
                     A_CLKCNT:  s_rdata <= clk_cnt;
                     A_FS:      s_rdata <= FS_HZ;

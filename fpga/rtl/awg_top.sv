@@ -35,6 +35,8 @@ module awg_top (
     inout  wire         FIXED_IO_ps_srstb,
 
     input  logic        clk_122m88_i,
+    input  logic        trig_in_i,     // J6.5: внешний триггер, 3.3 В
+    output logic        sync_o,        // J6.15: sync / маркер
     output logic [13:0] dac_dat_o,
     output logic        dac_clk_o,
     output logic [3:0]  led_n_o
@@ -102,6 +104,13 @@ module awg_top (
     logic [47:0]        tt_ftw;
     logic [31:0]        tt_poff;
     logic signed [15:0] tt_a1, tt_a2;
+    logic               bst_en, bst_gated, bst_stop, bst_run;
+    logic [31:0]        bst_ncyc, trg_period, trg_delay;
+    logic [1:0]         trg_src;
+    logic               trg_edge, trg_sweep, trg_sw, trg, gate, trg_ext;
+    logic [15:0]        trg_count;
+    logic [2:0]         sync_src;
+    logic               sync_inv, ph_msb, cyc;
 
     logic [8:0] dacph, dacph_pos;
     logic       dacph_locked, clk_dac;
@@ -126,6 +135,12 @@ module awg_top (
         .swp_mark_o(swp_mark), .swp_trig_o(swp_trig),
         .swp_running_i(swp_running), .swp_marker_i(swp_marker), .swp_ftw_i(ftw_swp),
         .tt_ftw_o(tt_ftw), .tt_poff_o(tt_poff), .tt_a1_o(tt_a1), .tt_a2_o(tt_a2),
+        .bst_en_o(bst_en), .bst_gated_o(bst_gated), .bst_ncyc_o(bst_ncyc),
+        .trg_src_o(trg_src), .trg_edge_o(trg_edge), .trg_sweep_o(trg_sweep),
+        .trg_period_o(trg_period), .trg_delay_o(trg_delay),
+        .trg_sw_o(trg_sw), .bst_stop_o(bst_stop),
+        .sync_src_o(sync_src), .sync_inv_o(sync_inv),
+        .trg_ext_i(trg_ext), .bst_run_i(bst_run), .trg_count_i(trg_count),
         .dacph_o(dacph), .dacph_pos_i(dacph_pos), .dacph_locked_i(dacph_locked)
     );
 
@@ -141,7 +156,7 @@ module awg_top (
         .start_i(swp_start), .stop_i(swp_stop),
         .step_i(swp_step), .rstep_i(swp_rstep),
         .hold_stop_i(swp_holde), .hold_start_i(swp_holds),
-        .mark_i(swp_mark), .trig_i(swp_trig), .ftw_i(ftw),
+        .mark_i(swp_mark), .trig_i(swp_trig || (trg && trg_sweep)), .ftw_i(ftw),
         .ftw_o(ftw_swp), .running_o(swp_running), .marker_o(swp_marker),
         .sync_o(swp_sync)
     );
@@ -154,8 +169,41 @@ module awg_top (
         .mod_type_i(mod_type), .mod_shape_i(mod_shape), .mod_ftw_i(mod_ftw),
         .mod_dev_i(mod_dev), .mod_amc_i(mod_amc),
         .tt_ftw_i(tt_ftw), .tt_poff_i(tt_poff), .tt_a1_i(tt_a1), .tt_a2_i(tt_a2),
+        .bst_en_i(bst_en), .bst_gated_i(bst_gated), .bst_ncyc_i(bst_ncyc),
+        .bst_trig_i(trg), .bst_stop_i(bst_stop), .gate_i(gate),
+        .bst_run_o(bst_run), .cyc_o(cyc), .ph_msb_o(ph_msb),
         .sample_o(sample), .clip_o(clip)
     );
+
+    // триггер
+    trig_unit u_trg (
+        .clk, .src_i(trg_src), .edge_i(trg_edge), .period_i(trg_period),
+        .delay_i(trg_delay), .sw_i(trg_sw), .ext_i(trig_in_i),
+        .trig_o(trg), .gate_o(gate), .ext_lvl_o(trg_ext), .count_o(trg_count)
+    );
+
+    // выход sync: источник по SYNC_CTRL. Фаза несущей и пачка бурста
+    // задержаны примерно до выхода ЦАП (±1 такт); импульсы — 1 мкс.
+    localparam int D_PH = 18, D_RUN = 19, PULSE = 123;
+    logic [D_PH-1:0]  ph_d  = '0;
+    logic [D_RUN-1:0] run_d = '0;
+    logic [7:0]       tp = '0, sp = '0;     // растяжка импульсов
+    logic             sync_r = 1'b0;
+    always_ff @(posedge clk) begin
+        ph_d  <= {ph_d[D_PH-2:0], ph_msb};
+        run_d <= {run_d[D_RUN-2:0], bst_run};
+        tp <= trg      ? 8'(PULSE) : (tp != 0 ? tp - 8'd1 : 8'd0);
+        sp <= swp_sync ? 8'(PULSE) : (sp != 0 ? sp - 8'd1 : 8'd0);
+        unique case (sync_src)
+            3'd1:    sync_r <= !ph_d[D_PH-1];          // несущая: 1 в первой половине периода
+            3'd2:    sync_r <= run_d[D_RUN-1] && bst_en; // пачка бурста
+            3'd3:    sync_r <= (tp != 0);              // событие триггера
+            3'd4:    sync_r <= swp_marker;             // маркер свипа
+            3'd5:    sync_r <= (sp != 0);              // начало прохода свипа
+            default: sync_r <= 1'b0;
+        endcase
+        sync_o <= sync_r ^ sync_inv;
+    end
 
     dac904_if u_dac (
         .clk, .clk_dac, .sample_i(sample), .dac_dat_o, .dac_clk_o

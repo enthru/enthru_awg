@@ -43,6 +43,17 @@ set_property DRIVE 8             [get_ports {dac_dat_o[*]}]
 set_property SLEW SLOW           [get_ports {dac_dat_o[*]}]
 
 # ---------------------------------------------------------------------------
+# Триггер и sync (J6). Вход без защиты: только 0..3.3 В, последовательный
+# резистор 100..330 Ом на кабеле. Подтяжка к земле — без кабеля нет ложных
+# запусков.
+# ---------------------------------------------------------------------------
+set_property PACKAGE_PIN U14 [get_ports trig_in_i]   ;# IO_L11P_T1_SRCC_34  PLUG6  J6.5
+set_property PACKAGE_PIN U15 [get_ports sync_o]      ;# IO_L11N_T1_SRCC_34  RST6   J6.15
+set_property IOSTANDARD LVCMOS33 [get_ports {trig_in_i sync_o}]
+set_property PULLTYPE PULLDOWN [get_ports trig_in_i]
+set_property DRIVE 8 [get_ports sync_o]
+
+# ---------------------------------------------------------------------------
 # Предложения, пока не подключено
 # ---------------------------------------------------------------------------
 # DAC PD:          Y17 = IO_L7N_T1_34 = RST4  = J4.15

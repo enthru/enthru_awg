@@ -31,6 +31,15 @@ module dds_core (
     input  logic [31:0]        tt_poff_i,    // двухтон: фаза тона 2
     input  logic signed [15:0] tt_a1_i,      // двухтон: уровни тонов, Q1.15
     input  logic signed [15:0] tt_a2_i,
+    input  logic               bst_en_i,     // бурст: вне пачки — x = 0 (на выходе OFFS)
+    input  logic               bst_gated_i,  // 1 — пока gate_i = 1 (+ до конца периода)
+    input  logic [31:0]        bst_ncyc_i,   // периодов в пачке, 0 — бесконечно
+    input  logic               bst_trig_i,   // импульс: начать пачку (если не идёт)
+    input  logic               bst_stop_i,   // импульс: остановить (в конце периода)
+    input  logic               gate_i,       // уровень для gated-режима
+    output logic               bst_run_o,    // пачка идёт (с аккумулятора)
+    output logic               cyc_o,        // импульс: переход фазы несущей через 0
+    output logic               ph_msb_o,     // старший бит фазы (меандр на частоте несущей)
     output logic signed [13:0] sample_o,
     output logic               clip_o        // импульс: было насыщение
 );
@@ -79,12 +88,55 @@ module dds_core (
         else                       duty_m <= duty_s[31:0];
     end
 
-    // --- фаза ---------------------------------------------------------------
+    // --- фаза и бурст ---------------------------------------------------------
+    // Пачка начинается с фазы 0 (+POFF) и кончается ровно на переходе фазы
+    // через 0 после N периодов (gated — на первом переходе при gate = 0;
+    // стоп — на ближайшем переходе). Вне пачки аккумулятор стоит в 0.
     logic [47:0] acc = '0;
     logic [31:0] ph  = '0;
+    logic [48:0] acc_n;
+    assign acc_n = {1'b0, acc} + {1'b0, ftw_m};
+    logic        run = 1'b0, stop_req = 1'b0, start;
+    logic [31:0] ncnt = '0;
+    logic        last;
+    assign start = bst_en_i && !run &&
+                   (bst_gated_i ? gate_i : bst_trig_i);
+    assign last  = (!bst_gated_i && bst_ncyc_i != 0 && ncnt == bst_ncyc_i - 32'd1) ||
+                   (bst_gated_i && !gate_i) || stop_req;
     always_ff @(posedge clk) begin
-        acc <= phase_rst_i ? 48'd0 : acc + ftw_m;
-        ph  <= acc[47:16] + poff_i + pm_t;
+        cyc_o <= 1'b0;
+        if (!bst_en_i) begin            // без бурста: непрерывно; включение -> сразу пауза
+            run <= 1'b0;  stop_req <= 1'b0;  ncnt <= '0;
+            acc <= phase_rst_i ? 48'd0 : acc_n[47:0];
+            cyc_o <= acc_n[48];
+        end else if (phase_rst_i || start) begin
+            acc <= '0;  run <= 1'b1;  ncnt <= '0;  stop_req <= 1'b0;
+            cyc_o <= 1'b1;
+        end else if (!run) begin
+            acc <= '0;
+        end else begin
+            if (bst_stop_i) stop_req <= 1'b1;
+            if (acc_n[48]) begin
+                cyc_o <= 1'b1;
+                ncnt  <= ncnt + 32'd1;
+                if (last) begin
+                    acc <= '0;  run <= 1'b0;  stop_req <= 1'b0;
+                end else
+                    acc <= acc_n[47:0];
+            end else
+                acc <= acc_n[47:0];
+        end
+        ph <= acc[47:16] + poff_i + pm_t;
+    end
+    assign bst_run_o = run && bst_en_i;
+    assign ph_msb_o  = ph[31];
+
+    // run по конвейеру — до выбора формы (acc -> ph -> форма -> sel)
+    localparam int GD = LAT + 1;   // sel(k+LAT+2) <- acc(k), run(k) = gd[LAT]
+    logic gd [GD];
+    always_ff @(posedge clk) begin
+        gd[0] <= run || !bst_en_i;
+        for (int i = 1; i < GD; i++) gd[i] <= gd[i-1];
     end
 
     // --- синус (+ выравнивание до LAT) ---------------------------------------
@@ -96,7 +148,7 @@ module dds_core (
     logic [47:0] acc2 = '0;
     logic [31:0] ph2  = '0;
     always_ff @(posedge clk) begin
-        acc2 <= phase_rst_i ? 48'd0 : acc2 + tt_ftw_i;
+        acc2 <= (phase_rst_i || (bst_en_i && !run)) ? 48'd0 : acc2 + tt_ftw_i;
         ph2  <= acc2[47:16] + tt_poff_i;
     end
     logic signed [15:0] sine2;
@@ -159,7 +211,8 @@ module dds_core (
 
     logic signed [15:0] sel;
     always_ff @(posedge clk)
-        unique case (wave_i)
+        if (!gd[LAT])                 sel <= '0;     // вне пачки бурста
+        else unique case (wave_i)
             WAVE_SINE:            sel <= sine_d[LAT-SIN_LAT-1];
             WAVE_SQUARE, WAVE_SAW: sel <= bl;
             WAVE_TWO:             sel <= tt3;

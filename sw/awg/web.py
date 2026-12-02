@@ -11,6 +11,8 @@ API (JSON):
                              (модуляция, свип, двухтон — см. Awg.set)
   POST /api/phase_reset
   POST /api/sweep_trigger    запуск/перезапуск свипа
+  POST /api/trigger          программный триггер (бурст, одиночный свип)
+  POST /api/burst_stop       остановить пачку
   POST /api/clear_clip
   GET  /api/clock            замер частоты такта PL (~1 с)
 """
@@ -21,11 +23,11 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from awg import MOD_DEFAULTS, SWEEP_DEFAULTS, TT_DEFAULTS, Awg, AwgError  # noqa: E402
+from awg import MOD_DEFAULTS, SWEEP_DEFAULTS, TRIG_DEFAULTS, TT_DEFAULTS, Awg, AwgError  # noqa: E402
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 SET_KEYS = (("freq", "wave", "ampl", "offset", "duty", "phase", "bandlimit")
-            + tuple(MOD_DEFAULTS) + tuple(SWEEP_DEFAULTS) + tuple(TT_DEFAULTS))
+            + tuple(MOD_DEFAULTS) + tuple(SWEEP_DEFAULTS) + tuple(TT_DEFAULTS) + tuple(TRIG_DEFAULTS))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -76,6 +78,10 @@ class Handler(BaseHTTPRequestHandler):
                     self.awg.enable(bool(req["enabled"]))
             elif self.path == "/api/phase_reset":
                 self.awg.phase_reset()
+            elif self.path == "/api/trigger":
+                self.awg.trigger()
+            elif self.path == "/api/burst_stop":
+                self.awg.burst_stop()
             elif self.path == "/api/sweep_trigger":
                 self.awg.sweep_trigger()
             elif self.path == "/api/clear_clip":

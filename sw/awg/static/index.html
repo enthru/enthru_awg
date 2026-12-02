@@ -94,7 +94,7 @@ canvas { width: 100%; height: 180px; display: block; border-radius: 8px; backgro
 .frow input, .frow select { padding: 6px 8px; min-width: 0; width: 100%; }
 .frow input[type=number] { text-align: right; }
 .frow .span2 { grid-column: 2 / -1; }
-.frow.hidden, .mgrid.hidden, .status.hidden { display: none; }
+.frow.hidden, .mgrid.hidden, .status.hidden, .btn.hidden { display: none; }
 section.card.off { display: none !important; }
 .ttinfo { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
 .ttinfo td { padding: 4px 0; border-top: 1px solid var(--line); }
@@ -117,7 +117,8 @@ section[data-tab] { display: none; }
 body[data-tab="signal"]  section[data-tab="signal"],
 body[data-tab="mod"]     section[data-tab="mod"],
 body[data-tab="sweep"]   section[data-tab="sweep"],
-body[data-tab="service"] section[data-tab="service"] { display: block; }
+body[data-tab="service"] section[data-tab="service"],
+body[data-tab="burst"]   section[data-tab="burst"] { display: block; }
 </style>
 </head>
 <body>
@@ -136,6 +137,7 @@ body[data-tab="service"] section[data-tab="service"] { display: block; }
     <button data-tab="signal">Сигнал</button>
     <button data-tab="mod">Модуляция<i></i></button>
     <button data-tab="sweep">Свип<i></i></button>
+    <button data-tab="burst">Бурст<i></i></button>
     <button data-tab="service">Сервис</button>
   </nav>
   <div class="err" id="err"></div>
@@ -331,6 +333,60 @@ body[data-tab="service"] section[data-tab="service"] { display: block; }
       <div class="note" id="snote"></div>
     </section>
 
+    <section data-tab="burst" class="card full">
+      <h2>Бурст</h2>
+      <div class="seg" id="bursts"></div>
+      <div class="mgrid" id="bparams">
+        <div>
+          <div class="frow" id="r_bcyc">
+            <label for="bst_cycles">Периодов в пачке</label>
+            <input id="bst_cycles" type="number" min="1" step="1" class="span2">
+          </div>
+        </div>
+        <div class="status" style="margin-top:6px">
+          <button class="btn" id="b_trig">Запуск</button>
+          <button class="btn" id="b_stop">Стоп пачки</button>
+          <span class="pill" id="b_stat">—</span>
+        </div>
+      </div>
+      <div class="note" id="bnote"></div>
+    </section>
+
+    <section data-tab="burst" class="card">
+      <h2>Триггер</h2>
+      <div class="seg" id="tsrcs"></div>
+      <div class="frow" id="r_tedge">
+        <label for="trig_edge">Вход J6.5</label>
+        <select id="trig_edge" class="span2"><option value="rise">фронт ↑ / активная 1</option><option value="fall">спад ↓ / активный 0</option></select>
+      </div>
+      <div class="frow" id="r_tper">
+        <label for="trig_period">Период</label>
+        <input id="trig_period" type="number" min="0" step="any">
+        <select id="trig_period_u"><option value="1">s</option><option value="1e-3" selected>ms</option><option value="1e-6">µs</option></select>
+      </div>
+      <div class="frow">
+        <label for="trig_delay">Задержка</label>
+        <input id="trig_delay" type="number" min="0" step="any">
+        <select id="trig_delay_u"><option value="1">s</option><option value="1e-3" selected>ms</option><option value="1e-6">µs</option></select>
+      </div>
+      <div class="status"><span class="pill" id="t_stat">—</span></div>
+      <div class="note">Триггер запускает пачку бурста и одиночный свип. Кнопка «Запуск» работает при любом источнике. Вход: только 0…3.3 В, лучше через резистор 100–330 Ом.</div>
+    </section>
+
+    <section data-tab="burst" class="card">
+      <h2>Выход sync · J6.15</h2>
+      <div class="frow">
+        <label for="sync_src">Сигнал</label>
+        <select id="sync_src" class="span2">
+          <option value="off">выкл (0)</option><option value="carrier">меандр несущей</option>
+          <option value="burst">пачка бурста</option><option value="trigger">триггер (1 мкс)</option>
+          <option value="marker">маркер свипа</option><option value="sweep">начало прохода свипа (1 мкс)</option>
+        </select>
+      </div>
+      <label class="toggle"><input type="checkbox" id="sync_inv"><span>Инверсия</span></label>
+      <div class="note">3.3 В LVCMOS. Меандр несущей и пачка выровнены по выходу ЦАП (±1 такт).</div>
+    </section>
+
     <section data-tab="signal" class="card full">
       <h2>Превью</h2>
       <canvas id="scope" width="880" height="180"></canvas>
@@ -390,6 +446,8 @@ const MOD_NOTES = {
 const SWEEPS = [["off", "Выкл"], ["lin", "Линейный"], ["log", "Логарифм."]];
 const SWP_KEYS = ["swp_start", "swp_stop", "swp_marker", "swp_time", "swp_return",
                   "swp_hold_stop", "swp_hold_start"];
+const BURSTS = [["off", "Выкл"], ["ncyc", "N периодов"], ["inf", "Бесконечно"], ["gated", "По уровню входа"]];
+const TSRCS = [["manual", "Ручной"], ["timer", "Таймер"], ["ext", "Внешний"]];
 let st = null;            // последнее состояние с сервера
 let pending = {};         // несохранённые изменения
 let timer = null;
@@ -439,6 +497,13 @@ function buildWaves() {
     b.onclick = () => push({ sweep: id });
     $("sweeps").appendChild(b);
   }
+  for (const [list, box, key] of [[BURSTS, "bursts", "burst"], [TSRCS, "tsrcs", "trig_src"]])
+    for (const [id, name] of list) {
+      const b = document.createElement("button");
+      b.dataset.v = id; b.textContent = name;
+      b.onclick = () => push({ [key]: id });
+      $(box).appendChild(b);
+    }
   for (const f of [100, 1e3, 2e3, 10e3, 100e3, 1e6]) {
     const b = document.createElement("button");
     b.textContent = "Δ " + fmtFreq(f);
@@ -493,9 +558,11 @@ function render(s) {
   renderMod(s);
   renderSweep(s);
   renderTT(s);
+  renderBurst(s);
   for (const b of $("tabs").children)
     b.classList.toggle("active", (b.dataset.tab === "mod" && s.mod !== "off") ||
-                                 (b.dataset.tab === "sweep" && s.sweep !== "off"));
+                                 (b.dataset.tab === "sweep" && s.sweep !== "off") ||
+                                 (b.dataset.tab === "burst" && s.burst !== "off"));
   $("clip").classList.toggle("on", s.clip);
   if (s.dac_phase_steps !== undefined) {
     setIfIdle($("dacph"), s.dac_phase); setIfIdle($("dacph_r"), s.dac_phase);
@@ -562,6 +629,29 @@ function renderSweep(s) {
   $("freq").disabled = on;
   for (const b of $("quick").children) b.disabled = on;
   $("fnote").innerHTML = on ? `Включён свип ${fmtFreq(s.swp_start)} → ${fmtFreq(s.swp_stop)} — <a href="#sweep">вкладка «Свип»</a>` : "";
+}
+function renderBurst(s) {
+  for (const b of $("bursts").children) b.classList.toggle("sel", b.dataset.v === s.burst);
+  for (const b of $("tsrcs").children) b.classList.toggle("sel", b.dataset.v === s.trig_src);
+  const on = s.burst !== "off";
+  $("bparams").classList.toggle("hidden", !on);
+  $("r_bcyc").classList.toggle("hidden", s.burst !== "ncyc");
+  $("b_trig").classList.toggle("hidden", s.burst === "gated");
+  $("b_stop").classList.toggle("hidden", s.burst === "ncyc" || s.burst === "gated");
+  setIfIdle($("bst_cycles"), s.bst_cycles);
+  $("b_stat").textContent = s.bst_running ? "пачка идёт" : "пауза";
+  $("bnote").textContent = !on ? "" :
+    "Пачка начинается с фазы, заданной на вкладке «Сигнал», и кончается на целом периоде. " +
+    "Вне пачки на выходе — смещение." +
+    (s.burst === "gated" ? " Пачка идёт, пока вход J6.5 активен (полярность — в «Триггер»)." : "");
+  $("r_tedge").classList.toggle("hidden", s.trig_src !== "ext" && s.burst !== "gated");
+  $("r_tper").classList.toggle("hidden", s.trig_src !== "timer");
+  for (const k of ["trig_period", "trig_delay"])
+    setIfIdle($(k), +(s[k] / +$(k + "_u").value).toPrecision(9));
+  $("t_stat").textContent = `запусков: ${s.trig_count} · вход J6.5: ${s.trig_ext_level ? 1 : 0}`;
+  setIfIdle($("trig_edge"), s.trig_edge);
+  setIfIdle($("sync_src"), s.sync_src);
+  $("sync_inv").checked = !!s.sync_inv;
 }
 function renderTT(s) {
   const on = s.wave === "twotone";
@@ -689,6 +779,16 @@ for (const k of SWP_KEYS) {
   $(k).onchange = () => { const v = parseFloat($(k).value) * +$(k + "_u").value; if (!isNaN(v)) push({ [k]: v }); };
   $(k + "_u").onchange = () => render(st);
 }
+$("bst_cycles").onchange = () => { const v = parseInt($("bst_cycles").value); if (v > 0) push({ bst_cycles: v }); };
+for (const k of ["trig_period", "trig_delay"]) {
+  $(k).onchange = () => { const v = parseFloat($(k).value) * +$(k + "_u").value; if (!isNaN(v)) push({ [k]: v }); };
+  $(k + "_u").onchange = () => render(st);
+}
+$("trig_edge").onchange = () => push({ trig_edge: $("trig_edge").value });
+$("sync_src").onchange = () => push({ sync_src: $("sync_src").value });
+$("sync_inv").onchange = () => push({ sync_inv: $("sync_inv").checked });
+$("b_trig").onclick = async () => { try { render(await api("/api/trigger", {})); } catch (e) { setErr(e.message); } };
+$("b_stop").onclick = async () => { try { render(await api("/api/burst_stop", {})); } catch (e) { setErr(e.message); } };
 $("swp_single").onchange = () => push({ swp_single: $("swp_single").checked });
 $("swp_trig").onclick = async () => { try { render(await api("/api/sweep_trigger", {})); } catch (e) { setErr(e.message); } };
 $("mod_shape").onchange = () => push({ mod_shape: $("mod_shape").value });
@@ -711,7 +811,7 @@ async function poll() {
   setTimeout(poll, 1500);
 }
 // ---------- вкладки ----------
-const TABS = ["signal", "mod", "sweep", "service"];
+const TABS = ["signal", "mod", "sweep", "burst", "service"];
 function showTab(t) {
   if (!TABS.includes(t)) t = "signal";
   document.body.dataset.tab = t;

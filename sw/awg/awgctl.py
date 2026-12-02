@@ -9,7 +9,9 @@
   sudo ./awgctl.py set sweep=log swp_start=100 swp_stop=10e6 swp_time=2
   sudo ./awgctl.py set sweep=lin swp_single=1 ...; sudo ./awgctl.py trig
   sudo ./awgctl.py set wave=twotone tt_center=7.1e6 tt_spacing=1e3 ampl=0.9
-  sudo ./awgctl.py on | off | reset | trig | clock
+  sudo ./awgctl.py set burst=ncyc bst_cycles=5 trig_src=timer trig_period=1e-3 sync_src=burst
+  sudo ./awgctl.py on | off | reset | trig | burst | stop | clock
+      (trig — запуск свипа SWP_TRIG, burst — общий триггер, stop — стоп пачки)
 """
 import os
 import sys
@@ -35,6 +37,11 @@ def show(st):
         for k in ("tt_center", "tt_spacing", "tt_balance", "tt_phase", "tt_f1", "tt_f2",
                   "tt_imd3", "tt_level1", "tt_level2", "tt_pep"):
             print("%-14s %s" % (k, st[k]))
+    if st["burst"] != "off" or st["sync_src"] != "off":
+        for k in ("burst", "bst_cycles", "trig_src", "trig_edge", "trig_period",
+                  "trig_delay", "sync_src", "sync_inv", "bst_running", "trig_count",
+                  "trig_ext_level"):
+            print("%-14s %s" % (k, st[k]))
     if st["sweep"] != "off":
         for k in ("sweep", "swp_start", "swp_stop", "swp_time", "swp_return",
                   "swp_hold_stop", "swp_hold_start", "swp_single", "swp_marker",
@@ -43,10 +50,13 @@ def show(st):
 
 
 def conv(k, v):
-    if k in ("wave", "mod", "mod_shape", "key_src", "sweep"):
+    if k in ("wave", "mod", "mod_shape", "key_src", "sweep", "burst", "trig_src",
+             "trig_edge", "sync_src"):
         return v
-    if k in ("am_dsbsc", "bandlimit", "swp_single"):
+    if k in ("am_dsbsc", "bandlimit", "swp_single", "sync_inv"):
         return v.lower() in ("1", "true", "on", "yes")
+    if k == "bst_cycles":
+        return int(v)
     return float(v)
 
 
@@ -64,6 +74,10 @@ def main(argv):
         awg.phase_reset()
     elif cmd == "trig":
         awg.sweep_trigger()
+    elif cmd == "burst":
+        awg.trigger()
+    elif cmd == "stop":
+        awg.burst_stop()
     elif cmd == "clock":
         m = awg.measure_clock(2.0)
         print("clk %.1f Hz (%+.2f ppm)" % (m["freq"], m["ppm"]))

@@ -28,6 +28,8 @@ module tb_mod;
         .mod_type_i(mtype), .mod_shape_i(mshape), .mod_ftw_i(mftw),
         .mod_dev_i(mdev), .mod_amc_i(amc),
         .tt_ftw_i(tt_ftw), .tt_poff_i(32'd0), .tt_a1_i(tt_a1), .tt_a2_i(tt_a2),
+        .bst_en_i(1'b0), .bst_gated_i(1'b0), .bst_ncyc_i(32'd0), .bst_trig_i(1'b0),
+        .bst_stop_i(1'b0), .gate_i(1'b0), .bst_run_o(), .cyc_o(), .ph_msb_o(),
         .sample_o(y), .clip_o()
     );
 

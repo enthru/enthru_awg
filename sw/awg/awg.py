@@ -37,6 +37,21 @@ R_TT_FTW, R_TT_POFF, R_TT_AMP = 0x90, 0x98, 0x9C   # TT_FTW: LO, HI (+4)
 
 # Двухтон: тоны на center ∓ spacing/2, тон 2 относительно тона 1 — balance [дБ],
 # phase — фаза тона 2 [°]. Сумма A1 + A2 = 1 (×AMPL): пик без клипа.
+R_BST_CTRL, R_BST_NCYC, R_TRG_CTRL, R_TRG_PERIOD = 0xA0, 0xA4, 0xA8, 0xAC
+R_TRG_DELAY, R_TRG_CMD, R_SYNC_CTRL, R_TRG_STAT = 0xB0, 0xB4, 0xB8, 0xBC
+
+# Бурст: пачка из bst_cycles периодов несущей по триггеру (ncyc), до стопа
+# (inf) или пока внешний вход активен (gated). Вне пачки на выходе — offset.
+BURST_TYPES = ["off", "ncyc", "inf", "gated"]
+TRIG_SOURCES = ["manual", "timer", "ext"]
+SYNC_SOURCES = ["off", "carrier", "burst", "trigger", "marker", "sweep"]
+TRIG_DEFAULTS = {
+    "burst": "off", "bst_cycles": 1,
+    "trig_src": "manual", "trig_edge": "rise", "trig_period": 1e-3, "trig_delay": 0.0,
+    "sync_src": "off", "sync_inv": False,
+}
+_TICKS_MAX = 2**32 - 1
+
 TT_DEFAULTS = {"tt_center": 10e6, "tt_spacing": 10e3, "tt_balance": 0.0, "tt_phase": 0.0}
 
 # Модуляция. В PL: тип (MOD[2:0]) и форма источника (MOD[10:8]).
@@ -76,7 +91,9 @@ class _SimRegs:
     """Модель регистров для отладки без платы (поведение как у awg_regs)."""
 
     def __init__(self):
-        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_0004, R_TT_AMP: 0x4000_4000, R_MOD_FTW_HI: 0, R_CTRL: 0,
+        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_0005, R_BST_NCYC: 1, R_TRG_PERIOD: 122880,
+                  R_BST_CTRL: 0, R_TRG_CTRL: 0, R_TRG_DELAY: 0, R_SYNC_CTRL: 0, R_TRG_STAT: 0,
+                  R_TT_FTW: 0, R_TT_FTW + 4: 0, R_TT_POFF: 0, R_TT_AMP: 0x4000_4000, R_MOD_FTW_HI: 0, R_CTRL: 0,
                   R_MOD: 0, R_MOD_FTW: 0, R_MOD_DEV: 0, R_MOD_AMC: 0x7FFF,
                   R_FTW_LO: 0, R_FTW_HI: 0, R_POFF: 0, R_WAVE: 0,
                   R_DUTY: 0x8000_0000, R_AMPL: 0x7FFF, R_OFFS: 0,
@@ -104,7 +121,7 @@ class _SimRegs:
         elif off == R_STATUS:
             if val & 1:
                 self.r[R_STATUS] = 0
-        elif off in (R_APPLY, R_SWP_TRIG):
+        elif off in (R_APPLY, R_SWP_TRIG, R_TRG_CMD):
             pass
         elif off in (R_SWP_START + 4, R_SWP_STOP + 4):
             self.r[off] = val & 0xFFFF
@@ -173,8 +190,8 @@ class Awg:
         self.version = self.regs.read(R_VERSION)
         self.fs = self.regs.read(R_FS)
         self.bandlimit = True   # желание пользователя; в железе — только если f достаточна
-        if self.version < 0x0003_0004:
-            raise AwgError("битстрим v%d.%d устарел — нужен v3.4+"
+        if self.version < 0x0003_0005:
+            raise AwgError("битстрим v%d.%d устарел — нужен v3.5+"
                            % (self.version >> 16, self.version & 0xFFFF))
         self.mod = dict(MOD_DEFAULTS)
         self._duty_saved = 0x8000_0000   # скважность меандра на время PWM
@@ -184,6 +201,8 @@ class Awg:
         self._load_sweep()
         self.tt = dict(TT_DEFAULTS)
         self._load_tt()
+        self.trg = dict(TRIG_DEFAULTS)
+        self._load_trig()
 
     def _load_mod(self):
         """Восстановить параметры модуляции из регистров (после перезапуска)."""
@@ -227,6 +246,57 @@ class Awg:
 
     def _rd64(self, off, hi_mask=0xFFFF_FFFF):
         return self.regs.read(off) | (self.regs.read(off + 4) & hi_mask) << 32
+
+    def _load_trig(self):
+        """Бурст / триггер / sync из регистров."""
+        rd, t = self.regs.read, self.trg
+        b = rd(R_BST_CTRL)
+        t["burst"] = "off" if not b & 1 else "gated" if b & 2 else (
+            "ncyc" if rd(R_BST_NCYC) else "inf")
+        if rd(R_BST_NCYC):
+            t["bst_cycles"] = rd(R_BST_NCYC)
+        c = rd(R_TRG_CTRL)
+        t["trig_src"] = TRIG_SOURCES[c & 3] if c & 3 < 3 else "manual"
+        t["trig_edge"] = "fall" if c & 0x10 else "rise"
+        t["trig_period"] = rd(R_TRG_PERIOD) / self.fs
+        t["trig_delay"] = rd(R_TRG_DELAY) / self.fs
+        y = rd(R_SYNC_CTRL)
+        t["sync_src"] = SYNC_SOURCES[y & 7] if y & 7 < len(SYNC_SOURCES) else "off"
+        t["sync_inv"] = bool(y & 0x100)
+
+    def _check_trig(self, t):
+        for k, lst in (("burst", BURST_TYPES), ("trig_src", TRIG_SOURCES),
+                       ("trig_edge", ["rise", "fall"]), ("sync_src", SYNC_SOURCES)):
+            if t[k] not in lst:
+                raise AwgError("%s: неизвестное значение %r" % (k, t[k]))
+        t["bst_cycles"] = int(_clamp(int(t["bst_cycles"]), 1, _TICKS_MAX))
+        t["trig_period"] = _clamp(float(t["trig_period"]), 2 / self.fs, _TICKS_MAX / self.fs)
+        t["trig_delay"] = _clamp(float(t["trig_delay"]), 0.0, _TICKS_MAX / self.fs)
+        t["sync_inv"] = bool(t["sync_inv"])
+        return t
+
+    def _trig_regs(self, t, sweep_single):
+        b = t["burst"]
+        return {
+            R_BST_CTRL: (0 if b == "off" else 1) | (2 if b == "gated" else 0),
+            R_BST_NCYC: 0 if b == "inf" else t["bst_cycles"],
+            # TRG_CTRL[8]: триггер запускает и одиночный свип
+            R_TRG_CTRL: TRIG_SOURCES.index(t["trig_src"]) | (0x10 if t["trig_edge"] == "fall" else 0)
+                        | (0x100 if sweep_single else 0),
+            R_TRG_PERIOD: int(round(t["trig_period"] * self.fs)),
+            R_TRG_DELAY: int(round(t["trig_delay"] * self.fs)),
+            R_SYNC_CTRL: SYNC_SOURCES.index(t["sync_src"]) | (0x100 if t["sync_inv"] else 0),
+        }
+
+    def trigger(self):
+        """Программный запуск (бурст, одиночный свип) — при любом источнике."""
+        with self.lock:
+            self.regs.write(R_TRG_CMD, 1)
+
+    def burst_stop(self):
+        """Остановить пачку (в конце текущего периода)."""
+        with self.lock:
+            self.regs.write(R_TRG_CMD, 2)
 
     def _load_tt(self):
         """Параметры двухтона из регистров (если форма — двухтон)."""
@@ -368,6 +438,11 @@ class Awg:
             ss = rd(R_SWP_STAT)
             self._load_tt()
             st.update(self.tt)
+            self._load_trig()
+            st.update(self.trg)
+            ts = rd(R_TRG_STAT)
+            st.update(trig_ext_level=bool(ts & 1), bst_running=bool(ts & 2),
+                      trig_count=ts >> 16)
             if wave == _W_TWO:
                 f1, f2 = st["tt_center"] - st["tt_spacing"] / 2, st["tt_center"] + st["tt_spacing"] / 2
                 l1, l2 = self._tt_levels(st)
@@ -413,8 +488,19 @@ class Awg:
         [Гц] — тоны на center ∓ spacing/2; tt_balance [дБ] — тон 2
         относительно тона 1; tt_phase [°] — фаза тона 2. Уровни делятся так,
         что пик суммы = ampl (каждый тон при балансе 0 — ampl/2, −6 дБ).
-        freq в этом режиме задаёт центр. Модуляция и свип выключаются."""
-        bad = set(mod) - set(MOD_DEFAULTS) - set(SWEEP_DEFAULTS) - set(TT_DEFAULTS)
+        freq в этом режиме задаёт центр. Модуляция и свип выключаются.
+
+        Бурст и триггер (ключи TRIG_DEFAULTS): burst — off / ncyc (пачка из
+        bst_cycles периодов на каждый триггер) / inf (до burst_stop()) /
+        gated (пока внешний вход активен; trig_edge=fall — активный 0);
+        пачка начинается с фазы phase. trig_src — manual (только trigger()) /
+        timer (период trig_period, с) / ext (вход J6.5, фронт trig_edge);
+        trig_delay [с]. Триггер запускает и одиночный свип. sync_src — что
+        выдаётся на J6.15: off / carrier (меандр несущей) / burst (пачка) /
+        trigger (импульс 1 мкс) / marker (маркер свипа) / sweep (начало
+        прохода, 1 мкс); sync_inv — инверсия."""
+        bad = (set(mod) - set(MOD_DEFAULTS) - set(SWEEP_DEFAULTS) - set(TT_DEFAULTS)
+               - set(TRIG_DEFAULTS))
         if bad:
             raise AwgError("неизвестные параметры: %s" % ", ".join(sorted(bad)))
         wr, rd = self.regs.write, self.regs.read
@@ -485,6 +571,11 @@ class Awg:
                 self._swp_last = ({o: rd(o) for o in self._SWP_OFFS}, dict(swp))
             else:
                 swp = self.swp
+            trg = self._check_trig(dict(self.trg, **{k: v for k, v in kw.items()
+                                                     if k in TRIG_DEFAULTS}))
+            for off, val in self._trig_regs(trg, swp["sweep"] != "off" and swp["swp_single"]).items():
+                wr(off, val)
+            self.trg = trg
             # BLEP: INV = 2^46 / f32 (расстояние до фронта в отсчётах без деления в PL)
             f32 = ftw >> 16
             if swp["sweep"] != "off":    # BLEP считает фронт по одной частоте

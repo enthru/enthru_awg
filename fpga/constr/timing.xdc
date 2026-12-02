@@ -16,3 +16,7 @@ set_output_delay -clock dac_clk -min [expr {-1.5 - $dac_skew}] [get_ports {dac_d
 
 # Светодиоды асинхронные.
 set_false_path -to [get_ports {led_n_o[*]}]
+
+# Триггер (асинхронный, синхронизатор в trig_unit) и sync — без привязки к такту.
+set_false_path -from [get_ports trig_in_i]
+set_false_path -to   [get_ports sync_o]
