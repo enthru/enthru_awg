@@ -1,0 +1,21 @@
+#!/bin/bash
+# Прогон тестбенчей в xsim. Запуск из корня репозитория на машине с Vivado:
+#   source /opt/AMD/2025.2/Vivado/settings64.sh && fpga/sim/run_sim.sh
+set -e
+root=$(cd "$(dirname "$0")/../.." && pwd)
+work=$root/build/sim
+mkdir -p "$work" && cd "$work"
+cp "$root"/fpga/rtl/*.mem .
+
+rtl="$root/fpga/rtl/sine_taylor.sv $root/fpga/rtl/dds_core.sv $root/fpga/rtl/awg_regs.sv"
+fail=0
+for tb in tb_sine_taylor tb_awg_regs; do
+    xvlog -sv $rtl "$root/fpga/sim/$tb.sv" > "$tb.xvlog.log"
+    xelab -debug off --timescale 1ns/1ps "$tb" -s "$tb" > "$tb.xelab.log"
+    xsim "$tb" -R > "$tb.log"
+    res=$(grep -E "^(PASS|FAIL)" "$tb.log" || echo "FAIL (no result)")
+    echo "$tb: $res"
+    grep -E "^(ERR|sine_taylor:)" "$tb.log" || true
+    [[ $res == PASS ]] || fail=1
+done
+exit $fail

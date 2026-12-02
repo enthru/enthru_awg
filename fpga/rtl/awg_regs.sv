@@ -1,0 +1,157 @@
+// Регистры AWG, слейв AXI4-Lite (32 бит, только полные 32-битные записи).
+// Карта регистров — docs/regmap.md.
+//
+// Параметры генератора пишутся в теневые регистры и переносятся в рабочие
+// атомарно записью в APPLY: частота, фаза, форма и амплитуда меняются
+// в одном такте.
+module awg_regs #(
+    parameter logic [31:0] VERSION = 32'h0002_0000,
+    parameter logic [31:0] FS_HZ   = 32'd122_880_000
+) (
+    input  logic        clk,
+    input  logic        rstn,
+
+    // AXI4-Lite
+    input  logic [15:0] s_awaddr,
+    input  logic        s_awvalid,
+    output logic        s_awready,
+    input  logic [31:0] s_wdata,
+    input  logic [3:0]  s_wstrb,
+    input  logic        s_wvalid,
+    output logic        s_wready,
+    output logic [1:0]  s_bresp,
+    output logic        s_bvalid,
+    input  logic        s_bready,
+    input  logic [15:0] s_araddr,
+    input  logic        s_arvalid,
+    output logic        s_arready,
+    output logic [31:0] s_rdata,
+    output logic [1:0]  s_rresp,
+    output logic        s_rvalid,
+    input  logic        s_rready,
+
+    // в DDS
+    output logic               enable_o,
+    output logic               phase_rst_o,
+    output logic [47:0]        ftw_o,
+    output logic [31:0]        poff_o,
+    output logic [2:0]         wave_o,
+    output logic [31:0]        duty_o,
+    output logic signed [15:0] ampl_o,
+    output logic signed [15:0] offs_o,
+    input  logic               clip_i
+);
+
+    localparam logic [31:0] ID = 32'h4157_4731;  // "AWG1"
+
+    // адреса (байтовые)
+    localparam logic [7:0] A_ID      = 8'h00;
+    localparam logic [7:0] A_VERSION = 8'h04;
+    localparam logic [7:0] A_CTRL    = 8'h08;
+    localparam logic [7:0] A_APPLY   = 8'h0C;
+    localparam logic [7:0] A_FTW_LO  = 8'h10;
+    localparam logic [7:0] A_FTW_HI  = 8'h14;
+    localparam logic [7:0] A_POFF    = 8'h18;
+    localparam logic [7:0] A_WAVE    = 8'h1C;
+    localparam logic [7:0] A_DUTY    = 8'h20;
+    localparam logic [7:0] A_AMPL    = 8'h24;
+    localparam logic [7:0] A_OFFS    = 8'h28;
+    localparam logic [7:0] A_STATUS  = 8'h2C;
+    localparam logic [7:0] A_CLKCNT  = 8'h30;
+    localparam logic [7:0] A_FS      = 8'h34;
+
+    // теневые
+    logic [47:0]        sh_ftw;
+    logic [31:0]        sh_poff, sh_duty;
+    logic [2:0]         sh_wave;
+    logic signed [15:0] sh_ampl, sh_offs;
+
+    logic        clip_sticky;
+    logic [31:0] clk_cnt;
+
+    assign s_bresp = 2'b00;
+    assign s_rresp = 2'b00;
+
+    always_ff @(posedge clk) clk_cnt <= clk_cnt + 32'd1;
+
+    always_ff @(posedge clk) begin
+        phase_rst_o <= 1'b0;
+        if (clip_i) clip_sticky <= 1'b1;
+
+        if (!rstn) begin
+            s_awready <= 1'b0;  s_wready <= 1'b0;  s_bvalid <= 1'b0;
+            s_arready <= 1'b0;  s_rvalid <= 1'b0;  s_rdata  <= '0;
+            enable_o  <= 1'b0;
+            sh_ftw  <= '0;            ftw_o  <= '0;
+            sh_poff <= '0;            poff_o <= '0;
+            sh_wave <= '0;            wave_o <= '0;
+            sh_duty <= 32'h8000_0000; duty_o <= 32'h8000_0000;
+            sh_ampl <= 16'sh7FFF;     ampl_o <= 16'sh7FFF;
+            sh_offs <= '0;            offs_o <= '0;
+            clip_sticky <= 1'b0;
+        end else begin
+            // ---- запись: адрес и данные принимаются вместе ----
+            // Такт N: решение + запись регистра, AWREADY/WREADY := 1.
+            // Такт N+1: рукопожатие AW/W, BVALID := 1 (ответ строго после).
+            s_awready <= 1'b0;
+            s_wready  <= 1'b0;
+            if (s_awready)
+                s_bvalid <= 1'b1;
+            else if (s_bvalid && s_bready)
+                s_bvalid <= 1'b0;
+
+            if (s_awvalid && s_wvalid && !s_awready && !s_bvalid) begin
+                s_awready <= 1'b1;
+                s_wready  <= 1'b1;
+                unique case (s_awaddr[7:0])
+                    A_CTRL: begin
+                        enable_o    <= s_wdata[0];
+                        phase_rst_o <= s_wdata[1];
+                    end
+                    A_APPLY: if (s_wdata[0]) begin
+                        ftw_o  <= sh_ftw;   poff_o <= sh_poff;
+                        wave_o <= sh_wave;  duty_o <= sh_duty;
+                        ampl_o <= sh_ampl;  offs_o <= sh_offs;
+                    end
+                    A_FTW_LO: sh_ftw[31:0]  <= s_wdata;
+                    A_FTW_HI: sh_ftw[47:32] <= s_wdata[15:0];
+                    A_POFF:   sh_poff <= s_wdata;
+                    A_WAVE:   sh_wave <= s_wdata[2:0];
+                    A_DUTY:   sh_duty <= s_wdata;
+                    A_AMPL:   sh_ampl <= s_wdata[15:0];
+                    A_OFFS:   sh_offs <= s_wdata[15:0];
+                    A_STATUS: if (s_wdata[0]) clip_sticky <= 1'b0;  // W1C
+                    default: ;
+                endcase
+            end
+
+            // ---- чтение (та же схема: RVALID после рукопожатия AR) ----
+            s_arready <= 1'b0;
+            if (s_arready)
+                s_rvalid <= 1'b1;
+            else if (s_rvalid && s_rready)
+                s_rvalid <= 1'b0;
+
+            if (s_arvalid && !s_arready && !s_rvalid) begin
+                s_arready <= 1'b1;
+                unique case (s_araddr[7:0])
+                    A_ID:      s_rdata <= ID;
+                    A_VERSION: s_rdata <= VERSION;
+                    A_CTRL:    s_rdata <= {31'd0, enable_o};
+                    A_FTW_LO:  s_rdata <= sh_ftw[31:0];
+                    A_FTW_HI:  s_rdata <= {16'd0, sh_ftw[47:32]};
+                    A_POFF:    s_rdata <= sh_poff;
+                    A_WAVE:    s_rdata <= {29'd0, sh_wave};
+                    A_DUTY:    s_rdata <= sh_duty;
+                    A_AMPL:    s_rdata <= {{16{sh_ampl[15]}}, sh_ampl};
+                    A_OFFS:    s_rdata <= {{16{sh_offs[15]}}, sh_offs};
+                    A_STATUS:  s_rdata <= {31'd0, clip_sticky};
+                    A_CLKCNT:  s_rdata <= clk_cnt;
+                    A_FS:      s_rdata <= FS_HZ;
+                    default:   s_rdata <= 32'hDEAD_BEEF;
+                endcase
+            end
+        end
+    end
+
+endmodule

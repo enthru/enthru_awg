@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>enthru AWG</title>
+<style>
+:root {
+  --bg: #0f1115; --panel: #171a21; --panel2: #1e222b; --line: #2a2f3a;
+  --text: #e6e8ec; --muted: #8b93a3; --accent: #f5a524; --accent-ink: #1a1200;
+  --on: #22c55e; --off: #3a404d; --warn: #ef4444; --trace: #f5a524; --grid: #252a34;
+  --radius: 10px;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f3f4f6; --panel: #ffffff; --panel2: #f7f7f9; --line: #dfe2e8;
+    --text: #15181e; --muted: #667085; --accent: #d97706; --accent-ink: #ffffff;
+    --off: #c9ced8; --trace: #d97706; --grid: #eceef2;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+.wrap { max-width: 920px; margin: 0 auto; padding: 16px; }
+header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+header h1 { font-size: 18px; margin: 0; letter-spacing: .02em; }
+header h1 b { color: var(--accent); }
+.pill { font-size: 12px; color: var(--muted); border: 1px solid var(--line);
+        border-radius: 999px; padding: 2px 10px; white-space: nowrap; }
+.pill.bad { color: var(--warn); border-color: var(--warn); }
+.spacer { flex: 1; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
+.card h2 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em;
+           color: var(--muted); margin: 0 0 10px; }
+.full { grid-column: 1 / -1; }
+
+.out { display: flex; align-items: center; gap: 14px; }
+.outbtn { appearance: none; border: 0; cursor: pointer; border-radius: var(--radius);
+          padding: 12px 22px; font-weight: 700; font-size: 15px; letter-spacing: .06em;
+          background: var(--off); color: var(--text); min-width: 130px; }
+.outbtn.on { background: var(--on); color: #04140a; box-shadow: 0 0 0 3px color-mix(in srgb, var(--on) 30%, transparent); }
+
+.waves { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+@media (max-width: 420px) { .waves { grid-template-columns: repeat(3, 1fr); } }
+.waves button { appearance: none; cursor: pointer; background: var(--panel2); color: var(--text);
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px 4px 6px; font-size: 12px; }
+.waves button svg { display: block; margin: 0 auto 4px; width: 36px; height: 18px;
+  stroke: currentColor; fill: none; stroke-width: 2; }
+.waves button.sel { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+
+.freq { display: flex; gap: 8px; align-items: stretch; }
+.freq input { flex: 1; min-width: 0; font: 600 30px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  padding: 10px 12px; text-align: right; }
+.freq select { font-size: 16px; padding: 0 10px; }
+.quick { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.quick button { appearance: none; cursor: pointer; background: var(--panel2); color: var(--muted);
+  border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font-size: 12px; }
+
+input, select { background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+  border-radius: 8px; font: inherit; }
+input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 0; }
+
+.row { display: grid; grid-template-columns: 86px 1fr 96px; align-items: center; gap: 10px; margin: 10px 0; }
+.row label { color: var(--muted); font-size: 13px; }
+.row input[type=number] { padding: 6px 8px; text-align: right; width: 100%; }
+.row .hint { grid-column: 2 / -1; font-size: 12px; color: var(--muted); margin-top: -6px; }
+input[type=range] { width: 100%; accent-color: var(--accent); background: transparent; border: 0; }
+.row.hidden { display: none; }
+
+canvas { width: 100%; height: 180px; display: block; border-radius: 8px; background: var(--panel2); }
+.status { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+.btn { appearance: none; cursor: pointer; background: var(--panel2); color: var(--text);
+  border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; font-size: 13px; }
+.clip { color: var(--muted); }
+.clip.on { color: #fff; background: var(--warn); border-color: var(--warn); }
+.err { color: var(--warn); font-size: 13px; min-height: 1.2em; margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1><b>enthru</b> AWG</h1>
+    <span class="pill" id="conn">подключение…</span>
+    <span class="pill" id="fsinfo"></span>
+    <span class="spacer"></span>
+    <div class="out">
+      <button class="outbtn" id="out">OUTPUT OFF</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <section class="card full">
+      <h2>Форма</h2>
+      <div class="waves" id="waves"></div>
+    </section>
+
+    <section class="card">
+      <h2>Частота</h2>
+      <div class="freq">
+        <input id="freq" type="number" min="0" step="any" inputmode="decimal" aria-label="Частота">
+        <select id="funit" aria-label="Единицы">
+          <option value="1">Hz</option><option value="1e3">kHz</option><option value="1e6" selected>MHz</option>
+        </select>
+      </div>
+      <div class="quick" id="quick"></div>
+      <div class="row">
+        <label for="phase">Фаза, °</label>
+        <input id="phase_r" type="range" min="0" max="360" step="1">
+        <input id="phase" type="number" min="0" max="360" step="0.1">
+      </div>
+      <button class="btn" id="preset">Сброс фазы</button>
+    </section>
+
+    <section class="card">
+      <h2>Уровень</h2>
+      <div class="row">
+        <label for="ampl">Амплитуда, %</label>
+        <input id="ampl_r" type="range" min="0" max="100" step="0.1">
+        <input id="ampl" type="number" min="-100" max="100" step="0.1">
+        <div class="hint" id="dbfs"></div>
+      </div>
+      <div class="row">
+        <label for="offset">Смещение, %</label>
+        <input id="offset_r" type="range" min="-100" max="100" step="0.1">
+        <input id="offset" type="number" min="-100" max="100" step="0.1">
+      </div>
+      <div class="row" id="duty_row">
+        <label for="duty">Скважн., %</label>
+        <input id="duty_r" type="range" min="0" max="100" step="0.1">
+        <input id="duty" type="number" min="0" max="100" step="0.1">
+      </div>
+      <div class="hint" style="font-size:12px;color:var(--muted)">% от полной шкалы ЦАП. Калибровка в вольтах — позже.</div>
+    </section>
+
+    <section class="card full">
+      <h2>Превью</h2>
+      <canvas id="scope" width="880" height="180"></canvas>
+      <div class="status">
+        <button class="btn clip" id="clip" title="Сбросить">CLIP</button>
+        <button class="btn" id="clockbtn">Замерить такт</button>
+        <span class="pill" id="clock">—</span>
+      </div>
+      <div class="err" id="err"></div>
+    </section>
+  </div>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const WAVES = [
+  ["sine", "Синус", "M1 9 C6 -3, 12 -3, 18 9 S30 21, 35 9"],
+  ["square", "Меандр", "M1 15 H9 V3 H18 V15 H27 V3 H35"],
+  ["triangle", "Треуг.", "M1 15 L9 3 L18 15 L27 3 L35 15"],
+  ["saw", "Пила", "M1 15 L17 3 V15 L33 3 V15"],
+  ["noise", "Шум", "M1 9 L4 4 L7 13 L10 6 L13 15 L16 3 L19 11 L22 5 L25 14 L28 7 L31 12 L35 8"],
+  ["dc", "DC", "M1 6 H35"],
+];
+let st = null;            // последнее состояние с сервера
+let pending = {};         // несохранённые изменения
+let timer = null;
+
+// ---------- API ----------
+async function api(path, body) {
+  const opt = body === undefined ? {} :
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const r = await fetch(path, opt);
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+function setErr(msg) { $("err").textContent = msg || ""; }
+function push(changes) {
+  Object.assign(pending, changes);
+  Object.assign(st, changes);
+  draw();
+  clearTimeout(timer);
+  timer = setTimeout(flush, 120);
+}
+async function flush() {
+  const body = pending; pending = {};
+  if (!Object.keys(body).length) return;
+  try { render(await api("/api/state", body)); setErr(""); }
+  catch (e) { setErr(e.message); }
+}
+
+// ---------- UI ----------
+function buildWaves() {
+  for (const [id, name, path] of WAVES) {
+    const b = document.createElement("button");
+    b.dataset.wave = id;
+    b.innerHTML = `<svg viewBox="0 0 36 18"><path d="${path}"/></svg>${name}`;
+    b.onclick = () => push({ wave: id });
+    $("waves").appendChild(b);
+  }
+  for (const f of [1e3, 1e4, 1e5, 1e6, 5e6, 10e6, 25e6]) {
+    const b = document.createElement("button");
+    b.textContent = fmtFreq(f);
+    b.onclick = () => push({ freq: f });
+    $("quick").appendChild(b);
+  }
+}
+function fmtFreq(f) {
+  if (f >= 1e6) return +(f / 1e6).toPrecision(6) + " MHz";
+  if (f >= 1e3) return +(f / 1e3).toPrecision(6) + " kHz";
+  return +f.toPrecision(6) + " Hz";
+}
+// пара ползунок + число
+function bindPair(key, scale) {
+  const r = $(key + "_r"), n = $(key);
+  const send = (v) => { if (!isNaN(v)) push({ [key]: v / scale }); };
+  r.oninput = () => { n.value = r.value; send(+r.value); };
+  n.onchange = () => { r.value = n.value; send(+n.value); };
+}
+function setIfIdle(el, v) { if (document.activeElement !== el) el.value = v; }
+
+function render(s) {
+  st = s;
+  $("conn").textContent = s.sim ? "симуляция" : "подключено";
+  $("conn").classList.remove("bad");
+  $("fsinfo").textContent = `fs ${(s.fs / 1e6).toFixed(2)} MHz · v${s.version}`;
+  const out = $("out");
+  out.textContent = s.enabled ? "OUTPUT ON" : "OUTPUT OFF";
+  out.classList.toggle("on", s.enabled);
+  for (const b of $("waves").children) b.classList.toggle("sel", b.dataset.wave === s.wave);
+
+  const unit = +$("funit").value;
+  setIfIdle($("freq"), +(s.freq / unit).toPrecision(10));
+  for (const [k, v] of [["ampl", s.ampl * 100], ["offset", s.offset * 100],
+                        ["duty", s.duty * 100], ["phase", s.phase]]) {
+    const r = +v.toFixed(k === "phase" ? 1 : 2);
+    setIfIdle($(k), r); setIfIdle($(k + "_r"), r);
+  }
+  const a = Math.abs(s.ampl);
+  $("dbfs").textContent = a > 0 ? `${(20 * Math.log10(a)).toFixed(2)} dBFS` : "−∞ dBFS";
+  $("duty_row").classList.toggle("hidden", s.wave !== "square");
+  $("clip").classList.toggle("on", s.clip);
+  draw();
+}
+
+// ---------- превью ----------
+function sample(w, x, duty) {          // x — фаза в периодах, результат -1..1
+  const p = x - Math.floor(x);
+  switch (w) {
+    case "sine": return Math.sin(2 * Math.PI * p);
+    case "square": return p < duty ? 1 : -1;
+    case "triangle": return p < .5 ? -1 + 4 * p : 3 - 4 * p;
+    case "saw": return -1 + 2 * p;
+    case "noise": return Math.random() * 2 - 1;
+    case "dc": return 1;
+  }
+  return 0;
+}
+function draw() {
+  if (!st) return;
+  const c = $("scope"), g = c.getContext("2d");
+  const dpr = window.devicePixelRatio || 1;
+  const W = c.clientWidth, H = c.clientHeight;
+  if (c.width !== W * dpr) { c.width = W * dpr; c.height = H * dpr; }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const css = getComputedStyle(document.documentElement);
+  g.clearRect(0, 0, W, H);
+  const y = (v) => H / 2 - v * (H / 2 - 12);
+  g.strokeStyle = css.getPropertyValue("--grid"); g.lineWidth = 1;
+  for (const v of [-1, -.5, 0, .5, 1]) { g.beginPath(); g.moveTo(0, y(v)); g.lineTo(W, y(v)); g.stroke(); }
+  g.setLineDash([4, 4]); g.strokeStyle = css.getPropertyValue("--warn");
+  for (const v of [-1, 1]) { g.beginPath(); g.moveTo(0, y(v)); g.lineTo(W, y(v)); g.stroke(); }
+  g.setLineDash([]);
+  g.strokeStyle = css.getPropertyValue("--trace"); g.lineWidth = 2;
+  g.globalAlpha = st.enabled ? 1 : 0.35;
+  g.beginPath();
+  const ph = st.phase / 360;
+  for (let i = 0; i <= W; i++) {
+    let v = sample(st.wave, i / W * 2 + ph, st.duty) * st.ampl + st.offset;
+    v = Math.max(-1, Math.min(1, v));
+    i ? g.lineTo(i, y(v)) : g.moveTo(i, y(v));
+  }
+  g.stroke(); g.globalAlpha = 1;
+}
+
+// ---------- события ----------
+$("out").onclick = () => push({ enabled: !st.enabled });
+$("freq").onchange = () => {
+  const v = parseFloat($("freq").value) * +$("funit").value;
+  if (!isNaN(v)) push({ freq: v });
+};
+$("funit").onchange = () => render(st);
+bindPair("ampl", 100); bindPair("offset", 100); bindPair("duty", 100); bindPair("phase", 1);
+$("preset").onclick = async () => { try { render(await api("/api/phase_reset", {})); } catch (e) { setErr(e.message); } };
+$("clip").onclick = async () => { try { render(await api("/api/clear_clip", {})); } catch (e) { setErr(e.message); } };
+$("clockbtn").onclick = async () => {
+  $("clock").textContent = "замер…";
+  try {
+    const m = await api("/api/clock");
+    $("clock").textContent = `${(m.freq / 1e6).toFixed(6)} MHz · ${m.ppm >= 0 ? "+" : ""}${m.ppm.toFixed(1)} ppm`;
+  } catch (e) { $("clock").textContent = "ошибка"; setErr(e.message); }
+};
+window.addEventListener("resize", draw);
+
+async function poll() {
+  if (!Object.keys(pending).length) {
+    try { render(await api("/api/state")); }
+    catch (e) { $("conn").textContent = "нет связи"; $("conn").classList.add("bad"); }
+  }
+  setTimeout(poll, 1500);
+}
+buildWaves();
+poll();
+</script>
+</body>
+</html>

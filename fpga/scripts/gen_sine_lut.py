@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
-"""Генерирует таблицу синуса для bring-up NCO: N точек, знаковые 14 бит, hex."""
+"""Генерирует таблицы синуса (полный период, знаковые, hex) для PL.
+
+  sine_lut_4096x14.mem — bring-up NCO, 14 бит
+  sine_lut_4096x18.mem — DDS с коррекцией Тейлора, 18 бит
+"""
 import math
-import sys
+import os
 
 N = 4096
-AMP = 8191  # 2^13 - 1, без клипа
-out = sys.argv[1] if len(sys.argv) > 1 else "fpga/rtl/sine_lut_4096x14.mem"
+here = os.path.join(os.path.dirname(__file__), "..", "rtl")
 
-with open(out, "w") as f:
-    for i in range(N):
-        v = round(AMP * math.sin(2 * math.pi * i / N))
-        f.write("%04x\n" % (v & 0x3FFF))
+for bits, digits in ((14, 4), (18, 5)):
+    amp = (1 << (bits - 1)) - 1
+    mask = (1 << bits) - 1
+    with open(os.path.join(here, "sine_lut_4096x%d.mem" % bits), "w") as f:
+        for i in range(N):
+            v = round(amp * math.sin(2 * math.pi * i / N))
+            f.write("%0*x\n" % (digits, v & mask))

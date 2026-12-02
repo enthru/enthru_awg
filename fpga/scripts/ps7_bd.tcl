@@ -1,12 +1,20 @@
 # Block design "ps": экземпляр PS7 для S9.
+#
 # PS7 обязателен в каждом битстриме: без него сигналы PL->PS (IRQ_F2P,
 # DDRARB и т.д.) не заданы, и после загрузки PL система виснет
-# (проверено на плате).
-# Настройки PS здесь на PL не влияют: PS настраивает FSBL образа.
+# (проверено на плате 2026-12-02).
+# Настройки PS здесь на PS не влияют: PS настраивает FSBL образа.
+#
+# Если перед source задано `set ps7_gp0 1`, наружу выводится AXI4-Lite
+# мастер M_AXI (PS M_AXI_GP0 -> протокол-конвертер), адрес 0x4000_0000,
+# 64 КБ. Такт aclk и сброс aresetn подаются извне (из PL).
+
+if {![info exists ps7_gp0]} { set ps7_gp0 0 }
+
 create_bd_design ps
 set ps [create_bd_cell -type ip -vlnv xilinx.com:ip:processing_system7 ps7]
 set_property -dict [list \
-    CONFIG.PCW_USE_M_AXI_GP0 0 \
+    CONFIG.PCW_USE_M_AXI_GP0 $ps7_gp0 \
     CONFIG.PCW_EN_CLK0_PORT  0 \
     CONFIG.PCW_EN_RST0_PORT  0 \
 ] $ps
@@ -14,5 +22,32 @@ make_bd_intf_pins_external [get_bd_intf_pins ps7/DDR]
 make_bd_intf_pins_external [get_bd_intf_pins ps7/FIXED_IO]
 set_property name DDR      [get_bd_intf_ports DDR_0]
 set_property name FIXED_IO [get_bd_intf_ports FIXED_IO_0]
+
+if {$ps7_gp0} {
+    create_bd_port -dir I -type clk -freq_hz 122880000 aclk
+    create_bd_port -dir I -type rst aresetn
+    set_property CONFIG.POLARITY ACTIVE_LOW [get_bd_ports aresetn]
+
+    set conv [create_bd_cell -type ip -vlnv xilinx.com:ip:axi_protocol_converter conv]
+    set_property CONFIG.MI_PROTOCOL AXI4LITE $conv
+
+    connect_bd_intf_net [get_bd_intf_pins ps7/M_AXI_GP0] [get_bd_intf_pins conv/S_AXI]
+    connect_bd_net [get_bd_ports aclk] \
+        [get_bd_pins ps7/M_AXI_GP0_ACLK] [get_bd_pins conv/aclk]
+    connect_bd_net [get_bd_ports aresetn] [get_bd_pins conv/aresetn]
+
+    set m [create_bd_intf_port -mode Master \
+        -vlnv xilinx.com:interface:aximm_rtl:1.0 M_AXI]
+    set_property -dict [list CONFIG.PROTOCOL AXI4LITE \
+        CONFIG.ADDR_WIDTH 32 CONFIG.DATA_WIDTH 32] $m
+    connect_bd_intf_net [get_bd_intf_pins conv/M_AXI] $m
+    set_property CONFIG.ASSOCIATED_BUSIF M_AXI [get_bd_ports aclk]
+    set_property CONFIG.ASSOCIATED_RESET aresetn [get_bd_ports aclk]
+
+    assign_bd_address -offset 0x40000000 -range 64K \
+        -target_address_space [get_bd_addr_spaces ps7/Data] \
+        [get_bd_addr_segs M_AXI/Reg] -force
+}
+
 validate_bd_design
 save_bd_design

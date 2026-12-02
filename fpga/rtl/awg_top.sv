@@ -1,0 +1,125 @@
+// M2: AWG с управлением из Linux.
+//
+//   CVHD-950 -> K17 -> BUFG -> clk (122.88 МГц): DDS, регистры, AXI GP0
+//   PS M_AXI_GP0 -> AXI4-Lite -> awg_regs -> dds_core -> dac904_if -> ЦАП
+//
+// Внимание: интерфейс AXI тактуется от внешнего VCXO. Без такта 122.88 МГц
+// обращение CPU к 0x4000_0000 повесит систему.
+//
+// Светодиоды (активный 0):
+//   led[0] — мигает ~0.9 Гц: такт есть
+//   led[1] — выход включён (CTRL.enable)
+//   led[2] — было насыщение (STATUS.clip)
+//   led[3] — горит: битстрим загружен
+module awg_top (
+    inout  wire  [14:0] DDR_addr,
+    inout  wire  [2:0]  DDR_ba,
+    inout  wire         DDR_cas_n,
+    inout  wire         DDR_ck_n,
+    inout  wire         DDR_ck_p,
+    inout  wire         DDR_cke,
+    inout  wire         DDR_cs_n,
+    inout  wire  [3:0]  DDR_dm,
+    inout  wire  [31:0] DDR_dq,
+    inout  wire  [3:0]  DDR_dqs_n,
+    inout  wire  [3:0]  DDR_dqs_p,
+    inout  wire         DDR_odt,
+    inout  wire         DDR_ras_n,
+    inout  wire         DDR_reset_n,
+    inout  wire         DDR_we_n,
+    inout  wire         FIXED_IO_ddr_vrn,
+    inout  wire         FIXED_IO_ddr_vrp,
+    inout  wire  [53:0] FIXED_IO_mio,
+    inout  wire         FIXED_IO_ps_clk,
+    inout  wire         FIXED_IO_ps_porb,
+    inout  wire         FIXED_IO_ps_srstb,
+
+    input  logic        clk_122m88_i,
+    output logic [13:0] dac_dat_o,
+    output logic        dac_clk_o,
+    output logic [3:0]  led_n_o
+);
+
+    // --- такт и сброс --------------------------------------------------------
+    logic clk_ibuf, clk;
+    IBUF u_ibuf (.I(clk_122m88_i), .O(clk_ibuf));
+    BUFG u_bufg (.I(clk_ibuf),     .O(clk));
+
+    // Сброс после старта такта: ~0.5 мс.
+    logic [15:0] por_cnt = '0;
+    logic        rstn    = 1'b0;
+    always_ff @(posedge clk) begin
+        if (!(&por_cnt)) por_cnt <= por_cnt + 16'd1;
+        rstn <= &por_cnt;
+    end
+
+    // --- PS7 + AXI4-Lite -----------------------------------------------------
+    logic [31:0] awaddr, araddr, wdata, rdata;
+    logic [2:0]  awprot, arprot;
+    logic [3:0]  wstrb;
+    logic [1:0]  bresp, rresp;
+    logic        awvalid, awready, wvalid, wready, bvalid, bready;
+    logic        arvalid, arready, rvalid, rready;
+
+    ps_wrapper u_ps (
+        .DDR_addr, .DDR_ba, .DDR_cas_n, .DDR_ck_n, .DDR_ck_p, .DDR_cke,
+        .DDR_cs_n, .DDR_dm, .DDR_dq, .DDR_dqs_n, .DDR_dqs_p, .DDR_odt,
+        .DDR_ras_n, .DDR_reset_n, .DDR_we_n,
+        .FIXED_IO_ddr_vrn, .FIXED_IO_ddr_vrp, .FIXED_IO_mio,
+        .FIXED_IO_ps_clk, .FIXED_IO_ps_porb, .FIXED_IO_ps_srstb,
+        .aclk          (clk),
+        .aresetn       (rstn),
+        .M_AXI_awaddr  (awaddr),  .M_AXI_awprot (awprot),
+        .M_AXI_awvalid (awvalid), .M_AXI_awready(awready),
+        .M_AXI_wdata   (wdata),   .M_AXI_wstrb  (wstrb),
+        .M_AXI_wvalid  (wvalid),  .M_AXI_wready (wready),
+        .M_AXI_bresp   (bresp),   .M_AXI_bvalid (bvalid),
+        .M_AXI_bready  (bready),
+        .M_AXI_araddr  (araddr),  .M_AXI_arprot (arprot),
+        .M_AXI_arvalid (arvalid), .M_AXI_arready(arready),
+        .M_AXI_rdata   (rdata),   .M_AXI_rresp  (rresp),
+        .M_AXI_rvalid  (rvalid),  .M_AXI_rready (rready)
+    );
+
+    // --- регистры и DDS ------------------------------------------------------
+    logic               enable, phase_rst, clip;
+    logic [47:0]        ftw;
+    logic [31:0]        poff, duty;
+    logic [2:0]         wave;
+    logic signed [15:0] ampl, offs;
+    logic signed [13:0] sample;
+
+    awg_regs u_regs (
+        .clk, .rstn,
+        .s_awaddr(awaddr[15:0]), .s_awvalid(awvalid), .s_awready(awready),
+        .s_wdata(wdata), .s_wstrb(wstrb), .s_wvalid(wvalid), .s_wready(wready),
+        .s_bresp(bresp), .s_bvalid(bvalid), .s_bready(bready),
+        .s_araddr(araddr[15:0]), .s_arvalid(arvalid), .s_arready(arready),
+        .s_rdata(rdata), .s_rresp(rresp), .s_rvalid(rvalid), .s_rready(rready),
+        .enable_o(enable), .phase_rst_o(phase_rst),
+        .ftw_o(ftw), .poff_o(poff), .wave_o(wave), .duty_o(duty),
+        .ampl_o(ampl), .offs_o(offs), .clip_i(clip)
+    );
+
+    dds_core u_dds (
+        .clk, .enable_i(enable), .phase_rst_i(phase_rst),
+        .ftw_i(ftw), .poff_i(poff), .wave_i(wave), .duty_i(duty),
+        .ampl_i(ampl), .offs_i(offs),
+        .sample_o(sample), .clip_o(clip)
+    );
+
+    dac904_if u_dac (
+        .clk, .sample_i(sample), .dac_dat_o, .dac_clk_o
+    );
+
+    // --- светодиоды ----------------------------------------------------------
+    logic [26:0] hb = '0;
+    logic        clip_led = 1'b0;
+    always_ff @(posedge clk) begin
+        hb <= hb + 27'd1;
+        if (clip) clip_led <= 1'b1;
+        else if (&hb[22:0]) clip_led <= 1'b0;   // гаснет через ~70 мс
+    end
+    assign led_n_o = ~{1'b1, clip_led, enable, hb[26]};
+
+endmodule

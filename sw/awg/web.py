@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Веб-интерфейс AWG. Только stdlib (Python 3.8+).
+
+  sudo python3 web.py [--port 8080] [--sim]
+
+API (JSON):
+  GET  /api/state            текущее состояние
+  POST /api/state            {"freq":..,"wave":..,"ampl":..,"offset":..,
+                              "duty":..,"phase":..,"enabled":..} — любые поля
+  POST /api/phase_reset
+  POST /api/clear_clip
+  GET  /api/clock            замер частоты такта PL (~1 с)
+"""
+import argparse
+import json
+import os
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from awg import Awg, AwgError  # noqa: E402
+
+STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+SET_KEYS = ("freq", "wave", "ampl", "offset", "duty", "phase")
+
+
+class Handler(BaseHTTPRequestHandler):
+    awg = None  # type: Awg
+
+    def log_message(self, fmt, *args):  # без лога на каждый опрос
+        pass
+
+    def _json(self, obj, code=200):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _error(self, msg, code=400):
+        self._json({"error": msg}, code)
+
+    def do_GET(self):
+        if self.path in ("/", "/index.html"):
+            with open(os.path.join(STATIC, "index.html"), "rb") as f:
+                body = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif self.path == "/api/state":
+            self._json(self.awg.state())
+        elif self.path == "/api/clock":
+            self._json(self.awg.measure_clock(1.0))
+        else:
+            self._error("not found", 404)
+
+    def do_POST(self):
+        try:
+            n = int(self.headers.get("Content-Length", 0))
+            req = json.loads(self.rfile.read(n) or b"{}") if n else {}
+            if self.path == "/api/state":
+                params = {k: req[k] for k in SET_KEYS if k in req}
+                if params:
+                    self.awg.set(**params)
+                if "enabled" in req:
+                    self.awg.enable(bool(req["enabled"]))
+            elif self.path == "/api/phase_reset":
+                self.awg.phase_reset()
+            elif self.path == "/api/clear_clip":
+                self.awg.clear_clip()
+            else:
+                return self._error("not found", 404)
+            self._json(self.awg.state())
+        except (AwgError, ValueError, TypeError) as e:
+            self._error(str(e))
+
+
+def main():
+    ap = argparse.ArgumentParser(description="AWG web UI")
+    ap.add_argument("--port", type=int, default=8080)
+    ap.add_argument("--bind", default="0.0.0.0")
+    ap.add_argument("--sim", action="store_true", help="без железа")
+    a = ap.parse_args()
+    try:
+        Handler.awg = Awg(sim=a.sim)
+    except AwgError as e:
+        sys.exit("AWG: %s" % e)
+    srv = ThreadingHTTPServer((a.bind, a.port), Handler)
+    print("AWG web UI: http://%s:%d/%s" % (a.bind, a.port, " (sim)" if a.sim else ""))
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

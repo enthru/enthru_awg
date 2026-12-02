@@ -1,0 +1,140 @@
+// Проверка awg_regs + dds_core: обмен по AXI4-Lite (с проверкой порядка
+// handshake), теневые регистры/APPLY, ID, сброс фазы, частота пилы.
+`timescale 1ns/1ps
+module tb_awg_regs;
+
+    logic clk = 0;
+    always #4.069 clk = ~clk;
+    logic rstn = 0;
+
+    logic [15:0] awaddr = 0, araddr = 0;
+    logic        awvalid = 0, wvalid = 0, bready = 0, arvalid = 0, rready = 0;
+    logic [31:0] wdata = 0;
+    logic        awready, wready, bvalid, arready, rvalid;
+    logic [1:0]  bresp, rresp;
+    logic [31:0] rdata;
+
+    logic               enable, phase_rst, clip;
+    logic [47:0]        ftw;
+    logic [31:0]        poff, duty;
+    logic [2:0]         wave;
+    logic signed [15:0] ampl, offs;
+    logic signed [13:0] sample;
+
+    awg_regs dut (
+        .clk, .rstn,
+        .s_awaddr(awaddr), .s_awvalid(awvalid), .s_awready(awready),
+        .s_wdata(wdata), .s_wstrb(4'hF), .s_wvalid(wvalid), .s_wready(wready),
+        .s_bresp(bresp), .s_bvalid(bvalid), .s_bready(bready),
+        .s_araddr(araddr), .s_arvalid(arvalid), .s_arready(arready),
+        .s_rdata(rdata), .s_rresp(rresp), .s_rvalid(rvalid), .s_rready(rready),
+        .enable_o(enable), .phase_rst_o(phase_rst),
+        .ftw_o(ftw), .poff_o(poff), .wave_o(wave), .duty_o(duty),
+        .ampl_o(ampl), .offs_o(offs), .clip_i(clip)
+    );
+
+    dds_core u_dds (
+        .clk, .enable_i(enable), .phase_rst_i(phase_rst),
+        .ftw_i(ftw), .poff_i(poff), .wave_i(wave), .duty_i(duty),
+        .ampl_i(ampl), .offs_i(offs), .sample_o(sample), .clip_o(clip)
+    );
+
+    int errors = 0;
+
+    // Протокол: ответ (B/R) не раньше рукопожатия по адресу.
+    bit aw_done, ar_done;
+    always @(posedge clk) begin
+        if (bvalid && !aw_done) begin $display("ERR: BVALID before AW handshake"); errors++; end
+        if (rvalid && !ar_done) begin $display("ERR: RVALID before AR handshake"); errors++; end
+    end
+
+    task automatic axi_write(input logic [15:0] a, input logic [31:0] d);
+        @(negedge clk);
+        awaddr = a; wdata = d; awvalid = 1; wvalid = 1; bready = 1; aw_done = 0;
+        do @(posedge clk); while (!(awvalid && awready));
+        aw_done = 1;
+        @(negedge clk); awvalid = 0; wvalid = 0;
+        while (!bvalid) @(posedge clk);
+        @(negedge clk); bready = 0;
+    endtask
+
+    task automatic axi_read(input logic [15:0] a, output logic [31:0] d);
+        @(negedge clk);
+        araddr = a; arvalid = 1; rready = 1; ar_done = 0;
+        do @(posedge clk); while (!(arvalid && arready));
+        ar_done = 1;
+        @(negedge clk); arvalid = 0;
+        while (!rvalid) @(posedge clk);
+        d = rdata;
+        @(negedge clk); rready = 0;
+    endtask
+
+    task automatic check(input string what, input logic [31:0] got, exp);
+        if (got !== exp) begin
+            $display("ERR: %s = %h, expected %h", what, got, exp); errors++;
+        end
+    endtask
+
+    logic [31:0] r;
+    initial begin
+        aw_done = 1; ar_done = 1;
+        repeat (5) @(posedge clk);
+        rstn = 1;
+
+        axi_read(16'h00, r);  check("ID", r, 32'h4157_4731);
+        axi_read(16'h34, r);  check("FS", r, 32'd122_880_000);
+
+        // тень не влияет до APPLY
+        axi_write(16'h1C, 32'd3);          // пила
+        axi_write(16'h10, 32'h0000_0000);
+        axi_write(16'h14, 32'h0000_0100);  // FTW = 2^40 -> период 256 тактов
+        axi_read (16'h1C, r);  check("WAVE shadow", r, 32'd3);
+        check("wave before apply", {29'd0, wave}, 32'd0);
+        check("ftw before apply", ftw[31:0], 32'd0);
+        axi_write(16'h0C, 32'd1);          // APPLY
+        @(posedge clk);
+        check("wave after apply", {29'd0, wave}, 32'd3);
+        check("ftw_hi after apply", {16'd0, ftw[47:32]}, 32'h100);
+
+        // включить, сбросить фазу, проверить период пилы
+        axi_write(16'h08, 32'd3);          // enable + phase_rst
+        axi_read (16'h08, r);  check("CTRL", r, 32'd1);
+        repeat (32) @(posedge clk);   // переходный процесс включения/сброса фазы
+        begin
+            int t0 = -1, t1 = -1;
+            logic signed [13:0] prev;
+            #0.1 prev = sample;
+            for (int i = 0; i < 2000 && t1 < 0; i++) begin
+                @(posedge clk); #0.1;
+                if (int'(sample) < int'(prev) - 4000) begin   // спад пилы
+                    if (t0 < 0) t0 = i; else t1 = i;
+                end
+                prev = sample;
+            end
+            check("saw period", 32'(t1 - t0), 32'd256);
+        end
+
+        // насыщение: DC, ampl=1, offs=+0.5 -> clip
+        axi_write(16'h1C, 32'd5);
+        axi_write(16'h28, 32'h0000_4000);
+        axi_write(16'h0C, 32'd1);
+        repeat (20) @(posedge clk);
+        axi_read (16'h2C, r);  check("STATUS clip", r, 32'd1);
+        axi_write(16'h28, 32'h0);
+        axi_write(16'h0C, 32'd1);
+        repeat (20) @(posedge clk);
+        axi_write(16'h2C, 32'd1);          // W1C
+        axi_read (16'h2C, r);  check("STATUS cleared", r, 32'd0);
+
+        axi_read (16'h30, r);
+        begin
+            logic [31:0] r2;
+            axi_read(16'h30, r2);
+            if (!(r2 > r)) begin $display("ERR: CLKCNT not counting"); errors++; end
+        end
+
+        if (errors == 0) $display("PASS"); else $display("FAIL (%0d errors)", errors);
+        $finish;
+    end
+
+endmodule
