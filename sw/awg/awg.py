@@ -240,12 +240,16 @@ class _MemRegs:
                                mmap.PROT_READ | mmap.PROT_WRITE, offset=BASE)
         finally:
             os.close(fd)
+        # доступ строго 32-битными словами: struct.pack_into/unpack_from
+        # делают две 16-битные транзакции, а регистры не смотрят WSTRB —
+        # запись срабатывала дважды (ARB_CDATA, импульсные команды)
+        self.w = memoryview(self.m).cast("I")
 
     def read(self, off):
-        return struct.unpack_from("<I", self.m, off)[0]
+        return self.w[off >> 2]
 
     def write(self, off, val):
-        struct.pack_into("<I", self.m, off, val & 0xFFFF_FFFF)
+        self.w[off >> 2] = val & 0xFFFF_FFFF
 
 
 def _s16(v):

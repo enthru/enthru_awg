@@ -68,6 +68,8 @@ module tb_resamp;
         $fdisplay(fd_list, "r005 %0d %f", 32'h0CCC_CCCD, 0.33);
         run("r0999", 32'hFFBE_76C9,  0.05,  300);  // почти 1:1
         $fdisplay(fd_list, "r0999 %0d %f", 32'hFFBE_76C9, 0.05);
+        run("r0008", 32'h0215_5555,  0.10, 5000);  // 1 Msps -> 122.88 Msps
+        $fdisplay(fd_list, "r0008 %0d %f", 32'h0215_5555, 0.10);
         $fclose(fd_list);
 
         // bypass: adv каждый такт, y(t+1) = x(t)
