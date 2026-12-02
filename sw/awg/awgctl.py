@@ -10,6 +10,7 @@
   sudo ./awgctl.py set sweep=lin swp_single=1 ...; sudo ./awgctl.py trig
   sudo ./awgctl.py set wave=twotone tt_center=7.1e6 tt_spacing=1e3 ampl=0.9
   sudo ./awgctl.py set burst=ncyc bst_cycles=5 trig_src=timer trig_period=1e-3 sync_src=burst
+  sudo ./awgctl.py att 10.5                аттенюатор PE4302, дБ
   sudo ./awgctl.py on | off | reset | trig | burst | stop | clock
       (trig — запуск свипа SWP_TRIG, burst — общий триггер, stop — стоп пачки)
 """
@@ -21,7 +22,7 @@ from awg import Awg, AwgError  # noqa: E402
 
 
 def show(st):
-    for k in ("enabled", "wave", "freq", "ampl", "offset", "duty", "phase", "clip",
+    for k in ("enabled", "wave", "freq", "ampl", "offset", "duty", "phase", "atten", "clip",
               "fs", "version"):
         print("%-8s %s" % (k, st[k]))
     keys = {"am": ("am_depth", "am_dsbsc"), "fm": ("fm_dev",), "pm": ("pm_dev",),
@@ -72,6 +73,8 @@ def main(argv):
         awg.enable(cmd == "on")
     elif cmd == "reset":
         awg.phase_reset()
+    elif cmd == "att":
+        awg.set_atten(float(argv[1]))
     elif cmd == "trig":
         awg.sweep_trigger()
     elif cmd == "burst":

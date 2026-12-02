@@ -52,6 +52,9 @@ TRIG_DEFAULTS = {
 }
 _TICKS_MAX = 2**32 - 1
 
+R_ATT = 0xC0          # PE4302: [5:0] код, 0.5 дБ/LSB; [31] идёт передача
+ATT_MAX_DB = 31.5
+
 TT_DEFAULTS = {"tt_center": 10e6, "tt_spacing": 10e3, "tt_balance": 0.0, "tt_phase": 0.0}
 
 # Модуляция. В PL: тип (MOD[2:0]) и форма источника (MOD[10:8]).
@@ -91,7 +94,7 @@ class _SimRegs:
     """Модель регистров для отладки без платы (поведение как у awg_regs)."""
 
     def __init__(self):
-        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_0005, R_BST_NCYC: 1, R_TRG_PERIOD: 122880,
+        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_0006, R_ATT: 0, R_BST_NCYC: 1, R_TRG_PERIOD: 122880,
                   R_BST_CTRL: 0, R_TRG_CTRL: 0, R_TRG_DELAY: 0, R_SYNC_CTRL: 0, R_TRG_STAT: 0,
                   R_TT_FTW: 0, R_TT_FTW + 4: 0, R_TT_POFF: 0, R_TT_AMP: 0x4000_4000, R_MOD_FTW_HI: 0, R_CTRL: 0,
                   R_MOD: 0, R_MOD_FTW: 0, R_MOD_DEV: 0, R_MOD_AMC: 0x7FFF,
@@ -127,6 +130,8 @@ class _SimRegs:
             self.r[off] = val & 0xFFFF
         elif off == R_SWP_CTRL:
             self.r[off] = val & 0x13
+        elif off == R_ATT:
+            self.r[off] = val & 0x3F
         elif off == R_TT_FTW + 4:
             self.r[off] = val & 0xFFFF
         elif off == R_MOD:
@@ -190,8 +195,8 @@ class Awg:
         self.version = self.regs.read(R_VERSION)
         self.fs = self.regs.read(R_FS)
         self.bandlimit = True   # желание пользователя; в железе — только если f достаточна
-        if self.version < 0x0003_0005:
-            raise AwgError("битстрим v%d.%d устарел — нужен v3.5+"
+        if self.version < 0x0003_0006:
+            raise AwgError("битстрим v%d.%d устарел — нужен v3.6+"
                            % (self.version >> 16, self.version & 0xFFFF))
         self.mod = dict(MOD_DEFAULTS)
         self._duty_saved = 0x8000_0000   # скважность меандра на время PWM
@@ -287,6 +292,13 @@ class Awg:
             R_TRG_DELAY: int(round(t["trig_delay"] * self.fs)),
             R_SYNC_CTRL: SYNC_SOURCES.index(t["sync_src"]) | (0x100 if t["sync_inv"] else 0),
         }
+
+    def set_atten(self, db):
+        """Аттенюатор PE4302, 0..31.5 дБ, округление до 0.5 дБ. Сразу."""
+        code = int(math.floor(_clamp(float(db), 0.0, ATT_MAX_DB) * 2 + 0.5))
+        with self.lock:
+            self.regs.write(R_ATT, code)
+        return code * 0.5
 
     def trigger(self):
         """Программный запуск (бурст, одиночный свип) — при любом источнике."""
@@ -425,6 +437,7 @@ class Awg:
                 "duty": rd(R_DUTY) / 2**32,
                 "phase": rd(R_POFF) * 360.0 / 2**32,
                 "clip": bool(rd(R_STATUS) & 1),
+                "atten": (rd(R_ATT) & 0x3F) * 0.5,
                 "bandlimit": self.bandlimit,
                 "bandlimit_active": bool(rd(R_WAVE) & WAVE_BLEP),
             }

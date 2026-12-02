@@ -37,6 +37,9 @@ module awg_top (
     input  logic        clk_122m88_i,
     input  logic        trig_in_i,     // J6.5: внешний триггер, 3.3 В
     output logic        sync_o,        // J6.15: sync / маркер
+    output logic        att_clk_o,     // PE4302: J5.5 CLK
+    output logic        att_le_o,      //         J5.15 LE
+    output logic        att_data_o,    //         J5.11 DATA
     output logic [13:0] dac_dat_o,
     output logic        dac_clk_o,
     output logic [3:0]  led_n_o
@@ -111,6 +114,8 @@ module awg_top (
     logic [15:0]        trg_count;
     logic [2:0]         sync_src;
     logic               sync_inv, ph_msb, cyc;
+    logic [5:0]         att_code;
+    logic               att_load, att_busy;
 
     logic [8:0] dacph, dacph_pos;
     logic       dacph_locked, clk_dac;
@@ -141,6 +146,7 @@ module awg_top (
         .trg_sw_o(trg_sw), .bst_stop_o(bst_stop),
         .sync_src_o(sync_src), .sync_inv_o(sync_inv),
         .trg_ext_i(trg_ext), .bst_run_i(bst_run), .trg_count_i(trg_count),
+        .att_code_o(att_code), .att_load_o(att_load), .att_busy_i(att_busy),
         .dacph_o(dacph), .dacph_pos_i(dacph_pos), .dacph_locked_i(dacph_locked)
     );
 
@@ -204,6 +210,12 @@ module awg_top (
         endcase
         sync_o <= sync_r ^ sync_inv;
     end
+
+    // аттенюатор PE4302
+    pe4302_if u_att (
+        .clk, .rstn, .code_i(att_code), .load_i(att_load), .busy_o(att_busy),
+        .sclk_o(att_clk_o), .sdata_o(att_data_o), .le_o(att_le_o)
+    );
 
     dac904_if u_dac (
         .clk, .clk_dac, .sample_i(sample), .dac_dat_o, .dac_clk_o

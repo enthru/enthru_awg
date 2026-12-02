@@ -5,7 +5,7 @@
 // атомарно записью в APPLY: частота, фаза, форма и амплитуда меняются
 // в одном такте.
 module awg_regs #(
-    parameter logic [31:0] VERSION = 32'h0003_0005,
+    parameter logic [31:0] VERSION = 32'h0003_0006,
     parameter logic [31:0] FS_HZ   = 32'd122_880_000
 ) (
     input  logic        clk,
@@ -86,6 +86,11 @@ module awg_regs #(
     input  logic               bst_run_i,
     input  logic [15:0]        trg_count_i,
 
+    // аттенюатор PE4302
+    output logic [5:0]         att_code_o,
+    output logic               att_load_o,    // импульс
+    input  logic               att_busy_i,
+
     // фаза такта ЦАП (MMCM)
     output logic [8:0]         dacph_o,
     input  logic [8:0]         dacph_pos_i,
@@ -143,6 +148,7 @@ module awg_regs #(
     localparam logic [7:0] A_TRG_CMD    = 8'hB4;
     localparam logic [7:0] A_SYNC_CTRL  = 8'hB8;
     localparam logic [7:0] A_TRG_STAT   = 8'hBC;
+    localparam logic [7:0] A_ATT        = 8'hC0;
 
     // теневые
     logic [47:0]        sh_ftw;
@@ -181,6 +187,7 @@ module awg_regs #(
         swp_trig_o  <= 1'b0;
         trg_sw_o    <= 1'b0;
         bst_stop_o  <= 1'b0;
+        att_load_o  <= 1'b0;
         if (clip_i) clip_sticky <= 1'b1;
 
         if (!rstn) begin
@@ -223,6 +230,7 @@ module awg_regs #(
             sh_trg_delay <= '0;       trg_delay_o  <= '0;
             sh_sync_src  <= '0;       sync_src_o   <= '0;
             sh_sync_inv  <= 1'b0;     sync_inv_o   <= 1'b0;
+            att_code_o   <= '0;
             clip_sticky <= 1'b0;
             dacph_o     <= '0;
         end else begin
@@ -325,6 +333,10 @@ module awg_regs #(
                         trg_sw_o   <= s_wdata[0];
                         bst_stop_o <= s_wdata[1];
                     end
+                    A_ATT: begin                          // сразу, без APPLY
+                        att_code_o <= s_wdata[5:0];
+                        att_load_o <= 1'b1;
+                    end
                     A_SYNC_CTRL: begin
                         sh_sync_src <= s_wdata[2:0];
                         sh_sync_inv <= s_wdata[8];
@@ -386,6 +398,7 @@ module awg_regs #(
                     A_TRG_DELAY:  s_rdata <= sh_trg_delay;
                     A_SYNC_CTRL:  s_rdata <= {23'd0, sh_sync_inv, 5'd0, sh_sync_src};
                     A_TRG_STAT:   s_rdata <= {trg_count_i, 14'd0, bst_run_i, trg_ext_i};
+                    A_ATT:        s_rdata <= {att_busy_i, 25'd0, att_code_o};
                     A_STATUS:  s_rdata <= {31'd0, clip_sticky};
                     A_CLKCNT:  s_rdata <= clk_cnt;
                     A_FS:      s_rdata <= FS_HZ;

@@ -34,6 +34,8 @@ module tb_awg_regs;
     logic [47:0]        tt_ftw;
     logic [31:0]        tt_poff;
     logic signed [15:0] tt_a1, tt_a2;
+    logic [5:0]         att_code;
+    logic               att_load, att_busy, att_clk, att_le, att_data;
 
     awg_regs dut (
         .clk, .rstn,
@@ -56,6 +58,7 @@ module tb_awg_regs;
         .swp_running_i(1'b1), .swp_marker_i(1'b0), .swp_ftw_i(48'h1234_5678_9ABC),
         .tt_ftw_o(tt_ftw), .tt_poff_o(tt_poff), .tt_a1_o(tt_a1), .tt_a2_o(tt_a2),
         .trg_ext_i(1'b0), .bst_run_i(1'b0), .trg_count_i(16'd0),
+        .att_code_o(att_code), .att_load_o(att_load), .att_busy_i(att_busy),
         .dacph_o(), .dacph_pos_i(9'd0), .dacph_locked_i(1'b1)
     );
 
@@ -71,6 +74,16 @@ module tb_awg_regs;
         .bst_stop_i(1'b0), .gate_i(1'b0), .bst_run_o(), .cyc_o(), .ph_msb_o(),
         .sample_o(sample), .clip_o(clip)
     );
+
+    pe4302_if #(.HALF(4)) u_att (
+        .clk, .rstn, .code_i(att_code), .load_i(att_load), .busy_o(att_busy),
+        .sclk_o(att_clk), .sdata_o(att_data), .le_o(att_le)
+    );
+
+    // модель PE4302: сдвиг по фронту CLK, защёлка по фронту LE
+    logic [5:0] pe_sh = '0, pe_q = 6'h3F;
+    always @(posedge att_clk) pe_sh <= {pe_sh[4:0], att_data};
+    always @(posedge att_le)  pe_q  <= pe_sh;
 
     int errors = 0;
 
@@ -178,7 +191,20 @@ module tb_awg_regs;
         check("mod_dev", mod_dev, 32'hF000_0001);
         axi_write(16'h40, 32'h0);
         axi_write(16'h0C, 32'd1);
-        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_0005);
+        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_0006);
+
+        // PE4302: после сброса передан 0; запись 0x2D (22.5 дБ), две подряд — передаётся последняя
+        wait (!att_busy);
+        check("PE4302 after reset", {26'd0, pe_q}, 32'd0);
+        axi_write(16'hC0, 32'h2D);
+        axi_read (16'hC0, r);  check("ATT busy+code", r, 32'h8000_002D);
+        wait (!att_busy);
+        check("PE4302 code", {26'd0, pe_q}, 32'h2D);
+        axi_write(16'hC0, 32'h01);
+        axi_write(16'hC0, 32'h3E);
+        wait (!att_busy);
+        check("PE4302 last code", {26'd0, pe_q}, 32'h3E);
+        axi_read (16'hC0, r);  check("ATT idle", r, 32'h3E);
 
         // бурст/триггер: тень, CMD-импульсы, STAT
         axi_write(16'hA0, 32'd3);

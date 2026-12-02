@@ -54,10 +54,19 @@ set_property PULLTYPE PULLDOWN [get_ports trig_in_i]
 set_property DRIVE 8 [get_ports sync_o]
 
 # ---------------------------------------------------------------------------
+# Аттенюатор PE4302, последовательный режим (P/S = 1 на модуле), ~1 МГц
+# ---------------------------------------------------------------------------
+set_property PACKAGE_PIN T16 [get_ports att_clk_o]    ;# PLUG5  J5.5
+set_property PACKAGE_PIN U17 [get_ports att_le_o]     ;# RST5   J5.15
+set_property PACKAGE_PIN V15 [get_ports att_data_o]   ;# TXD5   J5.11
+set_property IOSTANDARD LVCMOS33 [get_ports {att_clk_o att_le_o att_data_o}]
+set_property DRIVE 4 [get_ports {att_clk_o att_le_o att_data_o}]
+set_property SLEW SLOW [get_ports {att_clk_o att_le_o att_data_o}]
+
+# ---------------------------------------------------------------------------
 # Предложения, пока не подключено
 # ---------------------------------------------------------------------------
 # DAC PD:          Y17 = IO_L7N_T1_34 = RST4  = J4.15
-# PE4302 CLK/LE/SI: T16 / U17 / V15 = PLUG5 / RST5 / TXD5 (J5.5 / J5.15 / J5.11)
 # Vc VCXO (PWM):   W15 = IO_L10N_T1_34 = RXD5 = J5.12, либо провод от Y2.1
 
 # ---------------------------------------------------------------------------

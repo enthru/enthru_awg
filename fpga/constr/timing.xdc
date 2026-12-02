@@ -20,3 +20,4 @@ set_false_path -to [get_ports {led_n_o[*]}]
 # Триггер (асинхронный, синхронизатор в trig_unit) и sync — без привязки к такту.
 set_false_path -from [get_ports trig_in_i]
 set_false_path -to   [get_ports sync_o]
+set_false_path -to [get_ports {att_clk_o att_le_o att_data_o}]

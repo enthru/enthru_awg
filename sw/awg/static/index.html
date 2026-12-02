@@ -209,6 +209,12 @@ body[data-tab="burst"]   section[data-tab="burst"] { display: block; }
         <input id="offset_r" type="range" min="-100" max="100" step="0.1">
         <input id="offset" type="number" min="-100" max="100" step="0.1">
       </div>
+      <div class="row">
+        <label for="atten">Аттен., дБ</label>
+        <input id="atten_r" type="range" min="0" max="31.5" step="0.5">
+        <input id="atten" type="number" min="0" max="31.5" step="0.5">
+        <div class="hint" id="att_info"></div>
+      </div>
       <div class="row" id="duty_row">
         <label for="duty">Скважн., %</label>
         <input id="duty_r" type="range" min="0" max="100" step="0.1">
@@ -550,6 +556,9 @@ function render(s) {
   }
   const a = Math.abs(s.ampl);
   $("dbfs").textContent = a > 0 ? `${(20 * Math.log10(a)).toFixed(2)} dBFS` : "−∞ dBFS";
+  setIfIdle($("atten"), s.atten); setIfIdle($("atten_r"), s.atten);
+  $("att_info").textContent = a > 0 && s.atten > 0 ?
+    `PE4302: итого ${(20 * Math.log10(a) - s.atten).toFixed(2)} dB от полной шкалы ЦАП` : "PE4302, шаг 0.5 дБ";
   $("duty_row").classList.toggle("hidden", s.wave !== "square" || s.mod === "pwm");
   const edgy = s.wave === "square" || s.wave === "saw";
   $("bl_row").classList.toggle("hidden", !edgy);
@@ -758,6 +767,12 @@ for (const k of ["tt_center", "tt_spacing"]) {
 }
 for (const k of ["tt_balance", "tt_phase"])
   $(k).onchange = () => { const v = parseFloat($(k).value); if (!isNaN(v)) push({ [k]: v }); };
+{
+  const r = $("atten_r"), n = $("atten");
+  const send = (v) => { if (!isNaN(v)) push({ atten: Math.round(Math.min(31.5, Math.max(0, v)) * 2) / 2 }); };
+  r.oninput = () => { n.value = r.value; send(+r.value); };
+  n.onchange = () => { r.value = n.value; send(+n.value); };
+}
 bindPair("ampl", 100); bindPair("offset", 100); bindPair("duty", 100); bindPair("phase", 1);
 $("preset").onclick = async () => { try { render(await api("/api/phase_reset", {})); } catch (e) { setErr(e.message); } };
 $("clip").onclick = async () => { try { render(await api("/api/clear_clip", {})); } catch (e) { setErr(e.message); } };

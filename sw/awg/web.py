@@ -7,7 +7,7 @@ API (JSON):
   GET  /api/state            текущее состояние
   POST /api/state            {"freq":..,"wave":..,"ampl":..,"offset":..,
                               "duty":..,"phase":..,"enabled":..,
-                              "dac_phase":.., "mod":.., ...} — любые поля
+                              "dac_phase":.., "atten":.., "mod":.., ...} — любые поля
                              (модуляция, свип, двухтон — см. Awg.set)
   POST /api/phase_reset
   POST /api/sweep_trigger    запуск/перезапуск свипа
@@ -72,6 +72,8 @@ class Handler(BaseHTTPRequestHandler):
                 params = {k: req[k] for k in SET_KEYS if k in req}
                 if params:
                     self.awg.set(**params)
+                if "atten" in req:
+                    self.awg.set_atten(float(req["atten"]))
                 if "dac_phase" in req:
                     self.awg.set_dac_phase(int(req["dac_phase"]))
                 if "enabled" in req:
