@@ -1,11 +1,11 @@
-# Сборка bring-up битстрима в non-project режиме.
+# Сборка bring-up битстрима (project mode, нужен BD с PS7).
 #
-#   vivado -mode batch -source fpga/scripts/build_bringup.tcl \
-#          -tclargs [TEST_MODE] [F_OUT_HZ]
+#   cd build && vivado -mode batch -source ../fpga/scripts/build_bringup.tcl \
+#                      -tclargs [TEST_MODE] [F_OUT_HZ]
 #
-# Запускать из корня репозитория. Результат: build/bringup_m<MODE>/
+# Результат: build/bringup_m<MODE>/
 #   awg_bringup.bit      — для JTAG
-#   awg_bringup.bit.bin  — для /sys/class/fpga_manager (через bootgen)
+#   awg_bringup.bit.bin  — для fpgautil / fpga_manager
 
 set test_mode [expr {[llength $argv] > 0 ? [lindex $argv 0] : 0}]
 set f_out     [expr {[llength $argv] > 1 ? [lindex $argv 1] : 1.0e6}]
@@ -16,42 +16,35 @@ set part   xc7z020clg400-1
 set root   [file normalize [file dirname [info script]]/../..]
 set outdir $root/build/bringup_m$test_mode
 file mkdir $outdir
-
 puts "TEST_MODE=$test_mode F_OUT=$f_out FTW=$ftw"
 
-read_verilog -sv [glob $root/fpga/rtl/*.sv]
-read_xdc $root/fpga/constr/s9_dac.xdc
-read_xdc $root/fpga/constr/timing.xdc
-# $readmemh ищет файл относительно рабочего каталога синтеза.
-add_files $root/fpga/rtl/sine_lut_4096x14.mem
+create_project -force bringup $outdir/prj -part $part
+source $root/fpga/scripts/ps7_bd.tcl
+add_files -norecurse [make_wrapper -files [get_files ps.bd] -top]
 
-synth_design -top awg_bringup_top -part $part \
-    -generic TEST_MODE=$test_mode -generic FTW=$ftw
-opt_design
-place_design
-phys_opt_design
-route_design
+add_files -norecurse [glob $root/fpga/rtl/*.sv] $root/fpga/rtl/sine_lut_4096x14.mem
+add_files -fileset constrs_1 -norecurse \
+    $root/fpga/constr/s9_dac.xdc $root/fpga/constr/timing.xdc
+set_property top awg_bringup_top [current_fileset]
+set_property generic "TEST_MODE=$test_mode FTW=$ftw" [current_fileset]
 
+launch_runs impl_1 -to_step write_bitstream -jobs 8
+wait_on_run impl_1
+if {[get_property PROGRESS [get_runs impl_1]] ne "100%"} {
+    puts "ERROR: implementation failed"; exit 1
+}
+
+open_run impl_1
 report_timing_summary -file $outdir/timing.rpt
 report_utilization    -file $outdir/util.rpt
-report_io             -file $outdir/io.rpt
-
 set wns [get_property SLACK [get_timing_paths -delay_type max]]
 set whs [get_property SLACK [get_timing_paths -delay_type min]]
 puts "WNS=$wns WHS=$whs"
 
-write_bitstream -force $outdir/awg_bringup.bit
-
-# .bit.bin для fpga_manager
-set bif $outdir/awg_bringup.bif
-set fh [open $bif w]
+file copy -force [glob $outdir/prj/bringup.runs/impl_1/*.bit] $outdir/awg_bringup.bit
+set fh [open $outdir/awg_bringup.bif w]
 puts $fh "all: { $outdir/awg_bringup.bit }"
 close $fh
-if {[catch {exec bootgen -image $bif -arch zynq -process_bitstream bin -w on} msg]} {
-    puts "WARNING: bootgen: $msg"
-}
+exec bootgen -image $outdir/awg_bringup.bif -arch zynq -process_bitstream bin -w on
 
-if {$wns < 0 || $whs < 0} {
-    puts "ERROR: timing not met"
-    exit 1
-}
+if {$wns < 0 || $whs < 0} { puts "ERROR: timing not met"; exit 1 }

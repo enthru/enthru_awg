@@ -19,11 +19,36 @@ module awg_bringup_top #(
     parameter logic [31:0] FTW       = 32'd34952533,  // 1.000 МГц
     parameter int          SQ_DIV    = 6              // 960 кГц
 ) (
+    // PS7: выводы DDR и MIO (обязательны, см. fpga/scripts/ps7_bd.tcl)
+    inout  wire  [14:0] DDR_addr,
+    inout  wire  [2:0]  DDR_ba,
+    inout  wire         DDR_cas_n,
+    inout  wire         DDR_ck_n,
+    inout  wire         DDR_ck_p,
+    inout  wire         DDR_cke,
+    inout  wire         DDR_cs_n,
+    inout  wire  [3:0]  DDR_dm,
+    inout  wire  [31:0] DDR_dq,
+    inout  wire  [3:0]  DDR_dqs_n,
+    inout  wire  [3:0]  DDR_dqs_p,
+    inout  wire         DDR_odt,
+    inout  wire         DDR_ras_n,
+    inout  wire         DDR_reset_n,
+    inout  wire         DDR_we_n,
+    inout  wire         FIXED_IO_ddr_vrn,
+    inout  wire         FIXED_IO_ddr_vrp,
+    inout  wire  [53:0] FIXED_IO_mio,
+    inout  wire         FIXED_IO_ps_clk,
+    inout  wire         FIXED_IO_ps_porb,
+    inout  wire         FIXED_IO_ps_srstb,
+
     input  logic        clk_122m88_i,
     output logic [13:0] dac_dat_o,
     output logic        dac_clk_o,
     output logic [3:0]  led_n_o
 );
+
+    ps_wrapper u_ps (.*);
 
     logic clk_ibuf, clk;
 
