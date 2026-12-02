@@ -24,7 +24,7 @@ module tb_burst;
         .blep_i(1'b0), .inv_i(32'd0), .ampl_i(16'sh7FFF), .offs_i(16'sd0),
         .mod_type_i(3'd0), .mod_shape_i(3'd0), .mod_ftw_i(48'd0),
         .mod_dev_i(32'sd0), .mod_amc_i(16'sh7FFF),
-        .tt_ftw_i(48'd0), .tt_poff_i(32'd0), .tt_a1_i(16'sh4000), .tt_a2_i(16'sh4000),
+        .mt_ftw_i('0), .mt_poff_i('0), .mt_amp_i({96'd0, 16'h4000, 16'h4000}),
         .bst_en_i(bst_en), .bst_gated_i(gated), .bst_ncyc_i(ncyc),
         .bst_trig_i(trg), .bst_stop_i(stop), .gate_i(gate),
         .bst_run_o(run), .cyc_o(), .ph_msb_o(),

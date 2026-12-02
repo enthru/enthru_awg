@@ -10,6 +10,8 @@
            бит удовлетворяет рекуррентности PRBS-15.
   pwm    — скважность по периодам в диапазоне 25..75 % (±1 отсчёт).
   tt     — двухтон: баланс тонов −6.02 дБ, IMD3 ниже −80 дБн.
+  mt     — мультитон, 8 тонов: отсчёты совпадают с точной моделью
+           Σ A_k·sin(фаза_k) (фазы всех тонов — от одного сброса) до 2 LSB.
   pwmfull — меандр ±32767, 0 ↔ 100 %: края достигаются точно — целые
            периоды без импульса и сплошной «1».
 """
@@ -121,6 +123,29 @@ bal, imd = db(p2 / p1), db(im / p1)
 report("tt", abs(bal - db(0.5)) < 0.1 and imd < -80 and np.abs(y).max() <= 8192,   # −32767 >> 2 = −8192
        "tone2 %5.2f dB (exp %.2f), IMD3 %6.1f dBc, peak %d"
        % (bal, db(0.5), imd, np.abs(y).max()))
+
+# мультитон: точная модель по FTW/POFF/A из mod_mt_params.txt, сдвиг n0 ищем
+y = load("mt")
+prm = np.loadtxt("mod_mt_params.txt", dtype=np.int64)
+best = (1e9, -1)
+for n0 in range(0, 200):
+    m = np.arange(len(y), dtype=object) + n0
+    x = np.zeros(len(y))
+    for ftw, poff, a in prm:
+        ph = np.array([((int(ftw) * int(k)) % 2**48 >> 16) + int(poff) for k in m[:256]], dtype=np.float64)
+        x[:256] += a * np.sin(2 * np.pi * (ph % 2**32) / 2**32)
+    e = np.abs(x[:256] * 32767.75 / 32768 * 32767 / 32768 / 4 - y[:256]).max()
+    if e < best[0]:
+        best = (e, n0)
+n0 = best[1]
+m = np.arange(len(y)) + n0
+x = np.zeros(len(y))
+for ftw, poff, a in prm:
+    ph = np.array([((int(ftw) * int(k)) % 2**48 >> 16) + int(poff) for k in m], dtype=np.float64)
+    x += a * np.sin(2 * np.pi * (ph % 2**32) / 2**32)
+err = np.abs(x * 32767.75 / 32768 * 32767 / 32768 / 4 - y).max()
+report("mt", err <= 2.0, "8 tones vs model: max err %.2f LSB (n0 %d), peak %d"
+       % (err, n0, np.abs(y).max()))
 
 print("FAIL" if fail else "PASS")
 sys.exit(1 if fail else 0)

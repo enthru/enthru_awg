@@ -17,8 +17,9 @@ module tb_mod;
     logic signed [31:0] mdev = 0;
     logic signed [15:0] amc = 16'sh7FFF;
     logic signed [13:0] y;
-    logic [47:0]        tt_ftw = 0;
-    logic signed [15:0] tt_a1 = 16'sh4000, tt_a2 = 16'sh4000;
+    logic [7:0][47:0]   mt_ftw  = '0;
+    logic [7:0][31:0]   mt_poff = '0;
+    logic [7:0][15:0]   mt_amp  = {96'd0, 16'h4000, 16'h4000};
 
     dds_core dut (
         .clk, .enable_i(1'b1), .phase_rst_i(phase_rst),
@@ -27,7 +28,7 @@ module tb_mod;
         .ampl_i(16'sh7FFF), .offs_i(16'sd0),
         .mod_type_i(mtype), .mod_shape_i(mshape), .mod_ftw_i(mftw),
         .mod_dev_i(mdev), .mod_amc_i(amc),
-        .tt_ftw_i(tt_ftw), .tt_poff_i(32'd0), .tt_a1_i(tt_a1), .tt_a2_i(tt_a2),
+        .mt_ftw_i(mt_ftw), .mt_poff_i(mt_poff), .mt_amp_i(mt_amp),
         .bst_en_i(1'b0), .bst_gated_i(1'b0), .bst_ncyc_i(32'd0), .bst_trig_i(1'b0),
         .bst_stop_i(1'b0), .gate_i(1'b0), .bst_run_o(), .cyc_o(), .ph_msb_o(),
         .sample_o(y), .clip_o()
@@ -80,8 +81,25 @@ module tb_mod;
         // DEV = ⌈2^30 · 32768/32767⌉ + 1 (запас драйвера)
         // двухтон 10.0 / 10.48 МГц (разнос 480 кГц), тон 2 на 6 дБ ниже:
         // A1 = 2/3, A2 = 1/3 -> пик 1.0; IMD3 в цифре — только шум квантования
-        tt_ftw = f48(10e6 + FM * 4); tt_a1 = 16'sd21845; tt_a2 = 16'sd10922;
+        mt_ftw[1] = f48(10e6 + FM * 4); mt_amp[0] = 16'sd21845; mt_amp[1] = 16'sd10922;
         run("tt",  65536, 10e6, 3'd6, 3'd0, 3'd0, 0, 0, 0, 0.5);
+        // мультитон: 8 тонов, разные частоты/фазы/уровни (один — отрицательный);
+        // analyze_mod.py сравнивает отсчёты с точной моделью (фазы от сброса)
+        begin
+            real fr [8] = '{1.0e6, 3.3e6, 7.7e6, 10.0e6, 12.5e6, 20.0e6, 33.3e6, 45.0e6};
+            int  am [8] = '{6000, 5000, -4000, 4000, 3000, 3500, 2500, 4000};
+            int  fd;
+            fd = $fopen("mod_mt_params.txt", "w");
+            for (int k = 0; k < 8; k++) begin
+                mt_ftw[k]  = (k == 0) ? 48'd0 : f48(fr[k]);
+                mt_poff[k] = (k == 0) ? 32'd0 : 32'(k * 32'h1234_5678);
+                mt_amp[k]  = 16'(am[k]);
+                $fdisplay(fd, "%0d %0d %0d", (k == 0) ? f48(fr[0]) : mt_ftw[k], mt_poff[k], am[k]);
+            end
+            $fclose(fd);
+        end
+        run("mt",  8192, 1.0e6, 3'd6, 3'd0, 3'd0, 0, 0, 0, 0.5);
+        mt_ftw = '0; mt_poff = '0; mt_amp = {96'd0, 16'h4000, 16'h4000};
         run("pwmfull", 8192 * 2, FS / 128, 3'd1, 3'd4, 3'd1, FS / 8192, 64'sd1073774594, 0, 0.5);
         $display("DONE");
         $finish;

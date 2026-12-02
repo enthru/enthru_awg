@@ -315,6 +315,7 @@ class Session:
         """Одно сообщение (единицы через ';') -> список ответов на запросы.
         Ошибочная единица пропускается (ошибка — в очередь), остальные выполняются."""
         out = []
+        self.path = []        # новое сообщение — от корня (IEEE 488.2)
         try:
             units = _split(text, ";")
         except ScpiError as e:
@@ -556,7 +557,8 @@ setting("OUTPut:SYNC:POLarity", "sync_inv", kw(POL_T), kwr(POL_T))
 
 # ---- форма, частота, уровень --------------------------------------------------
 WAVE_T = [("SINusoid", "sine"), ("SQUare", "square"), ("TRIangle", "triangle"), ("RAMP", "saw"),
-          ("NOISe", "noise"), ("DC", "dc"), ("TWOTone", "twotone"), ("ARBitrary", "arb")]
+          ("NOISe", "noise"), ("DC", "dc"), ("TWOTone", "twotone"), ("ARBitrary", "arb"),
+          ("MTONe", "multitone")]
 
 
 def _func(s, a):
@@ -576,7 +578,7 @@ setting("[SOURce]:FUNCtion:BLIMit", "bandlimit", lambda s, p: boolean(p), nb)
 def _freq_q(s, a):
     _none(a)
     st = s.st()
-    return nr(st["tt_center"] if st["wave"] == "twotone" else st["freq"])
+    return nr(st["tt_center"] if st["wave"] == "twotone" else st["freq"])   # мультитон: freq = центр
 
 
 cmd("[SOURce]:FREQuency:[CW]", set=lambda s, a: s.set(freq=hz(s, _one(a))), query=_freq_q)
@@ -734,6 +736,47 @@ cmd("ABORt", set=lambda s, a: (_none(a), s.a.burst_stop())[1])
 setting("[SOURce]:TWOTone:SPACing", "tt_spacing", hz)
 setting("[SOURce]:TWOTone:BALance", "tt_balance", lambda s, p: number(p, "DB", -60, 60, -60, 60, 0))
 setting("[SOURce]:TWOTone:PHASe", "tt_phase", deg(-360, 360))
+
+# ---- мультитон ---------------------------------------------------------------------
+# MTONe<n> (n = 1..8, без суффикса — тон 1): STATe, FREQuency, LEVel (дБ отн.), PHASe.
+def _mt_tone(n, key, parse, fmt):
+    def _set(s, a):
+        v = parse(s, _one(a))
+        s.set(mt_tones=[{}] * (n - 1) + [{key: v}])
+
+    def _q(s, a):
+        _none(a)
+        return fmt(s.st()["mt_tones"][n - 1][key])
+    return _set, _q
+
+
+for _n in range(1, 9):
+    _mn = "[SOURce]:MTONe" if _n == 1 else "[SOURce]:MTONe%d" % _n
+    cmd(_mn + ":STATe", *_mt_tone(_n, "on", lambda s, p: boolean(p), nb))
+    cmd(_mn + ":FREQuency", *_mt_tone(_n, "freq", hz, nr))
+    cmd(_mn + ":LEVel", *_mt_tone(_n, "level", lambda s, p: number(p, "DB", -80, 0, -80, 0, 0), nr))
+    cmd(_mn + ":PHASe", *_mt_tone(_n, "phase", deg(-360, 360), nr))
+NORM_T = [("SUM", "sum"), ("PEAK", "peak")]
+MPH_T = [("ZERO", "zero"), ("SCHRoeder", "schroeder"), ("RANDom", "random")]
+setting("[SOURce]:MTONe:NORMalize", "mt_norm", kw(NORM_T), kwr(NORM_T))
+
+
+def _mt_comb(s, a):
+    """MTON:COMB <start>,<step>,<n>[,ZERO|SCHRoeder|RANDom[,<уровень дБ>]]"""
+    if not 3 <= len(a) <= 5:
+        raise ScpiError(-109 if len(a) < 3 else -108,
+                        "missing parameter" if len(a) < 3 else "parameter not allowed")
+    c = {"start": hz(s, a[0]), "step": number(a[1], "HZ", -s.a.fs / 2, s.a.fs / 2),
+         "n": int(number(a[2], None, 1, 8, 1, 8))}
+    if len(a) > 3:
+        c["phases"] = choice(a[3], MPH_T)
+    if len(a) > 4:
+        c["level"] = number(a[4], "DB", -80, 0, -80, 0, 0)
+    s.set(mt_comb=c)
+
+
+cmd("[SOURce]:MTONe:COMB", set=_mt_comb)
+cmd("[SOURce]:MTONe:COUNt", query=lambda s, a: (_none(a), str(sum(t["on"] for t in s.st()["mt_tones"])))[1])
 
 # ---- Arb ---------------------------------------------------------------------------
 AMODE_T = [("LOOP", "loop"), ("SINGle", "single")]

@@ -31,9 +31,14 @@ module tb_awg_regs;
     logic [47:0]        swp_start, swp_stop;
     logic [63:0]        swp_step, swp_rstep;
     logic [31:0]        swp_holde, swp_holds, swp_mark;
+    logic [7:0][47:0]   mt_ftw;
+    logic [7:0][31:0]   mt_poff;
+    logic [7:0][15:0]   mt_amp;
     logic [47:0]        tt_ftw;
     logic [31:0]        tt_poff;
     logic signed [15:0] tt_a1, tt_a2;
+    assign tt_ftw = mt_ftw[1];  assign tt_poff = mt_poff[1];
+    assign tt_a1 = mt_amp[0];   assign tt_a2 = mt_amp[1];
     logic [5:0]         att_code;
     logic               att_load, att_busy, att_clk, att_le, att_data;
     logic [2:0]         lcd_ctl;
@@ -73,7 +78,7 @@ module tb_awg_regs;
         .swp_hold_stop_o(swp_holde), .swp_hold_start_o(swp_holds),
         .swp_mark_o(swp_mark), .swp_trig_o(swp_trig),
         .swp_running_i(1'b1), .swp_marker_i(1'b0), .swp_ftw_i(48'h1234_5678_9ABC),
-        .tt_ftw_o(tt_ftw), .tt_poff_o(tt_poff), .tt_a1_o(tt_a1), .tt_a2_o(tt_a2),
+        .mt_ftw_o(mt_ftw), .mt_poff_o(mt_poff), .mt_amp_o(mt_amp),
         .trg_ext_i(1'b0), .bst_run_i(1'b0), .trg_count_i(16'd0),
         .att_code_o(att_code), .att_load_o(att_load), .att_busy_i(att_busy),
         .lcd_ctl_o(lcd_ctl),
@@ -93,7 +98,7 @@ module tb_awg_regs;
         .ampl_i(ampl), .offs_i(offs),
         .mod_type_i(mod_type), .mod_shape_i(mod_shape), .mod_ftw_i(mod_ftw),
         .mod_dev_i(mod_dev), .mod_amc_i(mod_amc),
-        .tt_ftw_i(tt_ftw), .tt_poff_i(tt_poff), .tt_a1_i(tt_a1), .tt_a2_i(tt_a2),
+        .mt_ftw_i(mt_ftw), .mt_poff_i(mt_poff), .mt_amp_i(mt_amp),
         .bst_en_i(1'b0), .bst_gated_i(1'b0), .bst_ncyc_i(32'd0), .bst_trig_i(1'b0),
         .bst_stop_i(1'b0), .gate_i(1'b0), .bst_run_o(), .cyc_o(), .ph_msb_o(),
         .sample_o(sample), .clip_o(clip)
@@ -215,7 +220,7 @@ module tb_awg_regs;
         check("mod_dev", mod_dev, 32'hF000_0001);
         axi_write(16'h40, 32'h0);
         axi_write(16'h0C, 32'd1);
-        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_0009);
+        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_000A);
 
         // PE4302: после сброса передан 0; запись 0x2D (22.5 дБ), две подряд — передаётся последняя
         wait (!att_busy);
@@ -294,6 +299,38 @@ module tb_awg_regs;
         check("tt_poff", tt_poff, 32'h4000_0000);
         check("tt_a1", {{16{tt_a1[15]}}, tt_a1}, 32'h2000);
         check("tt_a2", {{16{tt_a2[15]}}, tt_a2}, 32'hFFFF_E000);
+
+        // мультитон: банк MT 0x100 + 0x10·k, TT_* — псевдонимы тона 1
+        axi_read (16'h110, r);  check("MT1 FTW_LO = TT_FTW", r, 32'hDEAD_0001);
+        axi_read (16'h11C, r);  check("MT1 AMP = TT_AMP[31:16]", r, 32'hFFFF_E000);
+        axi_read (16'h10C, r);  check("MT0 AMP = TT_AMP[15:0]", r, 32'h2000);
+        axi_write(16'h170, 32'h0123_4567);
+        axi_write(16'h174, 32'h0000_89AB);
+        axi_write(16'h178, 32'h8000_0000);
+        axi_write(16'h17C, 32'h0000_1111);
+        axi_write(16'h100, 32'hFFFF_FFFF);  // тон 0: FTW/POFF не пишутся
+        axi_write(16'h108, 32'hFFFF_FFFF);
+        axi_write(16'h11C, 32'h0000_7000);  // A1 через банк -> видно в TT_AMP
+        axi_read (16'h174, r);  check("MT7 FTW_HI shadow", r, 32'h89AB);
+        axi_read (16'h100, r);  check("MT0 FTW_LO = 0", r, 32'h0);
+        axi_read (16'h108, r);  check("MT0 POFF = 0", r, 32'h0);
+        axi_read (16'h09C, r);  check("TT_AMP via bank", r, 32'h7000_2000);
+        axi_read (16'h180, r);  check("0x180 unmapped", r, 32'hDEAD_BEEF);
+        axi_read (16'h200, r);  check("0x200 unmapped", r, 32'hDEAD_BEEF);
+        axi_write(16'h01C, 32'h0000_0016);  // WAVE 6 + метка 1
+        axi_read (16'h01C, r);  check("WAVE tag", r, 32'h16);
+        check("mt7 before apply", mt_ftw[7][31:0], 32'h0);
+        axi_write(16'h0C, 32'd1);
+        @(posedge clk);
+        check("mt7 ftw", mt_ftw[7][31:0], 32'h0123_4567);
+        check("mt7 ftw hi", {16'd0, mt_ftw[7][47:32]}, 32'h89AB);
+        check("mt7 poff", mt_poff[7], 32'h8000_0000);
+        check("mt7 amp", {16'd0, mt_amp[7]}, 32'h1111);
+        check("mt0 ftw", mt_ftw[0][31:0], 32'h0);
+        check("wave 6", {29'd0, wave}, 32'd6);
+        axi_write(16'h01C, 32'h0000_0000);
+        axi_write(16'h17C, 32'h0);
+        axi_write(16'h0C, 32'd1);
 
         // регистры свипа: тень, APPLY, TRIG (импульс, без APPLY), STAT/CUR
         axi_write(16'h54, 32'h0000_0012);  // лог., одиночный

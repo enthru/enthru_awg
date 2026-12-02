@@ -14,6 +14,7 @@ at **122.88 MHz** by a Crystek CVHD-950 VCXO. It is controlled from a web UI
 | Core | 122.88 Msps, 14 bits; DDS with a 48-bit phase (0.44 µHz step); sine from LUT + Taylor correction, digital SFDR > 100 dBc |
 | Waveforms | sine, square (duty), triangle, saw, noise, DC; band-limited square and saw edges (BLEP) |
 | Two-tone | two sines with separate frequency, phase and level for IMD3/IMD5 tests (digital IMD3 −99.6 dBc) |
+| Multitone | up to 8 sines with separate frequency, level and phase; comb fill with Schroeder/zero/random phases; normalization by sum (never clips) or by the peak of the sum |
 | Modulation | AM (incl. DSB-SC), FM, PM, FSK, PSK (BPSK), PWM; source: sine, square, triangle, ramp ↑/↓, noise, PRBS-15 |
 | Sweep | linear and logarithmic, sweep time, return, dwell, single on trigger, marker |
 | Burst and trigger | N cycles / infinite / gated by input; trigger: manual, timer, external (J6.5); sync output (J6.15) |
@@ -93,7 +94,7 @@ Without a board: `python3 sw/awg/web.py --sim` runs the UI on a register model.
 
 ## Status
 
-Done: DDS core and waveforms, BLEP, modulation, sweep, two-tone,
+Done: DDS core and waveforms, BLEP, modulation, sweep, two-tone, multitone,
 burst/trigger/sync, attenuator, Arb/IQ with resampling and file formats,
 bilingual web UI, display link, SCPI. Next: display status screen,
 calibration in volts, 10 MHz reference (PLL on the VCXO Vc input).

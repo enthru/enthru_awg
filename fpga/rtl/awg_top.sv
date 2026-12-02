@@ -138,9 +138,9 @@ module awg_top (
     logic [47:0]        swp_start, swp_stop, ftw_swp;
     logic [63:0]        swp_step, swp_rstep;
     logic [31:0]        swp_holde, swp_holds, swp_mark;
-    logic [47:0]        tt_ftw;
-    logic [31:0]        tt_poff;
-    logic signed [15:0] tt_a1, tt_a2;
+    logic [7:0][47:0]   mt_ftw;
+    logic [7:0][31:0]   mt_poff;
+    logic [7:0][15:0]   mt_amp;
     logic               bst_en, bst_gated, bst_stop, bst_run;
     logic [31:0]        bst_ncyc, trg_period, trg_delay;
     logic [1:0]         trg_src;
@@ -181,7 +181,7 @@ module awg_top (
         .swp_hold_stop_o(swp_holde), .swp_hold_start_o(swp_holds),
         .swp_mark_o(swp_mark), .swp_trig_o(swp_trig),
         .swp_running_i(swp_running), .swp_marker_i(swp_marker), .swp_ftw_i(ftw_swp),
-        .tt_ftw_o(tt_ftw), .tt_poff_o(tt_poff), .tt_a1_o(tt_a1), .tt_a2_o(tt_a2),
+        .mt_ftw_o(mt_ftw), .mt_poff_o(mt_poff), .mt_amp_o(mt_amp),
         .bst_en_o(bst_en), .bst_gated_o(bst_gated), .bst_ncyc_o(bst_ncyc),
         .trg_src_o(trg_src), .trg_edge_o(trg_edge), .trg_sweep_o(trg_sweep),
         .trg_period_o(trg_period), .trg_delay_o(trg_delay),
@@ -223,7 +223,7 @@ module awg_top (
         .ampl_i(ampl), .offs_i(offs),
         .mod_type_i(mod_type), .mod_shape_i(mod_shape), .mod_ftw_i(mod_ftw),
         .mod_dev_i(mod_dev), .mod_amc_i(mod_amc),
-        .tt_ftw_i(tt_ftw), .tt_poff_i(tt_poff), .tt_a1_i(tt_a1), .tt_a2_i(tt_a2),
+        .mt_ftw_i(mt_ftw), .mt_poff_i(mt_poff), .mt_amp_i(mt_amp),
         .bst_en_i(bst_en), .bst_gated_i(bst_gated), .bst_ncyc_i(bst_ncyc),
         .bst_trig_i(trg), .bst_stop_i(bst_stop), .gate_i(gate),
         .arb_i(arb_yi), .arb_q_i(arb_yq), .arb_iq_i(arb_iq),

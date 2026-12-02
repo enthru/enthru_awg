@@ -12,7 +12,8 @@
 важен, допустимы короткая (`FREQ`) и длинная (`FREQuency`) формы,
 необязательные узлы в `[ ]`, суффикс канала `1` (`SOUR1`, `OUTP1`).
 После команды с путём следующая в том же сообщении начинается от того же
-узла: `FREQ:STAR 1kHz;STOP 1MHz`, `AM:STAT ON;DEPT 80`. С `:` — от корня.
+узла: `FREQ:STAR 1kHz;STOP 1MHz`, `AM:STAT ON;DEPT 80`. С `:` — от корня;
+новое сообщение всегда начинается от корня.
 
 Числа — с единицами (`10.7 MHz`, `455kHz`, `2 ms`, `50 PCT`, `-13.5 DBFS`;
 `MHZ` — мегагерцы) и словами `MIN`, `MAX`, `DEF`. Выход за пределы — ошибка
@@ -37,7 +38,7 @@ def q(cmd):
     f.write(cmd.encode() + b"\n"); f.flush()
     return f.readline().decode().strip()
 
-print(q("*IDN?"))                     # enthru,AWG1,0,3.9
+print(q("*IDN?"))                     # enthru,AWG1,0,3.10
 q("*RST;:FREQ 7.1 MHz;:POW -20;:OUTP ON;*OPC?")
 q("FREQ:STAR 1kHz;STOP 10MHz;:SWE:SPAC LOG;TIME 2;STAT ON;*OPC?")
 print(q("SYST:ERR?"))                 # 0,"No error"
@@ -75,8 +76,8 @@ pyvisa: ресурс `TCPIP::192.168.100.21::5025::SOCKET`,
 
 | Команда | Значения | |
 |---|---|---|
-| `[SOURce:]FUNCtion[:SHAPe]` | `SINusoid SQUare TRIangle RAMP NOISe DC TWOTone ARBitrary` | |
-| `[SOURce:]FREQuency[:CW\|:FIXed]` | 0…61.44 МГц | в двухтоне — центр |
+| `[SOURce:]FUNCtion[:SHAPe]` | `SINusoid SQUare TRIangle RAMP NOISe DC TWOTone ARBitrary MTONe` | |
+| `[SOURce:]FREQuency[:CW\|:FIXed]` | 0…61.44 МГц | в двухтоне — центр; в мультитоне — центр, установка сдвигает все тоны |
 | `[SOURce:]FUNCtion:SQUare:DCYCle` | 0…100 % | скважность |
 | `[SOURce:]FUNCtion:BLIMit` | ON/OFF | фронты меандра и пилы с ограниченной полосой (BLEP) |
 | `[SOURce:]PHASe[:ADJust]` | −360…360° | фаза |
@@ -140,6 +141,24 @@ pyvisa: ресурс `TCPIP::192.168.100.21::5025::SOCKET`,
 | `[SOURce:]TWOTone:SPACing` | разнос, Гц |
 | `[SOURce:]TWOTone:BALance` | тон 2 относительно тона 1, −60…60 дБ |
 | `[SOURce:]TWOTone:PHASe` | фаза тона 2, ° |
+
+## Мультитон
+
+`FUNC MTON` — сумма до 8 синусов (нужен битстрим v3.10+). Тоны задаются заранее
+или на ходу; включённые тоны занимают каналы по порядку. После изменения тонов
+фазы всех тонов сбрасываются вместе. Модуляция и свип в этом режиме недоступны.
+
+| Команда | Значения |
+|---|---|
+| `[SOURce:]MTONe<n>:STATe` | тон n (1…8, без номера — 1) включён: `ON`/`OFF` |
+| `[SOURce:]MTONe<n>:FREQuency` | частота тона, Гц |
+| `[SOURce:]MTONe<n>:LEVel` | уровень относительно других тонов, −80…0 дБ |
+| `[SOURce:]MTONe<n>:PHASe` | фаза, ° |
+| `[SOURce:]MTONe:NORMalize` | `SUM` — сумма уровней = полная шкала (без клипа при любых фазах); `PEAK` — по пику суммы на общем периоде (если период слишком длинный — как `SUM`) |
+| `[SOURce:]MTONe:COMB <start>,<step>,<n>[,ZERO\|SCHRoeder\|RANDom[,<дБ>]]` | гребёнка: n тонов от start с шагом step, остальные выключаются (только установка) |
+| `[SOURce:]MTONe:COUNt?` | число включённых тонов |
+
+Пример: `MTON:COMB 1MHz,100kHz,8,SCHR;:MTON:NORM PEAK;:FUNC MTON`.
 
 ## Arb / IQ и файлы
 

@@ -13,7 +13,8 @@ separated by `;`. Case does not matter; both the short (`FREQ`) and long
 (`FREQuency`) forms work, nodes in `[ ]` are optional, and the channel suffix
 `1` is accepted (`SOUR1`, `OUTP1`). After a command with a path, the next one
 in the same message starts from the same node: `FREQ:STAR 1kHz;STOP 1MHz`,
-`AM:STAT ON;DEPT 80`. A leading `:` starts from the root.
+`AM:STAT ON;DEPT 80`. A leading `:` starts from the root; a new message
+always starts from the root.
 
 Numbers take units (`10.7 MHz`, `455kHz`, `2 ms`, `50 PCT`, `-13.5 DBFS`;
 `MHZ` means megahertz) and the words `MIN`, `MAX`, `DEF`. Out-of-range values
@@ -38,7 +39,7 @@ def q(cmd):
     f.write(cmd.encode() + b"\n"); f.flush()
     return f.readline().decode().strip()
 
-print(q("*IDN?"))                     # enthru,AWG1,0,3.9
+print(q("*IDN?"))                     # enthru,AWG1,0,3.10
 q("*RST;:FREQ 7.1 MHz;:POW -20;:OUTP ON;*OPC?")
 q("FREQ:STAR 1kHz;STOP 10MHz;:SWE:SPAC LOG;TIME 2;STAT ON;*OPC?")
 print(q("SYST:ERR?"))                 # 0,"No error"
@@ -76,8 +77,8 @@ pyvisa: resource `TCPIP::192.168.100.21::5025::SOCKET`,
 
 | Command | Values | |
 |---|---|---|
-| `[SOURce:]FUNCtion[:SHAPe]` | `SINusoid SQUare TRIangle RAMP NOISe DC TWOTone ARBitrary` | |
-| `[SOURce:]FREQuency[:CW\|:FIXed]` | 0…61.44 MHz | center in two-tone mode |
+| `[SOURce:]FUNCtion[:SHAPe]` | `SINusoid SQUare TRIangle RAMP NOISe DC TWOTone ARBitrary MTONe` | |
+| `[SOURce:]FREQuency[:CW\|:FIXed]` | 0…61.44 MHz | center in two-tone mode; in multitone mode — center, setting it shifts all tones |
 | `[SOURce:]FUNCtion:SQUare:DCYCle` | 0…100 % | duty cycle |
 | `[SOURce:]FUNCtion:BLIMit` | ON/OFF | band-limited square and saw edges (BLEP) |
 | `[SOURce:]PHASe[:ADJust]` | −360…360° | phase |
@@ -141,6 +142,25 @@ current frequency becomes the center. Parameters can be set in advance.
 | `[SOURce:]TWOTone:SPACing` | spacing, Hz |
 | `[SOURce:]TWOTone:BALance` | tone 2 relative to tone 1, −60…60 dB |
 | `[SOURce:]TWOTone:PHASe` | tone 2 phase, ° |
+
+## Multitone
+
+`FUNC MTON` gives a sum of up to 8 sines (bitstream v3.10+ required). Tones can
+be set in advance or on the fly; enabled tones take the channels in order. After
+a tone change the phases of all tones are reset together. Modulation and sweep
+are not available in this mode.
+
+| Command | Values |
+|---|---|
+| `[SOURce:]MTONe<n>:STATe` | tone n (1…8, no suffix — 1) on: `ON`/`OFF` |
+| `[SOURce:]MTONe<n>:FREQuency` | tone frequency, Hz |
+| `[SOURce:]MTONe<n>:LEVel` | level relative to the other tones, −80…0 dB |
+| `[SOURce:]MTONe<n>:PHASe` | phase, ° |
+| `[SOURce:]MTONe:NORMalize` | `SUM` — the levels add up to full scale (no clipping at any phases); `PEAK` — by the peak of the sum over the common period (if the period is too long — as `SUM`) |
+| `[SOURce:]MTONe:COMB <start>,<step>,<n>[,ZERO\|SCHRoeder\|RANDom[,<dB>]]` | comb: n tones from start with step spacing, the rest are turned off (set only) |
+| `[SOURce:]MTONe:COUNt?` | number of enabled tones |
+
+Example: `MTON:COMB 1MHz,100kHz,8,SCHR;:MTON:NORM PEAK;:FUNC MTON`.
 
 ## Arb / IQ and files
 

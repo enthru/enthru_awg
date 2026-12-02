@@ -107,6 +107,20 @@ section.card.off { display: none !important; }
 .ttinfo td:first-child { color: var(--muted); }
 .ttinfo td + td { text-align: right; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
 .note { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.mt { width: 100%; border-collapse: collapse; font-size: 13px; }
+.mt th { color: var(--muted); font-weight: normal; text-align: left; padding: 4px 4px; }
+.mt td { padding: 3px 4px; border-top: 1px solid var(--line); }
+.mt input[type=number] { width: 100%; min-width: 0; padding: 5px 6px; text-align: right; }
+.mt select { padding: 5px 4px; }
+.mt td.n { color: var(--muted); width: 1.5em; }
+.mt td.lv { text-align: right; font-family: ui-monospace, "SF Mono", Menlo, monospace; white-space: nowrap; color: var(--muted); }
+.mt tr.dis input[type=number], .mt tr.dis select { opacity: .45; }
+.mt .fcell { display: grid; grid-template-columns: 1fr 64px; gap: 4px; }
+.mtcomb { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; align-items: end; margin-top: 8px; }
+.mtcomb label { display: block; color: var(--muted); font-size: 12px; margin-bottom: 3px; }
+.mtcomb .fcell { display: grid; grid-template-columns: 1fr 64px; gap: 4px; }
+.mtcomb input, .mtcomb select { width: 100%; min-width: 0; padding: 6px 8px; }
+@media (max-width: 560px) { .mt th.ph, .mt td.ph { display: none; } }
 .err { color: var(--warn); font-size: 13px; }
 .err:not(:empty) { margin: -4px 0 10px; }
 .files { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
@@ -198,6 +212,35 @@ body[data-tab="arb"]     section[data-tab="arb"] { display: block; }
       </div>
       <table class="ttinfo" id="ttinfo"></table>
       <div class="note">Амплитуда (карточка «Уровень») — пиковая (PEP): при равных тонах каждый тон на 6 дБ ниже.</div>
+    </section>
+
+    <section data-tab="signal" class="card full" id="c_mt">
+      <h2>Мультитон</h2>
+      <table class="mt">
+        <thead><tr><th></th><th></th><th>Частота</th><th>Уровень, дБ</th><th class="ph">Фаза, °</th><th>dBFS</th></tr></thead>
+        <tbody id="mt_rows"></tbody>
+      </table>
+      <div class="frow">
+        <label for="mt_norm">Нормировка</label>
+        <select id="mt_norm" class="span2">
+          <option value="sum">по сумме — без клипа при любых фазах</option>
+          <option value="peak">по пику суммы — громче при подобранных фазах</option>
+        </select>
+      </div>
+      <div class="mtcomb">
+        <div><label for="mtc_start">Гребёнка: начало</label>
+          <div class="fcell"><input id="mtc_start" type="number" min="0" step="any" value="1">
+            <select id="mtc_start_u" aria-label="Единицы"><option value="1">Hz</option><option value="1e3">kHz</option><option value="1e6" selected>MHz</option></select></div></div>
+        <div><label for="mtc_step">шаг</label>
+          <div class="fcell"><input id="mtc_step" type="number" step="any" value="100">
+            <select id="mtc_step_u" aria-label="Единицы"><option value="1">Hz</option><option value="1e3" selected>kHz</option><option value="1e6">MHz</option></select></div></div>
+        <div><label for="mtc_n">тонов</label>
+          <select id="mtc_n"><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option selected>8</option></select></div>
+        <div><label for="mtc_ph">фазы</label>
+          <select id="mtc_ph"><option value="schroeder">Шрёдер (мин. пик)</option><option value="zero">нулевые</option><option value="random">случайные</option></select></div>
+        <div><button class="btn" id="mtc_go">Заполнить</button></div>
+      </div>
+      <div class="note" id="mt_note"></div>
     </section>
 
     <section data-tab="signal" class="card" id="c_freq">
@@ -590,6 +633,16 @@ const EN = {
   "Частота ШИМ — частота несущей. Скважность ходит между «от» и «до» с частотой изменения: треугольник — плавно туда и обратно, пила — в одну сторону и сброс, меандр — скачками.":
     "PWM frequency is the carrier frequency. Duty moves between “from” and “to” at the sweep rate: triangle — smoothly back and forth, ramp — one way and reset, square — in steps.",
   "Недоступно в режиме двухтона.": "Not available in two-tone mode.",
+  "Недоступно в режиме мультитона.": "Not available in multitone mode.",
+  "Мультитон": "Multitone", "Частота": "Frequency", "Уровень, дБ": "Level, dB", "Фаза, °": "Phase, °", "Тон {0}": "Tone {0}",
+  "Нормировка": "Normalization", "по сумме — без клипа при любых фазах": "by sum — no clipping at any phases",
+  "по пику суммы — громче при подобранных фазах": "by peak of the sum — louder with tuned phases",
+  "Гребёнка: начало": "Comb: start", "шаг": "step", "тонов": "tones", "фазы": "phases",
+  "Шрёдер (мин. пик)": "Schroeder (low peak)", "нулевые": "zero", "случайные": "random", "Заполнить": "Fill",
+  "Включённых тонов: {0}. Фазы — от общего сброса, он делается при каждом изменении тонов.":
+    "Tones on: {0}. Phases are from a common reset, done on every tone change.",
+  " Общий период тонов слишком длинный — нормировка по сумме.": " The common period of the tones is too long — normalized by sum.",
+  " Тоны на {0} дБ громче, чем при нормировке по сумме.": " Tones are {0} dB louder than with sum normalization.",
   "ШИМ действует только на меандр.": "PWM applies to the square wave only.",
   // свип
   "Линейный": "Linear", "Логарифм.": "Log", "Старт": "Start", "Стоп": "Stop", "Маркер": "Marker",
@@ -694,6 +747,7 @@ const WAVES = [
   ["noise", "Шум", "M1 9 L4 4 L7 13 L10 6 L13 15 L16 3 L19 11 L22 5 L25 14 L28 7 L31 12 L35 8"],
   ["dc", "DC", "M1 6 H35"],
   ["twotone", "Двухтон", "M1 9 C2 6,3 6,4 9 S6 12,7 9 C8 3,9 3,10 9 S12 15,13 9 C14 2,15 2,16 9 S18 16,19 9 C20 3,21 3,22 9 S24 15,25 9 C26 6,27 6,28 9 S30 12,31 9 C32 8,33 8,34 9"],
+  ["multitone", "Мультитон", "M1 9 C2 4,3 14,4 9 S6 3,7 9 S9 15,10 9 S12 6,13 9 S15 2,16 9 S18 16,19 9 S21 5,22 9 S24 13,25 9 S27 4,28 9 S30 14,31 9 S33 6,35 9"],
   ["arb", "Arb/IQ", "M1 12 L4 6 L6 10 L9 3 L12 14 L15 8 L17 11 L20 4 L23 15 L26 9 L29 12 L32 5 L35 9"],
 ];
 const MODS = [["off", "Выкл"], ["am", "AM"], ["fm", "FM"], ["pm", "PM"],
@@ -769,6 +823,7 @@ function buildWaves() {
       b.onclick = () => push({ [key]: id });
       $(box).appendChild(b);
     }
+  mtRows();
   for (const f of [100, 1e3, 2e3, 10e3, 100e3, 1e6]) {
     const b = document.createElement("button");
     b.textContent = "Δ " + fmtFreq(f);
@@ -835,6 +890,7 @@ function render(s) {
   renderMod(s);
   renderSweep(s);
   renderTT(s);
+  renderMT(s);
   renderBurst(s);
   renderArb(s);
   for (const b of $("tabs").children)
@@ -877,9 +933,10 @@ function renderMod(s) {
   setIfIdle($("psk_phase"), +s.psk_phase.toFixed(2));
   setIfIdle($("pwm_min"), +(s.pwm_min * 100).toFixed(2));
   setIfIdle($("pwm_max"), +(s.pwm_max * 100).toFixed(2));
-  const tt = s.wave === "twotone";
+  const tt = s.wave === "twotone" || s.wave === "multitone";
   for (const b of $("mods").children) b.disabled = tt && b.dataset.mod !== "off";
-  let note = tt ? t("Недоступно в режиме двухтона.") : t(MOD_NOTES[s.mod] || "");
+  let note = tt ? t(s.wave === "twotone" ? "Недоступно в режиме двухтона." : "Недоступно в режиме мультитона.")
+                : t(MOD_NOTES[s.mod] || "");
   if (s.mod === "pwm" && s.wave !== "square") note = t("ШИМ действует только на меандр.");
   $("mnote").textContent = note;
 }
@@ -887,7 +944,7 @@ function renderMod(s) {
 function renderSweep(s) {
   for (const b of $("sweeps").children) {
     b.classList.toggle("sel", b.dataset.sweep === s.sweep);
-    b.disabled = s.wave === "twotone" && b.dataset.sweep !== "off";
+    b.disabled = (s.wave === "twotone" || s.wave === "multitone") && b.dataset.sweep !== "off";
   }
   const on = s.sweep !== "off";
   for (const id of ["sparams", "srow"]) $(id).classList.toggle("hidden", !on);
@@ -904,6 +961,7 @@ function renderSweep(s) {
     if (s.swp_marker > 0) note += t(" Маркер: 1 от начала прохода до частоты маркера (выход — в M3c).");
   }
   if (s.wave === "twotone") note = t("Недоступно в режиме двухтона.");
+  if (s.wave === "multitone") note = t("Недоступно в режиме мультитона.");
   $("snote").textContent = note;
   $("freq").disabled = on;
   for (const b of $("quick").children) b.disabled = on;
@@ -934,7 +992,7 @@ function renderBurst(s) {
 function renderTT(s) {
   const on = s.wave === "twotone";
   $("c_tt").classList.toggle("off", !on);
-  $("c_freq").classList.toggle("off", on);
+  $("c_freq").classList.toggle("off", on || s.wave === "multitone");
   if (!on) return;
   for (const k of ["tt_center", "tt_spacing"])
     setIfIdle($(k), +(s[k] / +$(k + "_u").value).toPrecision(10));
@@ -949,6 +1007,63 @@ function renderTT(s) {
     [t("Пик (PEP)"), D(s.tt_pep)],
   ];
   $("ttinfo").innerHTML = rows.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join("");
+}
+// мультитон: строки таблицы создаются один раз, значения — из состояния
+const MT_UNITS = [["1", "Hz"], ["1e3", "kHz"], ["1e6", "MHz"]];
+function mtEdit(k, key, v) {
+  const tones = st.mt_tones.map((x) => ({ ...x }));
+  tones[k][key] = v;
+  push({ mt_tones: tones });
+}
+function mtRows() {
+  const tb = $("mt_rows");
+  for (let k = 0; k < 8; k++) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td><input type="checkbox" id="mt_on${k}" aria-label="${t("Тон {0}", k + 1)}"></td>
+      <td class="n">${k + 1}</td>
+      <td><div class="fcell"><input id="mt_f${k}" type="number" min="0" step="any" aria-label="${t("Частота")}">
+        <select id="mt_u${k}" aria-label="${t("Единицы")}">${MT_UNITS.map(([v, n]) =>
+          `<option value="${v}"${v === "1e6" ? " selected" : ""}>${n}</option>`).join("")}</select></div></td>
+      <td><input id="mt_l${k}" type="number" min="-80" max="0" step="0.5" aria-label="${t("Уровень, дБ")}"></td>
+      <td class="ph"><input id="mt_p${k}" type="number" min="0" max="360" step="1" aria-label="${t("Фаза, °")}"></td>
+      <td class="lv" id="mt_d${k}"></td>`;
+    tb.appendChild(tr);
+    $("mt_on" + k).onchange = () => mtEdit(k, "on", $("mt_on" + k).checked);
+    const sendF = () => { const v = parseFloat($("mt_f" + k).value) * +$("mt_u" + k).value;
+                          if (!isNaN(v)) mtEdit(k, "freq", v); };
+    $("mt_f" + k).onchange = sendF;
+    $("mt_u" + k).onchange = sendF;   // число остаётся, меняется частота
+    $("mt_l" + k).onchange = () => { const v = parseFloat($("mt_l" + k).value); if (!isNaN(v)) mtEdit(k, "level", v); };
+    $("mt_p" + k).onchange = () => { const v = parseFloat($("mt_p" + k).value); if (!isNaN(v)) mtEdit(k, "phase", v); };
+  }
+  $("mt_norm").onchange = () => push({ mt_norm: $("mt_norm").value });
+  $("mtc_go").onclick = () => {
+    const start = parseFloat($("mtc_start").value) * +$("mtc_start_u").value;
+    const step = parseFloat($("mtc_step").value) * +$("mtc_step_u").value;
+    if (isNaN(start) || isNaN(step)) return;
+    push({ mt_comb: { start, step, n: +$("mtc_n").value, phases: $("mtc_ph").value } });
+  };
+}
+function renderMT(s) {
+  const on = s.wave === "multitone";
+  $("c_mt").classList.toggle("off", !on);
+  if (!on || !s.mt_tones) return;
+  s.mt_tones.forEach((x, k) => {
+    $("mt_on" + k).checked = x.on;
+    $("mt_on" + k).closest("tr").classList.toggle("dis", !x.on);
+    setIfIdle($("mt_f" + k), +(x.freq / +$("mt_u" + k).value).toPrecision(10));
+    setIfIdle($("mt_l" + k), +x.level.toFixed(2));
+    setIfIdle($("mt_p" + k), +x.phase.toFixed(1));
+    const lv = s.mt_levels && s.mt_levels[k];
+    $("mt_d" + k).textContent = x.on && lv != null ? lv.toFixed(2) : "—";
+  });
+  setIfIdle($("mt_norm"), s.mt_norm);
+  let note = t("Включённых тонов: {0}. Фазы — от общего сброса, он делается при каждом изменении тонов.", s.mt_count);
+  if (s.mt_norm === "peak" && s.mt_norm_used !== "peak")
+    note += t(" Общий период тонов слишком длинный — нормировка по сумме.");
+  else if (s.mt_norm_used === "peak")
+    note += t(" Тоны на {0} дБ громче, чем при нормировке по сумме.", s.mt_gain.toFixed(2));
+  $("mt_note").textContent = note;
 }
 function fmtTime(t) {
   if (t >= 1) return +t.toPrecision(4) + tx(" с");
@@ -988,6 +1103,7 @@ function draw() {
   g.strokeStyle = css.getPropertyValue("--trace"); g.lineWidth = 2;
   g.globalAlpha = st.enabled ? 1 : 0.35;
   if (st.wave === "twotone") { drawTT(g, W, y); g.globalAlpha = 1; return; }
+  if (st.wave === "multitone") { drawMT(g, W, y); g.globalAlpha = 1; return; }
   if (st.wave === "arb") { drawArbScope(g, W, y); g.globalAlpha = 1; return; }
   g.beginPath();
   const ph = st.phase / 360;
@@ -997,6 +1113,40 @@ function draw() {
     i ? g.lineTo(i, y(v)) : g.moveTo(i, y(v));
   }
   g.stroke(); g.globalAlpha = 1;
+}
+
+// мультитон: окно — два периода наименьшей разности частот; несущая не помещается — огибающая
+function drawMT(g, W, y) {
+  if (!st.mt_tones || !st.mt_levels) return;
+  const on = [];
+  st.mt_tones.forEach((x, k) => { if (x.on && st.mt_levels[k] != null)
+    on.push({ f: x.freq, a: Math.pow(10, st.mt_levels[k] / 20) * Math.sign(st.ampl || 1), p: x.phase * Math.PI / 180 }); });
+  if (!on.length) return;
+  let d = Infinity;
+  for (const a of on) for (const b of on) if (a !== b && Math.abs(a.f - b.f) > 0) d = Math.min(d, Math.abs(a.f - b.f));
+  const fmax = Math.max(...on.map((x) => x.f)), fmin = Math.min(...on.map((x) => x.f));
+  const T = isFinite(d) ? 2 / d : 2 / Math.max(fmax, 1);
+  const lim = (v) => Math.max(-1, Math.min(1, v + st.offset));
+  g.beginPath();
+  if (fmax * T < W / 4) {
+    for (let i = 0; i <= W; i++) {
+      const tt = i / W * T;
+      let v = 0;
+      for (const x of on) v += x.a * Math.sin(2 * Math.PI * x.f * tt + x.p);
+      i ? g.lineTo(i, y(lim(v))) : g.moveTo(i, y(lim(v)));
+    }
+    g.stroke();
+    return;
+  }
+  const fc = (fmax + fmin) / 2;
+  const env = (i) => { const tt = i / W * T; let re = 0, im = 0;
+    for (const x of on) { const ph = 2 * Math.PI * (x.f - fc) * tt + x.p; re += Math.abs(x.a) * Math.cos(ph); im += Math.abs(x.a) * Math.sin(ph); }
+    return Math.hypot(re, im); };
+  for (let i = 0; i <= W; i++) { const v = lim(env(i)); i ? g.lineTo(i, y(v)) : g.moveTo(i, y(v)); }
+  for (let i = W; i >= 0; i--) g.lineTo(i, y(lim(-env(i))));
+  g.closePath();
+  g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--trace");
+  g.globalAlpha *= 0.35; g.fill(); g.globalAlpha /= 0.35; g.stroke();
 }
 
 // двухтон: окно — два периода биений; если несущая не помещается — огибающая

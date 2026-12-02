@@ -5,7 +5,7 @@
 // атомарно записью в APPLY: частота, фаза, форма и амплитуда меняются
 // в одном такте.
 module awg_regs #(
-    parameter logic [31:0] VERSION = 32'h0003_0009,
+    parameter logic [31:0] VERSION = 32'h0003_000A,
     parameter logic [31:0] FS_HZ   = 32'd122_880_000
 ) (
     input  logic        clk,
@@ -63,11 +63,11 @@ module awg_regs #(
     input  logic               swp_marker_i,
     input  logic [47:0]        swp_ftw_i,
 
-    // двухтон
-    output logic [47:0]        tt_ftw_o,
-    output logic [31:0]        tt_poff_o,
-    output logic signed [15:0] tt_a1_o,
-    output logic signed [15:0] tt_a2_o,
+    // мультитон (WAVE 6): тон k = 0..7; у тона 0 частота и фаза — FTW/POFF,
+    // поэтому mt_ftw_o[0] / mt_poff_o[0] всегда 0. TT_* — псевдонимы тона 1.
+    output logic [7:0][47:0]   mt_ftw_o,
+    output logic [7:0][31:0]   mt_poff_o,
+    output logic [7:0][15:0]   mt_amp_o,     // знаковые Q1.15
 
     // бурст, триггер, sync
     output logic               bst_en_o,
@@ -195,9 +195,14 @@ module awg_regs #(
     logic [47:0]        sh_swp_start, sh_swp_stop;
     logic [63:0]        sh_swp_step, sh_swp_rstep;
     logic [31:0]        sh_swp_holde, sh_swp_holds, sh_swp_mark;
-    logic [47:0]        sh_tt_ftw;
-    logic [31:0]        sh_tt_poff;
-    logic signed [15:0] sh_tt_a1, sh_tt_a2;
+    logic [7:0][47:0]   sh_mt_ftw;
+    logic [7:0][31:0]   sh_mt_poff;
+    logic [7:0][15:0]   sh_mt_amp;
+    logic [3:0]         sh_wave_tag;          // WAVE[7:4]: метка для ПО, в PL не используется
+    localparam logic [7:0][15:0] MT_AMP_RST = {96'd0, 16'h4000, 16'h4000};
+    logic [2:0] wk, rk;                       // номер тона в банке MT (0x100 + 0x10·k)
+    assign wk = s_awaddr[6:4];
+    assign rk = s_araddr[6:4];
     logic               sh_bst_en, sh_bst_gated, sh_trg_edge, sh_trg_sweep, sh_sync_inv;
     logic [31:0]        sh_bst_ncyc, sh_trg_period, sh_trg_delay;
     logic [1:0]         sh_trg_src;
@@ -250,10 +255,10 @@ module awg_regs #(
             sh_swp_holde <= '0;       swp_hold_stop_o  <= '0;
             sh_swp_holds <= '0;       swp_hold_start_o <= '0;
             sh_swp_mark  <= '0;       swp_mark_o       <= '0;
-            sh_tt_ftw    <= '0;       tt_ftw_o  <= '0;
-            sh_tt_poff   <= '0;       tt_poff_o <= '0;
-            sh_tt_a1     <= 16'sh4000; tt_a1_o  <= 16'sh4000;
-            sh_tt_a2     <= 16'sh4000; tt_a2_o  <= 16'sh4000;
+            sh_mt_ftw    <= '0;       mt_ftw_o  <= '0;
+            sh_mt_poff   <= '0;       mt_poff_o <= '0;
+            sh_mt_amp    <= MT_AMP_RST; mt_amp_o <= MT_AMP_RST;
+            sh_wave_tag  <= '0;
             sh_bst_en    <= 1'b0;     bst_en_o     <= 1'b0;
             sh_bst_gated <= 1'b0;     bst_gated_o  <= 1'b0;
             sh_bst_ncyc  <= 32'd1;    bst_ncyc_o   <= 32'd1;
@@ -289,6 +294,14 @@ module awg_regs #(
             if (s_awvalid && s_wvalid && !s_awready && !s_bvalid) begin
                 s_awready <= 1'b1;
                 s_wready  <= 1'b1;
+                if (s_awaddr[15:7] == 9'b0_0000_0010) begin   // 0x100..0x17F: банк MT
+                    unique case (s_awaddr[3:2])
+                        2'd0: if (wk != 0) sh_mt_ftw[wk][31:0]  <= s_wdata;
+                        2'd1: if (wk != 0) sh_mt_ftw[wk][47:32] <= s_wdata[15:0];
+                        2'd2: if (wk != 0) sh_mt_poff[wk]       <= s_wdata;
+                        2'd3: sh_mt_amp[wk] <= s_wdata[15:0];
+                    endcase
+                end else if (s_awaddr[15:8] == 8'd0)
                 unique case (s_awaddr[7:0])
                     A_CTRL: begin
                         enable_o    <= s_wdata[0];
@@ -308,8 +321,8 @@ module awg_regs #(
                         swp_hold_stop_o  <= sh_swp_holde;
                         swp_hold_start_o <= sh_swp_holds;
                         swp_mark_o  <= sh_swp_mark;
-                        tt_ftw_o <= sh_tt_ftw;  tt_poff_o <= sh_tt_poff;
-                        tt_a1_o  <= sh_tt_a1;   tt_a2_o   <= sh_tt_a2;
+                        mt_ftw_o <= sh_mt_ftw;  mt_poff_o <= sh_mt_poff;
+                        mt_amp_o <= sh_mt_amp;
                         bst_en_o <= sh_bst_en;  bst_gated_o <= sh_bst_gated;
                         bst_ncyc_o <= sh_bst_ncyc;
                         trg_src_o <= sh_trg_src;  trg_edge_o <= sh_trg_edge;
@@ -322,6 +335,7 @@ module awg_regs #(
                     A_POFF:   sh_poff <= s_wdata;
                     A_WAVE: begin
                         sh_wave <= s_wdata[2:0];
+                        sh_wave_tag <= s_wdata[7:4];
                         sh_blep <= s_wdata[8];
                     end
                     A_INV:    sh_inv  <= s_wdata;
@@ -352,12 +366,12 @@ module awg_regs #(
                     A_SWP_HOLDS:  sh_swp_holds <= s_wdata;
                     A_SWP_MARK:   sh_swp_mark  <= s_wdata;
                     A_SWP_TRIG:   swp_trig_o   <= s_wdata[0];   // сразу, без APPLY
-                    A_TT_FTW_LO:  sh_tt_ftw[31:0]  <= s_wdata;
-                    A_TT_FTW_HI:  sh_tt_ftw[47:32] <= s_wdata[15:0];
-                    A_TT_POFF:    sh_tt_poff <= s_wdata;
+                    A_TT_FTW_LO:  sh_mt_ftw[1][31:0]  <= s_wdata;
+                    A_TT_FTW_HI:  sh_mt_ftw[1][47:32] <= s_wdata[15:0];
+                    A_TT_POFF:    sh_mt_poff[1] <= s_wdata;
                     A_TT_AMP: begin
-                        sh_tt_a1 <= s_wdata[15:0];
-                        sh_tt_a2 <= s_wdata[31:16];
+                        sh_mt_amp[0] <= s_wdata[15:0];
+                        sh_mt_amp[1] <= s_wdata[31:16];
                     end
                     A_BST_CTRL: begin
                         sh_bst_en    <= s_wdata[0];
@@ -417,6 +431,16 @@ module awg_regs #(
 
             if (s_arvalid && !s_arready && !s_rvalid) begin
                 s_arready <= 1'b1;
+                if (s_araddr[15:7] == 9'b0_0000_0010)
+                    unique case (s_araddr[3:2])
+                        2'd0: s_rdata <= sh_mt_ftw[rk][31:0];
+                        2'd1: s_rdata <= {16'd0, sh_mt_ftw[rk][47:32]};
+                        2'd2: s_rdata <= sh_mt_poff[rk];
+                        2'd3: s_rdata <= {{16{sh_mt_amp[rk][15]}}, sh_mt_amp[rk]};
+                    endcase
+                else if (s_araddr[15:8] != 8'd0)
+                    s_rdata <= 32'hDEAD_BEEF;
+                else
                 unique case (s_araddr[7:0])
                     A_ID:      s_rdata <= ID;
                     A_VERSION: s_rdata <= VERSION;
@@ -424,7 +448,7 @@ module awg_regs #(
                     A_FTW_LO:  s_rdata <= sh_ftw[31:0];
                     A_FTW_HI:  s_rdata <= {16'd0, sh_ftw[47:32]};
                     A_POFF:    s_rdata <= sh_poff;
-                    A_WAVE:    s_rdata <= {23'd0, sh_blep, 5'd0, sh_wave};
+                    A_WAVE:    s_rdata <= {23'd0, sh_blep, sh_wave_tag, 1'b0, sh_wave};
                     A_INV:     s_rdata <= sh_inv;
                     A_DUTY:    s_rdata <= sh_duty;
                     A_AMPL:    s_rdata <= {{16{sh_ampl[15]}}, sh_ampl};
@@ -448,10 +472,10 @@ module awg_regs #(
                     A_SWP_MARK:   s_rdata <= sh_swp_mark;
                     A_SWP_STAT:   s_rdata <= {30'd0, swp_marker_i, swp_running_i};
                     A_SWP_CUR:    s_rdata <= swp_ftw_i[47:16];
-                    A_TT_FTW_LO:  s_rdata <= sh_tt_ftw[31:0];
-                    A_TT_FTW_HI:  s_rdata <= {16'd0, sh_tt_ftw[47:32]};
-                    A_TT_POFF:    s_rdata <= sh_tt_poff;
-                    A_TT_AMP:     s_rdata <= {sh_tt_a2, sh_tt_a1};
+                    A_TT_FTW_LO:  s_rdata <= sh_mt_ftw[1][31:0];
+                    A_TT_FTW_HI:  s_rdata <= {16'd0, sh_mt_ftw[1][47:32]};
+                    A_TT_POFF:    s_rdata <= sh_mt_poff[1];
+                    A_TT_AMP:     s_rdata <= {sh_mt_amp[1], sh_mt_amp[0]};
                     A_BST_CTRL:   s_rdata <= {30'd0, sh_bst_gated, sh_bst_en};
                     A_BST_NCYC:   s_rdata <= sh_bst_ncyc;
                     A_TRG_CTRL:   s_rdata <= {23'd0, sh_trg_sweep, 3'd0, sh_trg_edge, 2'd0, sh_trg_src};

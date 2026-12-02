@@ -1,4 +1,4 @@
-# AWG register map (v3.9)
+# AWG register map (v3.10)
 
 **English** · [Русский](../regmap.md)
 
@@ -20,7 +20,7 @@ shadow value) and moved to the working registers atomically by writing
 | 0x10 | FTW_LO | RW* | FTW[31:0] |
 | 0x14 | FTW_HI | RW* | FTW[47:32]; f = FTW · fs / 2^48 |
 | 0x18 | POFF | RW* | phase offset, 2^32 = 360° |
-| 0x1C | WAVE | RW* | `[2:0]`: 0 sine, 1 square, 2 triangle, 3 saw, 4 noise, 5 DC, 6 two-tone, 7 Arb (samples from DDR, burst does not apply; in I/Q mode — upconverted to the FTW carrier). `[8]`: BLEP — band-limited square/saw edges (needs a correct INV) |
+| 0x1C | WAVE | RW* | `[2:0]`: 0 sine, 1 square, 2 triangle, 3 saw, 4 noise, 5 DC, 6 multitone (two-tone), 7 Arb (samples from DDR, burst does not apply; in I/Q mode — upconverted to the FTW carrier). `[7:4]`: software tag (stored and read back, unused by the PL; driver: 1 — multitone, 0 — two-tone). `[8]`: BLEP — band-limited square/saw edges (needs a correct INV) |
 | 0x20 | DUTY | RW* | square: fraction of the period at "1", 2^32 = 100 % (reset: 50 %) |
 | 0x24 | AMPL | RW* | signed Q1.15, `0x7FFF` ≈ 1.0 (reset), negative inverts |
 | 0x28 | OFFS | RW* | signed 16 bits, ±32767 = ±full scale |
@@ -45,9 +45,9 @@ shadow value) and moved to the working registers atomically by writing
 | 0x84 | SWP_TRIG | W | bit 0: start / restart from START (immediately, no APPLY) |
 | 0x88 | SWP_STAT | R | bit 0 — sweep running, bit 1 — marker |
 | 0x8C | SWP_CUR | R | current sweep frequency, FTW[47:16] (f = v·fs/2^32) |
-| 0x90/0x94 | TT_FTW | RW* | two-tone: tone 2 frequency [31:0] / [47:32] (tone 1 — FTW) |
-| 0x98 | TT_POFF | RW* | two-tone: tone 2 phase, 2^32 = 360° |
-| 0x9C | TT_AMP | RW* | two-tone: `[15:0]` A1, `[31:16]` A2 — signed Q1.15 (reset 0x4000 / 0x4000) |
+| 0x90/0x94 | TT_FTW | RW* | two-tone: tone 2 frequency [31:0] / [47:32] (tone 1 — FTW). Alias of MT1_FTW |
+| 0x98 | TT_POFF | RW* | two-tone: tone 2 phase, 2^32 = 360°. Alias of MT1_POFF |
+| 0x9C | TT_AMP | RW* | two-tone: `[15:0]` A1, `[31:16]` A2 — signed Q1.15 (reset 0x4000 / 0x4000). Alias of MT0_AMP / MT1_AMP |
 | 0xA0 | BST_CTRL | RW* | burst: bit 0 — enabled (outside a burst x = 0, the output is OFFS), bit 1 — gated by input level |
 | 0xA4 | BST_NCYC | RW* | carrier cycles per burst, 0 — infinite (until TRG_CMD stop) |
 | 0xA8 | TRG_CTRL | RW* | `[1:0]` source: 0 software, 1 timer, 2 external (J6.5); `[4]` falling / active low; `[8]` the trigger also starts the sweep (SWP_TRIG) |
@@ -66,6 +66,10 @@ shadow value) and moved to the working registers atomically by writing
 | 0xE4 | ARB_STEP | RW | waveform sample rate: Fin/fs·2^32 (with ARB_CTRL[3]). 0x8000_0000 after reset |
 | 0xE8 | ARB_CADDR | RW | interpolator coefficient address: `[14:10]` tap 0…31, `[9:0]` entry 0…512 |
 | 0xEC | ARB_CDATA | W | Q2.16 coefficient (`[17:0]`), written at ARB_CADDR, then ARB_CADDR + 1 |
+| 0x100 + 0x10·k | MTk_FTW_LO | RW* | multitone, tone k = 0…7: frequency [31:0]. Tone 0 uses FTW (write ignored, reads 0) |
+| 0x104 + 0x10·k | MTk_FTW_HI | RW* | tone k frequency [47:32] |
+| 0x108 + 0x10·k | MTk_POFF | RW* | tone k phase, 2^32 = 360°. Tone 0 uses POFF (write ignored, reads 0) |
+| 0x10C + 0x10·k | MTk_AMP | RW* | tone k level, signed Q1.15 (reset: tones 0 and 1 — 0x4000, others 0) |
 
 \* — shadow register, takes effect on APPLY.
 
@@ -98,12 +102,17 @@ minimum T = |STOP−START|/2^31 clocks (linear 0…61 MHz ≈ 0.5 ms, log
 on top). Any change of sweep parameters after APPLY restarts it. Marker: 1
 from the pass start until the frequency crosses MARK.
 
-Two-tone (WAVE = 6): x = (A1·sin(φ1) + A2·sin(φ2)) >> 15 saturated to ±32767,
-then the common AMPL/OFFS chain. φ1 — the main accumulator (FTW, POFF,
-modulation), φ2 — its own accumulator (TT_FTW, TT_POFF); CTRL phase reset
-clears both. The driver keeps A1 + A2 ≤ 32767 (peak without clipping) and
-turns modulation and sweep off. Digital IMD3 (tb_mod): −99.6 dBc —
-quantization noise.
+Multitone (WAVE = 6): x = (Σ A_k·sin(φ_k)) >> 15, k = 0…7, saturated to
+±32767, then the common AMPL/OFFS chain. φ0 — the main accumulator (FTW, POFF,
+modulation), φ1…φ7 — their own accumulators (MTk_FTW, MTk_POFF); CTRL phase
+reset clears all of them, and outside a burst they all hold at 0. The sum is
+pipelined: products, 4 pairs, 2 quads, total (common waveform latency is 11
+clocks). Two-tone is a special case (tones 0 and 1, TT_*); the driver then
+zeroes MT2…7_AMP. The driver keeps Σ|A_k| ≤ 32767 (sum norm) or the peak of the
+sum over the common period of the tones ≤ 32767 (peak norm), turns modulation
+and sweep off, and resets the phase after a tone change. Two-tone digital IMD3
+(tb_mod): −99.6 dBc — quantization noise; 8 tones match the exact model within
+1.3 LSB (14 bits).
 
 Burst: on a trigger the carrier accumulator is cleared (the burst starts at
 phase POFF), each phase wrap through 0 is one cycle; on the N-th wrap the
@@ -147,4 +156,4 @@ DDS carrier phase (FTW, POFF, FM/PM, sweep), cos — the second sine (the
 two-tone one). With FTW = 0 the output is I. Then the common chain (AM, AMPL,
 OFFS).
 
-An unknown address reads as `0xDEADBEEF`.
+An unknown address reads as `0xDEADBEEF` (including 0x180…0xFFFF).

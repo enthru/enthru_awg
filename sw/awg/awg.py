@@ -2,10 +2,12 @@
 
 Python 3.8, только stdlib. Для отладки без железа: Awg(sim=True).
 """
+import copy
 import json
 import math
 import mmap
 import os
+import random
 import struct
 import threading
 import time
@@ -31,9 +33,15 @@ DACPH_STEPS = 448   # шагов MMCM на период такта (8 * 56)
 
 ID_AWG1 = 0x4157_4731
 
-WAVES = ["sine", "square", "triangle", "saw", "noise", "dc", "twotone", "arb"]
+WAVES = ["sine", "square", "triangle", "saw", "noise", "dc", "twotone", "arb", "multitone"]
 _W_TWO = 6
 _W_ARB = 7
+# мультитон — тот же WAVE = 6, но с меткой ПО WAVE[7:4] = 1 (в PL не используется)
+WAVE_TAG_MT = 1 << 4
+
+
+def _hw_wave(name):
+    return _W_TWO if name == "multitone" else WAVES.index(name)
 
 # Arb: отсчёты int16 в буфере DDR (awg_buf в DT, sw/boot), PL читает через HP0
 # и выдаёт по отсчёту на такт. Длина кратна 64 отсчётам.
@@ -74,6 +82,27 @@ LEVEL_MIN_DB = -100.0  # ниже амплитуда ЦАП — единицы L
 
 TT_DEFAULTS = {"tt_center": 10e6, "tt_spacing": 10e3, "tt_balance": 0.0, "tt_phase": 0.0}
 
+# Мультитон (битстрим v3.10+): до 8 синусов. Тон k = 0..7 — банк MT
+# 0x100 + 0x10·k: FTW_LO, FTW_HI, POFF, AMP (Q1.15); у тона 0 частота и фаза —
+# FTW/POFF. TT_* — псевдонимы тона 1 и уровней тонов 0/1.
+# mt_tones — 8 записей {on, freq [Гц], level [дБ отн.], phase [°]}; включённые
+# тоны занимают слоты по порядку. mt_norm: sum — Σ уровней = полная шкала (пик
+# без клипа при любых фазах), peak — по пику суммы на общем периоде (для
+# гребёнки с подобранными фазами — на несколько дБ громче; если общий период
+# слишком длинный — как sum). После смены тонов фазы всех тонов сбрасываются.
+R_MT = 0x100
+MT_N = 8
+MT_NORMS = ["sum", "peak"]
+MT_PHASES = ["zero", "schroeder", "random"]
+MT_LEVEL_MIN = -80.0
+MT_PEAK_MARGIN = 1.01     # запас к оценке пика (норма peak)
+MT_PEAK_POINTS = 1 << 20  # больше точек на общем периоде — норма sum
+MT_DEFAULTS = {
+    "mt_tones": [{"on": k < 4, "freq": 9.985e6 + 10e3 * k, "level": 0.0, "phase": 0.0}
+                 for k in range(MT_N)],
+    "mt_norm": "sum",
+}
+
 # Модуляция. В PL: тип (MOD[2:0]) и форма источника (MOD[10:8]).
 MOD_TYPES = ["off", "am", "fm", "pm", "fsk", "psk", "pwm"]
 _MT_OFF, _MT_AM, _MT_FM, _MT_PM, _MT_PWM = 0, 1, 2, 3, 4
@@ -111,7 +140,7 @@ class _SimRegs:
     """Модель регистров для отладки без платы (поведение как у awg_regs)."""
 
     def __init__(self):
-        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_0009,
+        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_000A,
                   R_ARB_STEP: 0x8000_0000, R_ARB_CADDR: 0, R_ARB_CTRL: 0, R_ARB_BASE: ARB_BUF_BASE, R_ARB_LEN: 64, R_ARB_STAT: 0, R_ARB_POS: 0, R_ATT: 0, R_BST_NCYC: 1, R_TRG_PERIOD: 122880,
                   R_BST_CTRL: 0, R_TRG_CTRL: 0, R_TRG_DELAY: 0, R_SYNC_CTRL: 0, R_TRG_STAT: 0,
                   R_TT_FTW: 0, R_TT_FTW + 4: 0, R_TT_POFF: 0, R_TT_AMP: 0x4000_4000, R_MOD_FTW_HI: 0, R_CTRL: 0,
@@ -119,9 +148,20 @@ class _SimRegs:
                   R_FTW_LO: 0, R_FTW_HI: 0, R_POFF: 0, R_WAVE: 0,
                   R_DUTY: 0x8000_0000, R_AMPL: 0x7FFF, R_OFFS: 0,
                   R_STATUS: 0, R_FS: 122_880_000, R_DACPH: 0, R_INV: 0}
+        for k in range(MT_N):
+            for j in range(4):
+                self.r[R_MT + 16 * k + 4 * j] = 0x4000 if j == 3 and k < 2 else 0
         self.t0 = time.monotonic()
 
+    _TT_ALIAS = {R_TT_FTW: R_MT + 0x10, R_TT_FTW + 4: R_MT + 0x14, R_TT_POFF: R_MT + 0x18}
+
     def read(self, off):
+        off = self._TT_ALIAS.get(off, off)
+        if off == R_TT_AMP:
+            return (self.r[R_MT + 0x1C] & 0xFFFF) << 16 | self.r[R_MT + 0x0C] & 0xFFFF
+        if R_MT <= off < R_MT + 16 * MT_N and off & 12 == 12:
+            v = self.r[off]
+            return v | 0xFFFF_0000 if v & 0x8000 else v
         if off == R_DACPH:
             t = self.r[R_DACPH]
             return 1 << 31 | t << 16 | t
@@ -137,7 +177,15 @@ class _SimRegs:
         return v
 
     def write(self, off, val):
-        if off == R_CTRL:
+        off = self._TT_ALIAS.get(off, off)
+        if off == R_TT_AMP:
+            self.r[R_MT + 0x0C], self.r[R_MT + 0x1C] = val & 0xFFFF, val >> 16 & 0xFFFF
+        elif R_MT <= off < R_MT + 16 * MT_N:
+            if off & 12 == 12:
+                self.r[off] = val & 0xFFFF
+            elif off >= R_MT + 16:
+                self.r[off] = val & (0xFFFF if off & 12 == 4 else 0xFFFF_FFFF)
+        elif off == R_CTRL:
             self.r[R_CTRL] = val & 1
         elif off == R_STATUS:
             if val & 1:
@@ -150,14 +198,12 @@ class _SimRegs:
             self.r[off] = val & 0x13
         elif off == R_ATT:
             self.r[off] = val & 0x3F
-        elif off == R_TT_FTW + 4:
-            self.r[off] = val & 0xFFFF
         elif off == R_MOD:
             self.r[off] = val & 0x707
         elif off in (R_FTW_HI, R_AMPL, R_OFFS, R_MOD_AMC, R_MOD_FTW_HI):
             self.r[off] = val & 0xFFFF
         elif off == R_WAVE:
-            self.r[off] = val & 0x107
+            self.r[off] = val & 0x1F7
         elif off == R_DACPH:
             self.r[off] = val & 0x1FF
         elif off == R_ARB_CTRL:
@@ -299,6 +345,9 @@ class Awg:
         self._load_sweep()
         self.tt = dict(TT_DEFAULTS)
         self._load_tt()
+        self.mt = copy.deepcopy(MT_DEFAULTS)
+        self._mt_last = (None, None)   # (регистры, параметры) последней записи
+        self._load_mt()
         self.trg = dict(TRIG_DEFAULTS)
         self._load_trig()
         self.arbbuf = _ArbBuf(sim, dev)
@@ -395,13 +444,13 @@ class Awg:
     # ---- сохранение / восстановление настроек ----------------------------
     _SNAP_KEYS = (("wave", "ampl", "offset", "duty", "phase", "bandlimit")
                   + tuple(MOD_DEFAULTS) + tuple(SWEEP_DEFAULTS) + tuple(TT_DEFAULTS)
-                  + tuple(TRIG_DEFAULTS))
+                  + tuple(MT_DEFAULTS) + tuple(TRIG_DEFAULTS))
 
     def snapshot(self):
         """Все настройки, которые задаёт пользователь (для restore())."""
         st = self.state()
         d = {k: st[k] for k in self._SNAP_KEYS}
-        if st["wave"] != "twotone":      # в двухтоне частоты — tt_center/tt_spacing
+        if st["wave"] not in ("twotone", "multitone"):   # там частоты — свои
             d["freq"] = st["freq"]
         d.update(enabled=st["enabled"], atten=st["atten"], dac_phase=st["dac_phase"],
                  level_auto=st["level_auto"])
@@ -428,7 +477,7 @@ class Awg:
                 print("Arb: не удалось восстановить %s: %s" % (src.get("path"), e), flush=True)
         self.level_auto = bool(d.pop("level_auto", False))
         params = {k: v for k, v in d.items() if k in self._SNAP_KEYS or k == "freq"}
-        if params.get("wave") == "twotone":   # сначала выйти из модуляции/свипа
+        if params.get("wave") in ("twotone", "multitone"):   # сначала выйти из модуляции/свипа
             params["mod"], params["sweep"] = "off", "off"
         self.set(**params)
         if att is not None:
@@ -651,7 +700,8 @@ class Awg:
     def _load_tt(self):
         """Параметры двухтона из регистров (если форма — двухтон)."""
         rd = self.regs.read
-        if rd(R_WAVE) & 7 != _W_TWO:
+        w = rd(R_WAVE)
+        if w & 7 != _W_TWO or w & WAVE_TAG_MT:
             return
         f1 = (rd(R_FTW_LO) | (rd(R_FTW_HI) & 0xFFFF) << 32) * self.fs / 2**48
         f2 = (rd(R_TT_FTW) | (rd(R_TT_FTW + 4) & 0xFFFF) << 32) * self.fs / 2**48
@@ -675,6 +725,140 @@ class Awg:
         """Доли полной шкалы тонов 1 и 2 (до AMPL), A1 + A2 = 1."""
         r = 10 ** (t["tt_balance"] / 20)
         return 1 / (1 + r), r / (1 + r)
+
+    # ---- мультитон ------------------------------------------------------------
+    def _mt_regs_now(self):
+        rd = self.regs.read
+        return tuple(rd(o) for o in (R_FTW_LO, R_FTW_HI, R_POFF)
+                     + tuple(R_MT + 16 * k + 4 * j for k in range(MT_N) for j in range(4)))
+
+    def _load_mt(self):
+        """Параметры мультитона из регистров (если форма — мультитон)."""
+        rd = self.regs.read
+        if self.version < 0x0003_000A:
+            return
+        w = rd(R_WAVE)
+        if w & 7 != _W_TWO or not w & WAVE_TAG_MT:
+            return
+        regs = self._mt_regs_now()
+        if regs == self._mt_last[0]:     # не менялись — точные исходные значения
+            self.mt = copy.deepcopy(self._mt_last[1])
+            return
+        f2 = lambda lo, hi: (lo | (hi & 0xFFFF) << 32) * self.fs / 2**48  # noqa: E731
+        poff = regs[2]
+        found = []
+        for k in range(MT_N):
+            b = 3 + 4 * k
+            a = _s16(regs[b + 3])
+            if a == 0:
+                continue
+            f = f2(regs[0], regs[1]) if k == 0 else f2(regs[b], regs[b + 1])
+            ph = 0 if k == 0 else (regs[b + 2] - poff) & 0xFFFF_FFFF
+            if a < 0:
+                a, ph = -a, ph + 2**31
+            found.append((f, a, (ph % 2**32) * 360.0 / 2**32))
+        if not found:
+            return
+        amax = max(a for _, a, _ in found)
+        tones = [{"on": True, "freq": f, "level": 20 * math.log10(a / amax), "phase": ph}
+                 for f, a, ph in found]
+        old = [t for t in self.mt["mt_tones"] if not t["on"]]
+        for t in old:
+            if len(tones) < MT_N:
+                tones.append(dict(t))
+        while len(tones) < MT_N:
+            tones.append({"on": False, "freq": 1e6, "level": 0.0, "phase": 0.0})
+        self.mt["mt_tones"] = tones
+
+    def _check_mt(self, m, comb=None):
+        """Проверить параметры мультитона. comb — гребёнка {start, step, n,
+        level, phases}: заменяет первые n тонов (остальные выключаются)."""
+        half = self.fs / 2
+        if m["mt_norm"] not in MT_NORMS:
+            raise AwgError("mt_norm: неизвестное значение %r" % (m["mt_norm"],))
+        cur = self.mt["mt_tones"]
+        src = m["mt_tones"]
+        if not isinstance(src, (list, tuple)) or len(src) > MT_N:
+            raise AwgError("mt_tones: нужен список до %d тонов" % MT_N)
+        tones = [dict(t) for t in cur]
+        if comb is not None:      # гребёнка — сначала, явные тоны поверх
+            c = dict({"start": 1e6, "step": 1e6, "n": 4, "level": 0.0, "phases": "zero"}, **comb)
+            n = int(_clamp(int(c["n"]), 1, MT_N))
+            if c["phases"] not in MT_PHASES:
+                raise AwgError("mt_comb: неизвестные фазы %r" % (c["phases"],))
+            rnd = random.Random()
+            for k in range(MT_N):
+                tones[k]["on"] = k < n
+                if k < n:
+                    tones[k]["freq"] = float(c["start"]) + k * float(c["step"])
+                    tones[k]["level"] = float(c["level"])
+                    tones[k]["phase"] = (0.0 if c["phases"] == "zero" else
+                                         -180.0 * k * k / n if c["phases"] == "schroeder" else
+                                         rnd.uniform(0, 360))
+        for k in range(min(len(src), MT_N)):
+            if not isinstance(src[k], dict):
+                raise AwgError("mt_tones: нужен список до %d тонов" % MT_N)
+            tones[k].update({kk: v for kk, v in src[k].items() if kk in ("on", "freq", "level", "phase")})
+        for t in tones:
+            t["on"] = bool(t["on"])
+            t["freq"] = _clamp(float(t["freq"]), 0.0, half)
+            t["level"] = _clamp(float(t["level"]), MT_LEVEL_MIN, 0.0)
+            t["phase"] = float(t["phase"]) % 360.0
+        if not any(t["on"] for t in tones):
+            raise AwgError("мультитон: нет включённых тонов")
+        return {"mt_tones": tones, "mt_norm": m["mt_norm"]}
+
+    @staticmethod
+    def _mt_center(m):
+        f = [t["freq"] for t in m["mt_tones"] if t["on"]]
+        return (min(f) + max(f)) / 2 if f else 0.0
+
+    def _mt_peak(self, on, lin):
+        """Пик Σ lin_k·sin(2πf_k t + φ_k) на общем периоде тонов (или None,
+        если период слишком длинный или нет numpy)."""
+        from fractions import Fraction
+        try:
+            import numpy as np
+        except ImportError:
+            return None
+        fr = [Fraction(t["freq"]).limit_denominator(1000) for t in on]
+        num = 0
+        den = 1
+        for f in fr:
+            den = den * f.denominator // math.gcd(den, f.denominator)
+        for f in fr:
+            num = math.gcd(num, int(f * den))
+        if num == 0:                 # все на нуле частоты: DC
+            return sum(lin[k] * abs(math.sin(math.radians(t["phase"]))) for k, t in enumerate(on))
+        period = den / num           # с
+        npts = int(math.ceil(period * max(t["freq"] for t in on) * 32)) + 64
+        if npts > MT_PEAK_POINTS:
+            return None
+        tt = np.arange(npts) * (period / npts)
+        y = np.zeros(npts)
+        for k, t in enumerate(on):
+            y += lin[k] * np.sin(2 * np.pi * t["freq"] * tt + math.radians(t["phase"]))
+        return float(np.abs(y).max())
+
+    def _mt_amps(self, m):
+        """Включённые тоны и их доли полной шкалы (до AMPL): (тоны, доли,
+        использованная норма)."""
+        key = json.dumps(m, sort_keys=True)
+        if getattr(self, "_mt_amps_cache", (None,))[0] == key:
+            return self._mt_amps_cache[1]
+        r = self._mt_amps_calc(m)
+        self._mt_amps_cache = (key, r)
+        return r
+
+    def _mt_amps_calc(self, m):
+        on = [t for t in m["mt_tones"] if t["on"]]
+        lin = [10 ** (t["level"] / 20) for t in on]
+        norm, peak = "sum", sum(lin)
+        if m["mt_norm"] == "peak":
+            p = self._mt_peak(on, lin)
+            if p is not None and p > 0:
+                norm, peak = "peak", min(p * MT_PEAK_MARGIN, sum(lin))
+        return on, [a / peak for a in lin], norm
 
     def _load_sweep(self):
         """Восстановить параметры свипа из регистров."""
@@ -769,7 +953,8 @@ class Awg:
             st = {
                 "enabled": bool(rd(R_CTRL) & 1),
                 "freq": ftw * self.fs / 2**48,
-                "wave": WAVES[wave] if wave < len(WAVES) else str(wave),
+                "wave": ("multitone" if wave == _W_TWO and rd(R_WAVE) & WAVE_TAG_MT
+                         else WAVES[wave] if wave < len(WAVES) else str(wave)),
                 "ampl": _s16(rd(R_AMPL)) / 32767,
                 "offset": _s16(rd(R_OFFS)) / 32767,
                 "duty": rd(R_DUTY) / 2**32,
@@ -790,6 +975,8 @@ class Awg:
             ss = rd(R_SWP_STAT)
             self._load_tt()
             st.update(self.tt)
+            self._load_mt()
+            st.update(copy.deepcopy(self.mt))
             self._load_trig()
             st.update(self.trg)
             ts = rd(R_TRG_STAT)
@@ -803,6 +990,16 @@ class Awg:
                 st.update(tt_f1=f1, tt_f2=f2, tt_imd3=[2 * f1 - f2, 2 * f2 - f1],
                           tt_imd5=[3 * f1 - 2 * f2, 3 * f2 - 2 * f1],
                           tt_level1=db(a * l1), tt_level2=db(a * l2), tt_pep=db(a))
+            if st["wave"] == "multitone":
+                on, amps, norm = self._mt_amps(self.mt)
+                a = abs(st["ampl"])
+                lv, levels = iter(amps), []
+                for t in self.mt["mt_tones"]:
+                    x = a * next(lv) if t["on"] else 0.0
+                    levels.append(20 * math.log10(x) if x > 0 else None)
+                # mt_gain — насколько тоны громче, чем при норме sum (дБ)
+                st.update(freq=self._mt_center(self.mt), mt_norm_used=norm, mt_count=len(on),
+                          mt_levels=levels, mt_gain=20 * math.log10(sum(amps)))
             if self.version >= 0x0003_0008:
                 st.update(self.arb_state())
             st.update(swp_running=bool(ss & 1), swp_marker_on=bool(ss & 2),
@@ -861,26 +1058,48 @@ class Awg:
         (0…−0.5 дБ, ниже −31.5 — дальше ЦАП); знак амплитуды сохраняется.
         level_auto — только флаг интерфейса (какие органы показывать)."""
         bad = (set(mod) - set(MOD_DEFAULTS) - set(SWEEP_DEFAULTS) - set(TT_DEFAULTS)
-               - set(TRIG_DEFAULTS))
+               - set(MT_DEFAULTS) - set(TRIG_DEFAULTS) - {"mt_comb"})
         if bad:
             raise AwgError("неизвестные параметры: %s" % ", ".join(sorted(bad)))
         wr, rd = self.regs.write, self.regs.read
         with self.lock:
             prev = self.mod["mod"]
             kw = dict(mod)
+            comb = kw.pop("mt_comb", None)
             if wave is not None and wave not in WAVES:
                 raise AwgError("неизвестная форма: %r" % (wave,))
-            two = (WAVES.index(wave) if wave is not None else rd(R_WAVE) & 7) == _W_TWO
-            if two:   # двухтон: модуляция и свип недоступны
+            cw = rd(R_WAVE)
+            cur_mt = cw & 7 == _W_TWO and bool(cw & WAVE_TAG_MT)
+            cur_two = cw & 7 == _W_TWO and not cur_mt
+            if wave is not None:
+                two, mt = wave == "twotone", wave == "multitone"
+            else:
+                two, mt = cur_two, cur_mt
+            if mt and self.version < 0x0003_000A:
+                raise AwgError("мультитон: нужен битстрим v3.10+")
+            mtp = self.mt
+            mt_new = any(k in MT_DEFAULTS for k in kw) or comb is not None
+            if mt_new:
+                mtp = self._check_mt({"mt_tones": kw.get("mt_tones", []),
+                                      "mt_norm": kw.get("mt_norm", self.mt["mt_norm"])}, comb)
+            if two or mt:   # двухтон / мультитон: модуляция и свип недоступны
                 if kw.get("mod", "off") != "off" or kw.get("sweep", "off") != "off":
-                    raise AwgError("модуляция и свип недоступны в режиме двухтона")
+                    raise AwgError("модуляция и свип недоступны в режиме двухтона" if two else
+                                   "модуляция и свип недоступны в режиме мультитона")
                 kw["mod"] = "off"
                 if self.swp["sweep"] != "off":
                     kw["sweep"] = "off"
-                if freq is not None:          # freq в двухтоне — центр
+                if freq is not None and two:   # freq в двухтоне — центр
                     kw["tt_center"], freq = freq, None
-            elif rd(R_WAVE) & 7 == _W_TWO and freq is None:
-                freq = self.tt["tt_center"]   # выход из двухтона — на центр
+                elif freq is not None:         # в мультитоне — сдвиг всех тонов на центр
+                    d = float(freq) - self._mt_center(mtp)
+                    mtp = self._check_mt(dict(mtp, mt_tones=[
+                        dict(t, freq=t["freq"] + d) for t in mtp["mt_tones"]]))
+                    mt_new, freq = True, None
+            elif (cur_two or cur_mt) and freq is None:   # выход — на центр
+                freq = self.tt["tt_center"] if cur_two else self._mt_center(self.mt)
+            if not mt:       # вне мультитона — запомнить до включения
+                self.mt = mtp
             tt = self._check_tt(dict(self.tt, **{k: v for k, v in kw.items()
                                                  if k in TT_DEFAULTS}))
             if not two:      # вне двухтона — запомнить до включения
@@ -906,15 +1125,22 @@ class Awg:
                 wr(R_TT_FTW + 4, ftw2 >> 32)
                 wr(R_TT_POFF, int(round(tt["tt_phase"] / 360.0 * 2**32)) & 0xFFFF_FFFF)
                 wr(R_TT_AMP, (a2 & 0xFFFF) << 16 | (a1 & 0xFFFF))
+                if self.version >= 0x0003_000A:   # тоны 2..7 банка MT — выключить
+                    for k in range(2, MT_N):
+                        wr(R_MT + 16 * k + 12, 0)
                 self.tt = tt
+            elif mt:
+                ftw = self._mt_write(mtp, phase)
             else:
                 ftw = rd(R_FTW_LO) | (rd(R_FTW_HI) & 0xFFFF) << 32
             if wave is not None:
-                w = WAVES.index(wave)
+                w = _hw_wave(wave)
             elif m["mod"] == "pwm" and prev != "pwm":
                 w = WAVES.index("square")
             else:
                 w = rd(R_WAVE) & 7
+            if mt:
+                w |= WAVE_TAG_MT
             if bandlimit is not None:
                 self.bandlimit = bool(bandlimit)
             mreg = self._mod_regs(m, ftw)
@@ -977,11 +1203,46 @@ class Awg:
                 att_old = (rd(R_ATT) & 0x3F) * 0.5
                 if att_new > att_old:    # сначала ослабить, потом поднять ЦАП — без выброса
                     wr(R_ATT, int(att_new * 2))
-                    wr(R_APPLY, 1)
-                    return
+                    att_new = None
+            mt_reset = mt and (mt_new or not cur_mt or phase is not None)
             wr(R_APPLY, 1)
+            if mt_reset:      # фазы тонов заданы от общего нуля
+                wr(R_CTRL, (rd(R_CTRL) & 1) | 2)
+            if mt:
+                self._mt_last = (self._mt_regs_now(), copy.deepcopy(mtp))
             if att_new is not None:
                 wr(R_ATT, int(att_new * 2))
+
+    def _mt_write(self, m, phase):
+        """Тоны мультитона -> FTW/POFF (тон 0) и банк MT; возвращает FTW тона 0.
+        Фазы тонов 1..7 — относительно тона 0: POFF + (φ_k − φ_0)."""
+        wr, rd = self.regs.write, self.regs.read
+        on, amps, _ = self._mt_amps(m)
+        f2w = lambda f: int(round(f * 2**48 / self.fs))  # noqa: E731
+        poff = (int(round((float(phase) % 360.0) / 360.0 * 2**32)) & 0xFFFF_FFFF
+                if phase is not None else rd(R_POFF))
+        ph0 = on[0]["phase"]
+        ftw0 = f2w(on[0]["freq"])
+        wr(R_FTW_LO, ftw0 & 0xFFFF_FFFF)
+        wr(R_FTW_HI, ftw0 >> 32)
+        for k in range(MT_N):
+            b = R_MT + 16 * k
+            if k < len(on):
+                a = int(32767 * amps[k])     # вниз: сумма не больше 32767
+                if k:
+                    f = f2w(on[k]["freq"])
+                    wr(b, f & 0xFFFF_FFFF)
+                    wr(b + 4, f >> 32)
+                    wr(b + 8, (poff + int(round((on[k]["phase"] - ph0) / 360.0 * 2**32))) & 0xFFFF_FFFF)
+                wr(b + 12, a & 0xFFFF)
+            else:
+                if k:
+                    wr(b, 0)
+                    wr(b + 4, 0)
+                    wr(b + 8, 0)
+                wr(b + 12, 0)
+        self.mt = m
+        return ftw0
 
     def _check_mod(self, m):
         if m["mod"] not in MOD_TYPES:

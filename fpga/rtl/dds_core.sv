@@ -27,10 +27,9 @@ module dds_core (
     input  logic [47:0]        mod_ftw_i,    // частота источника, 2^48 = fs
     input  logic signed [31:0] mod_dev_i,
     input  logic signed [15:0] mod_amc_i,    // AM: несущая, Q1.15
-    input  logic [47:0]        tt_ftw_i,     // двухтон: частота тона 2
-    input  logic [31:0]        tt_poff_i,    // двухтон: фаза тона 2
-    input  logic signed [15:0] tt_a1_i,      // двухтон: уровни тонов, Q1.15
-    input  logic signed [15:0] tt_a2_i,
+    input  logic [7:0][47:0]   mt_ftw_i,     // мультитон: частоты тонов 1..7 (тон 0 — FTW)
+    input  logic [7:0][31:0]   mt_poff_i,    // фазы тонов 1..7 (тон 0 — POFF)
+    input  logic [7:0][15:0]   mt_amp_i,     // уровни тонов 0..7, знаковые Q1.15
     input  logic               bst_en_i,     // бурст: вне пачки — x = 0 (на выходе OFFS)
     input  logic               bst_gated_i,  // 1 — пока gate_i = 1 (+ до конца периода)
     input  logic [31:0]        bst_ncyc_i,   // периодов в пачке, 0 — бесконечно
@@ -53,7 +52,7 @@ module dds_core (
     localparam logic [2:0] WAVE_SAW    = 3'd3;
     localparam logic [2:0] WAVE_NOISE  = 3'd4;
     localparam logic [2:0] WAVE_DC     = 3'd5;
-    localparam logic [2:0] WAVE_TWO    = 3'd6;   // два синуса: тон 1 (FTW) + тон 2 (TT_FTW)
+    localparam logic [2:0] WAVE_TWO    = 3'd6;   // мультитон: сумма до 8 синусов (двухтон — частный случай)
     localparam logic [2:0] WAVE_ARB    = 3'd7;   // отсчёты из DDR (arb_engine), без бурста
 
     localparam logic [2:0] MOD_OFF = 3'd0;
@@ -63,7 +62,8 @@ module dds_core (
     localparam logic [2:0] MOD_PWM = 3'd4;
 
     localparam int SIN_LAT = 7;   // = sine_taylor.LATENCY
-    localparam int LAT     = 10;  // = wave_blep.LATENCY, общая латентность форм
+    localparam int BL_LAT  = 10;  // = wave_blep.LATENCY
+    localparam int LAT     = 11;  // общая латентность форм (мультитону нужно SIN_LAT + 4)
 
     // --- модуляция: mt = m · DEV >> 15 ----------------------------------------
     logic signed [16:0] m;
@@ -147,31 +147,41 @@ module dds_core (
     logic signed [15:0] sine;
     sine_taylor u_sin (.clk(clk), .phase_i(ph), .sample_o(sine));
 
-    // --- двухтон: второй аккумулятор и синус, y = (A1·s1 + A2·s2) >> 15 ------
-    // Фазы обоих тонов обнуляются вместе (CTRL.сброс фазы).
-    logic [47:0] acc2 = '0;
-    logic [31:0] ph2  = '0;
-    // Arb I/Q: второй синус даёт cos фазы несущей (ф + 90°)
+    // --- мультитон: тоны 1..7 со своими аккумуляторами, y = Σ A_k·s_k >> 15 ----
+    // Тон 0 — основной синус (FTW, POFF). Фазы всех тонов обнуляются вместе
+    // (CTRL.сброс фазы), вне пачки бурста аккумуляторы стоят в 0.
+    // Синус тона 1 в режиме Arb I/Q даёт cos фазы несущей (ф + 90°).
     logic arb_iq;
     assign arb_iq = (wave_i == WAVE_ARB) && arb_iq_i;
-    always_ff @(posedge clk) begin
-        acc2 <= (phase_rst_i || (bst_en_i && !run)) ? 48'd0 : acc2 + tt_ftw_i;
-        ph2  <= arb_iq ? acc[47:16] + poff_i + pm_t + 32'h4000_0000
-                       : acc2[47:16] + tt_poff_i;
+    logic [47:0]        macc [1:7] = '{default: '0};
+    logic [31:0]        mph  [1:7] = '{default: '0};
+    logic signed [15:0] ms   [0:7];
+    assign ms[0] = sine;
+    always_ff @(posedge clk)
+        for (int k = 1; k < 8; k++) begin
+            macc[k] <= (phase_rst_i || (bst_en_i && !run)) ? 48'd0 : macc[k] + mt_ftw_i[k];
+            mph[k]  <= (k == 1 && arb_iq) ? acc[47:16] + poff_i + pm_t + 32'h4000_0000
+                                          : macc[k][47:16] + mt_poff_i[k];
+        end
+    for (genvar k = 1; k < 8; k++) begin : g_tone
+        sine_taylor u_sin (.clk(clk), .phase_i(mph[k]), .sample_o(ms[k]));
     end
     logic signed [15:0] sine2;
-    sine_taylor u_sin2 (.clk(clk), .phase_i(ph2), .sample_o(sine2));
+    assign sine2 = ms[1];
 
-    logic signed [31:0] tp1 = '0, tp2 = '0;
-    logic signed [32:0] tsum;
-    logic signed [15:0] tt2 = '0, tt3 = '0;
-    assign tsum = 33'(tp1) + 33'(tp2);
-    always_ff @(posedge clk) begin           // sine: +0 -> tt3: +3 (= sine_d[2])
-        tp1 <= sine  * tt_a1_i;
-        tp2 <= sine2 * tt_a2_i;
-        tt2 <= (tsum >  33'sd1073709056) ?  16'sd32767 :
-               (tsum < -33'sd1073709056) ? -16'sd32767 : 16'(tsum >>> 15);
-        tt3 <= tt2;
+    // sine: +0 -> произведения +1 -> 4 пары +2 -> 2 четвёрки +3 -> сумма с насыщением +4
+    logic signed [31:0] tp  [0:7] = '{default: '0};
+    logic signed [32:0] ts2 [0:3] = '{default: '0};
+    logic signed [33:0] ts4 [0:1] = '{default: '0};
+    logic signed [34:0] tsum;
+    logic signed [15:0] tt4 = '0;
+    assign tsum = 35'(ts4[0]) + 35'(ts4[1]);
+    always_ff @(posedge clk) begin
+        for (int k = 0; k < 8; k++) tp[k] <= ms[k] * signed'(mt_amp_i[k]);
+        for (int k = 0; k < 4; k++) ts2[k] <= 33'(tp[2*k]) + 33'(tp[2*k+1]);
+        for (int k = 0; k < 2; k++) ts4[k] <= 34'(ts2[2*k]) + 34'(ts2[2*k+1]);
+        tt4 <= (tsum >  35'sd1073709056) ?  16'sd32767 :
+               (tsum < -35'sd1073709056) ? -16'sd32767 : 16'(tsum >>> 15);
     end
 
     // перенос I/Q: y = (I·cos - Q·sin) >> 15, с насыщением (|I + jQ| <= 1)
@@ -193,12 +203,13 @@ module dds_core (
     end
 
     // --- меандр / пила с BLEP --------------------------------------------------
-    logic signed [15:0] bl;
+    logic signed [15:0] bl0, bl;
     wave_blep u_bl (
         .clk, .phase_i(ph), .duty_i(duty_m), .inv_i,
         .saw_i(wave_i == WAVE_SAW), .blep_i,
-        .sample_o(bl)
+        .sample_o(bl0)
     );
+    always_ff @(posedge clk) bl <= bl0;   // BL_LAT + 1 = LAT
 
     // --- остальные формы (1 такт) + выравнивание до LAT -----------------------
     logic [31:0] xs = 32'h1234_5678;   // xorshift32
@@ -236,7 +247,7 @@ module dds_core (
         else unique case (wave_i)
             WAVE_SINE:            sel <= sine_d[LAT-SIN_LAT-1];
             WAVE_SQUARE, WAVE_SAW: sel <= bl;
-            WAVE_TWO:             sel <= tt3;
+            WAVE_TWO:             sel <= tt4;
             default:              sel <= misc_d[LAT-2];
         endcase
 

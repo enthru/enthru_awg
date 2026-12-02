@@ -9,6 +9,9 @@
   sudo ./awgctl.py set sweep=log swp_start=100 swp_stop=10e6 swp_time=2
   sudo ./awgctl.py set sweep=lin swp_single=1 ...; sudo ./awgctl.py trig
   sudo ./awgctl.py set wave=twotone tt_center=7.1e6 tt_spacing=1e3 ampl=0.9
+  sudo ./awgctl.py set wave=multitone mt_comb=1e6,100e3,8,schroeder mt_norm=peak
+      гребёнка: начало,шаг,число[,zero|schroeder|random[,уровень дБ]]
+  sudo ./awgctl.py set mt3=2.5e6,-6,90 mt8=off   тон N: частота[,уровень дБ[,фаза °]] / off
   sudo ./awgctl.py set burst=ncyc bst_cycles=5 trig_src=timer trig_period=1e-3 sync_src=burst
   sudo ./awgctl.py att 10.5                аттенюатор PE4302, дБ
   sudo ./awgctl.py set level=-23.7         итоговый уровень: аттенюатор + ЦАП
@@ -38,6 +41,9 @@ DOC_EN = """Command-line control of the AWG.
   sudo ./awgctl.py set sweep=log swp_start=100 swp_stop=10e6 swp_time=2
   sudo ./awgctl.py set sweep=lin swp_single=1 ...; sudo ./awgctl.py trig
   sudo ./awgctl.py set wave=twotone tt_center=7.1e6 tt_spacing=1e3 ampl=0.9
+  sudo ./awgctl.py set wave=multitone mt_comb=1e6,100e3,8,schroeder mt_norm=peak
+      comb: start,step,count[,zero|schroeder|random[,level dB]]
+  sudo ./awgctl.py set mt3=2.5e6,-6,90 mt8=off   tone N: freq[,level dB[,phase °]] / off
   sudo ./awgctl.py set burst=ncyc bst_cycles=5 trig_src=timer trig_period=1e-3 sync_src=burst
   sudo ./awgctl.py att 10.5                PE4302 attenuator, dB
   sudo ./awgctl.py set level=-23.7         total level: attenuator + DAC
@@ -87,6 +93,12 @@ def show(st):
         for k in ("tt_center", "tt_spacing", "tt_balance", "tt_phase", "tt_f1", "tt_f2",
                   "tt_imd3", "tt_level1", "tt_level2", "tt_pep"):
             print("%-14s %s" % (k, st[k]))
+    if st["wave"] == "multitone":
+        print("%-14s %s (%s, +%.2f dB)" % ("mt_norm", st["mt_norm"], st["mt_norm_used"], st["mt_gain"]))
+        for n, (t, lv) in enumerate(zip(st["mt_tones"], st["mt_levels"]), 1):
+            if t["on"]:
+                print("mt%-12d %.9g Hz  %+.2f dB (%.2f dBFS)  %.1f°"
+                      % (n, t["freq"], t["level"], lv if lv is not None else -999, t["phase"]))
     if st["burst"] != "off" or st["sync_src"] != "off":
         for k in ("burst", "bst_cycles", "trig_src", "trig_edge", "trig_period",
                   "trig_delay", "sync_src", "sync_inv", "bst_running", "trig_count",
@@ -164,8 +176,16 @@ def arb_cmd(awg, args):
 
 def conv(k, v):
     if k in ("wave", "mod", "mod_shape", "key_src", "sweep", "burst", "trig_src",
-             "trig_edge", "sync_src"):
+             "trig_edge", "sync_src", "mt_norm"):
         return v
+    if k == "mt_comb":
+        p = v.split(",")
+        c = {"start": float(p[0]), "step": float(p[1]), "n": int(p[2])}
+        if len(p) > 3:
+            c["phases"] = p[3]
+        if len(p) > 4:
+            c["level"] = float(p[4])
+        return c
     if k in ("am_dsbsc", "bandlimit", "swp_single", "sync_inv", "level_auto"):
         return v.lower() in ("1", "true", "on", "yes")
     if k == "bst_cycles":
@@ -182,7 +202,20 @@ def main(argv):
         return arb_cmd(awg, argv[1:])
     if cmd == "set":
         kv = dict(x.split("=", 1) for x in argv[1:])
-        awg.set(**{k: conv(k, v) for k, v in kv.items()})
+        tones = [{} for _ in range(8)]   # mtN=частота[,уровень[,фаза]] | off
+        for k in [k for k in kv if k[:2] == "mt" and k[2:].isdigit()]:
+            n, v = int(k[2:]), kv.pop(k)
+            if not 1 <= n <= 8:
+                usage()
+            if v.lower() in ("off", "0"):
+                tones[n - 1] = {"on": False}
+            else:
+                p = [float(x) for x in v.split(",")]
+                tones[n - 1] = dict(zip(("freq", "level", "phase"), p), on=True)
+        args = {k: conv(k, v) for k, v in kv.items()}
+        if any(tones):
+            args["mt_tones"] = tones
+        awg.set(**args)
     elif cmd in ("on", "off"):
         awg.enable(cmd == "on")
     elif cmd == "reset":

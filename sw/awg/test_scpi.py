@@ -43,7 +43,7 @@ def main():
     def err():
         return q("SYST:ERR?")
 
-    check("*IDN?", q("*IDN?"), "enthru,AWG1,0,3.9")
+    check("*IDN?", q("*IDN?"), "enthru,AWG1,0,3.10")
     q("*RST")
     check("*RST -> output off", q("OUTP?"), "0")
     close("*RST -> 1 MHz", q("FREQ?"), 1e6)
@@ -119,6 +119,24 @@ def main():
     check("twotone", (st["wave"], round(st["tt_spacing"], 3)), ("twotone", 1000.0))
     close("FREQ? = center", q("FREQ?"), 7.1e6)
     q("FUNC SIN")
+
+    # мультитон: гребёнка, отдельные тоны, норма, центр
+    q("MTON:COMB 1MHz,100kHz,8,SCHR;:MTON:NORM PEAK;:FUNC MTON")
+    st = aw.state()
+    check("multitone", (st["wave"], st["mt_count"], st["mt_norm_used"], q("FUNC?")),
+          ("multitone", 8, "peak", "MTON"))
+    close("MTON3:FREQ?", q("MTON3:FREQ?"), 1.2e6)
+    q("MTON8:STAT OFF;:MTON2:LEV -6;:MTON2:PHAS 45")
+    st = aw.state()
+    check("mt tone edits", (q("MTON:COUN?"), st["mt_tones"][1]["level"], st["mt_tones"][1]["phase"],
+                            q("MTON8:STAT?")), ("7", -6.0, 45.0, "0"))
+    q("FREQ 10MHz")      # после MTON8:STAT? — путь сброшен, это :FREQ, а не MTON8:FREQ
+    close("mt center", aw.state()["mt_tones"][0]["freq"], 10e6 - 300e3)
+    close("FREQ? = mt center", q("FREQ?"), 10e6)
+    check("mt err", err(), '0,"No error"')
+    q("MTON:COMB 1MHz,1kHz")
+    check("mt comb missing", err()[:4], "-109")
+    q("FUNC SIN;:FREQ 7.1MHz")
 
     # Arb: загрузка файла блоком по TCP, затем ARB:LOAD
     srv = scpi.Server(dev, "127.0.0.1", 0)
