@@ -6,16 +6,28 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 work=$root/build/sim
 mkdir -p "$work" && cd "$work"
 cp "$root"/fpga/rtl/*.mem .
+# коэффициенты интерполятора Arb (как их грузит awg.py)
+python3 -c "
+import sys; sys.path.insert(0, '$root/sw/awg')
+import resamp
+with open('resamp_coef.mem', 'w') as f:
+    for v in resamp.tables().reshape(-1): f.write('%05x\\n' % (int(v) & 0x3FFFF))
+"
 
-rtl="$root/fpga/rtl/sine_taylor.sv $root/fpga/rtl/wave_blep.sv $root/fpga/rtl/mod_src.sv $root/fpga/rtl/dds_core.sv $root/fpga/rtl/awg_regs.sv $root/fpga/rtl/sweep_gen.sv $root/fpga/rtl/trig_unit.sv $root/fpga/rtl/pe4302_if.sv $root/fpga/rtl/arb_engine.sv"
+rtl="$root/fpga/rtl/sine_taylor.sv $root/fpga/rtl/wave_blep.sv $root/fpga/rtl/mod_src.sv $root/fpga/rtl/dds_core.sv $root/fpga/rtl/awg_regs.sv $root/fpga/rtl/sweep_gen.sv $root/fpga/rtl/trig_unit.sv $root/fpga/rtl/pe4302_if.sv $root/fpga/rtl/arb_engine.sv $root/fpga/rtl/arb_resamp.sv"
 fail=0
-for tb in tb_sine_taylor tb_awg_regs tb_wave_blep tb_mod tb_sweep tb_burst tb_arb; do
+for tb in tb_sine_taylor tb_awg_regs tb_wave_blep tb_mod tb_sweep tb_burst tb_arb tb_resamp; do
     xvlog -sv $rtl "$root/fpga/sim/$tb.sv" > "$tb.xvlog.log"
     xelab -debug off --timescale 1ns/1ps "$tb" -s "$tb" > "$tb.xelab.log"
     xsim "$tb" -R > "$tb.log"
     if [[ $tb == tb_wave_blep ]]; then
         res=$(python3 "$root/fpga/sim/analyze_blep.py" | tee "$tb.analysis" | tail -1)
         grep -v -E "^(PASS|FAIL)" "$tb.analysis"
+    elif [[ $tb == tb_resamp ]]; then
+        grep -E "^(ERR|FAIL)" "$tb.log" || true
+        res=$(python3 "$root/fpga/sim/analyze_resamp.py" | tee "$tb.analysis" | tail -1)
+        grep -v -E "^(PASS|FAIL)" "$tb.analysis"
+        grep -q "^PASS-INLINE" "$tb.log" || res="FAIL (inline)"
     elif [[ $tb == tb_mod || $tb == tb_sweep || $tb == tb_burst ]]; then
         res=$(python3 "$root/fpga/sim/analyze_${tb#tb_}.py" | tee "$tb.analysis" | tail -1)
         grep -v -E "^(PASS|FAIL)" "$tb.analysis"

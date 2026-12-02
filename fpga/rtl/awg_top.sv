@@ -152,9 +152,12 @@ module awg_top (
     logic               att_load, att_busy;
     logic [2:0]         lcd_ctl;
     logic               arb_en, arb_mode, arb_restart, arb_ready, arb_play, arb_under, arb_pass;
-    logic [31:0]        arb_base;
+    logic               arb_iq, arb_rs, arb_armed, arb_adv, coef_we;
+    logic [31:0]        arb_base, arb_step;
     logic [27:0]        arb_len, arb_pos;
-    logic signed [15:0] arb_sample;
+    logic [14:0]        coef_addr;
+    logic signed [17:0] coef_data;
+    logic signed [15:0] arb_xi, arb_xq, arb_yi, arb_yq;
 
     logic [8:0] dacph, dacph_pos;
     logic       dacph_locked, clk_dac;
@@ -188,6 +191,8 @@ module awg_top (
         .att_code_o(att_code), .att_load_o(att_load), .att_busy_i(att_busy),
         .lcd_ctl_o(lcd_ctl),
         .arb_en_o(arb_en), .arb_mode_o(arb_mode), .arb_base_o(arb_base),
+        .arb_iq_o(arb_iq), .arb_rs_o(arb_rs), .arb_step_o(arb_step),
+        .coef_we_o(coef_we), .coef_addr_o(coef_addr), .coef_data_o(coef_data),
         .arb_len_o(arb_len), .arb_restart_o(arb_restart),
         .arb_ready_i(arb_ready), .arb_play_i(arb_play),
         .arb_underrun_i(arb_under), .arb_pos_i(arb_pos),
@@ -221,24 +226,31 @@ module awg_top (
         .tt_ftw_i(tt_ftw), .tt_poff_i(tt_poff), .tt_a1_i(tt_a1), .tt_a2_i(tt_a2),
         .bst_en_i(bst_en), .bst_gated_i(bst_gated), .bst_ncyc_i(bst_ncyc),
         .bst_trig_i(trg), .bst_stop_i(bst_stop), .gate_i(gate),
-        .arb_i(arb_sample),
+        .arb_i(arb_yi), .arb_q_i(arb_yq), .arb_iq_i(arb_iq),
         .bst_run_o(bst_run), .cyc_o(cyc), .ph_msb_o(ph_msb),
         .sample_o(sample), .clip_o(clip)
     );
 
-    // Arb: отсчёты из DDR через HP0, по отсчёту на такт
+    // Arb: отсчёты из DDR через HP0 -> пересчёт частоты -> dds_core
+    // (вещественный — как форма, I/Q — перенос на несущую DDS)
     arb_engine u_arb (
-        .clk, .rstn, .en_i(arb_en), .mode_i(arb_mode),
+        .clk, .rstn, .en_i(arb_en), .mode_i(arb_mode), .iq_i(arb_iq),
         .base_i(arb_base), .len_i(arb_len), .restart_i(arb_restart),
-        .trig_i(trg), .adv_i(1'b1),
-        .sample_o(arb_sample), .pass_o(arb_pass), .play_o(arb_play),
-        .ready_o(arb_ready), .underrun_o(arb_under), .pos_o(arb_pos),
+        .trig_i(trg), .adv_i(arb_adv),
+        .sample_o(arb_xi), .sample_q_o(arb_xq), .pass_o(arb_pass), .play_o(arb_play),
+        .ready_o(arb_ready), .armed_o(arb_armed), .underrun_o(arb_under), .pos_o(arb_pos),
         .m_araddr(hp_araddr), .m_arlen(hp_arlen), .m_arsize(hp_arsize),
         .m_arburst(hp_arburst), .m_arcache(hp_arcache), .m_arprot(hp_arprot),
         .m_arlock(hp_arlock), .m_arqos(hp_arqos), .m_arid(hp_arid),
         .m_arvalid(hp_arvalid), .m_arready(hp_arready),
         .m_rdata(hp_rdata), .m_rlast(hp_rlast), .m_rvalid(hp_rvalid),
         .m_rready(hp_rready)
+    );
+
+    arb_resamp u_rs (
+        .clk, .bypass_i(!arb_rs), .hold_i(arb_armed), .step_i(arb_step),
+        .adv_o(arb_adv), .xi_i(arb_xi), .xq_i(arb_xq), .yi_o(arb_yi), .yq_o(arb_yq),
+        .coef_we_i(coef_we), .coef_addr_i(coef_addr), .coef_data_i(coef_data)
     );
 
     // триггер

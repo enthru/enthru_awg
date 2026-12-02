@@ -42,6 +42,17 @@ module tb_awg_regs;
     logic [27:0]        arb_len;
     int                 n_restart = 0;
     always @(posedge clk) if (arb_restart) n_restart++;
+    logic               arb_iq, arb_rs, coef_we;
+    logic [31:0]        arb_step;
+    logic [14:0]        coef_addr;
+    logic signed [17:0] coef_data;
+    int                 n_cw = 0;
+    logic [14:0]        cw_addr [4];
+    logic [17:0]        cw_data [4];
+    always @(posedge clk) if (coef_we) begin
+        if (n_cw < 4) begin cw_addr[n_cw] = coef_addr; cw_data[n_cw] = coef_data; end
+        n_cw++;
+    end
 
     awg_regs dut (
         .clk, .rstn,
@@ -68,6 +79,8 @@ module tb_awg_regs;
         .lcd_ctl_o(lcd_ctl),
         .arb_en_o(arb_en), .arb_mode_o(arb_mode), .arb_base_o(arb_base),
         .arb_len_o(arb_len), .arb_restart_o(arb_restart),
+        .arb_iq_o(arb_iq), .arb_rs_o(arb_rs), .arb_step_o(arb_step),
+        .coef_we_o(coef_we), .coef_addr_o(coef_addr), .coef_data_o(coef_data),
         .arb_ready_i(1'b1), .arb_play_i(1'b0), .arb_underrun_i(arb_under),
         .arb_pos_i(28'h123_4567),
         .dacph_o(), .dacph_pos_i(9'd0), .dacph_locked_i(1'b1)
@@ -202,7 +215,7 @@ module tb_awg_regs;
         check("mod_dev", mod_dev, 32'hF000_0001);
         axi_write(16'h40, 32'h0);
         axi_write(16'h0C, 32'd1);
-        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_0008);
+        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_0009);
 
         // PE4302: после сброса передан 0; запись 0x2D (22.5 дБ), две подряд — передаётся последняя
         wait (!att_busy);
@@ -238,6 +251,21 @@ module tb_awg_regs;
         axi_write(16'hDC, 32'h4);
         axi_read (16'hDC, r);  check("ARB_STAT cleared", r, 32'h1);
         axi_read (16'hE0, r);  check("ARB_POS", r, 32'h0123_4567);
+        axi_write(16'hD0, 32'hD);
+        axi_read (16'hD0, r);  check("ARB_CTRL iq/rs", r, 32'hD);
+        check("ARB iq/rs out", {30'd0, arb_rs, arb_iq}, 32'h3);
+        axi_read (16'hE4, r);  check("ARB_STEP reset", r, 32'h8000_0000);
+        axi_write(16'hE4, 32'h1234_5678);
+        check("ARB_STEP", arb_step, 32'h1234_5678);
+        axi_write(16'hE8, 32'h7FFE);
+        axi_write(16'hEC, 32'h0001_FFFF);
+        axi_write(16'hEC, 32'h0002_0000);
+        axi_write(16'hEC, 32'h0000_0005);
+        axi_read (16'hE8, r);  check("ARB_CADDR wrap", r, 32'h0001);
+        check("coef writes", n_cw, 3);
+        check("coef0 a", cw_addr[0], 15'h7FFE);  check("coef0 d", cw_data[0], 18'h1FFFF);
+        check("coef1 a", cw_addr[1], 15'h7FFF);  check("coef1 d", cw_data[1], 18'h20000);
+        check("coef2 a", cw_addr[2], 15'h0000);  check("coef2 d", cw_data[2], 18'h00005);
 
         // бурст/триггер: тень, CMD-импульсы, STAT
         axi_write(16'hA0, 32'd3);

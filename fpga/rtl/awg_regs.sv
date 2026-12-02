@@ -5,7 +5,7 @@
 // атомарно записью в APPLY: частота, фаза, форма и амплитуда меняются
 // в одном такте.
 module awg_regs #(
-    parameter logic [31:0] VERSION = 32'h0003_0008,
+    parameter logic [31:0] VERSION = 32'h0003_0009,
     parameter logic [31:0] FS_HZ   = 32'd122_880_000
 ) (
     input  logic        clk,
@@ -97,6 +97,12 @@ module awg_regs #(
     // Arb: воспроизведение из DDR (arb_engine), регистры без APPLY
     output logic               arb_en_o,
     output logic               arb_mode_o,    // 0 — по кругу, 1 — проход на запуск
+    output logic               arb_iq_o,      // 1 — пары (I, Q) с переносом на несущую
+    output logic               arb_rs_o,      // 1 — пересчёт частоты (STEP), 0 — fs
+    output logic [31:0]        arb_step_o,    // Fin/fs·2^32
+    output logic               coef_we_o,     // импульс: запись коэффициента
+    output logic [14:0]        coef_addr_o,
+    output logic signed [17:0] coef_data_o,
     output logic [31:0]        arb_base_o,
     output logic [27:0]        arb_len_o,
     output logic               arb_restart_o, // импульс при записи ARB_CTRL
@@ -169,6 +175,9 @@ module awg_regs #(
     localparam logic [7:0] A_ARB_LEN    = 8'hD8;
     localparam logic [7:0] A_ARB_STAT   = 8'hDC;
     localparam logic [7:0] A_ARB_POS    = 8'hE0;
+    localparam logic [7:0] A_ARB_STEP   = 8'hE4;
+    localparam logic [7:0] A_ARB_CADDR  = 8'hE8;
+    localparam logic [7:0] A_ARB_CDATA  = 8'hEC;
 
     // теневые
     logic [47:0]        sh_ftw;
@@ -196,6 +205,7 @@ module awg_regs #(
 
     logic        clip_sticky;
     logic        arb_under_sticky;
+    logic [14:0] caddr;                       // адрес следующей записи коэффициента
     logic [31:0] clk_cnt;
 
     assign s_bresp = 2'b00;
@@ -210,6 +220,7 @@ module awg_regs #(
         bst_stop_o  <= 1'b0;
         att_load_o  <= 1'b0;
         arb_restart_o <= 1'b0;
+        coef_we_o     <= 1'b0;
         if (arb_underrun_i) arb_under_sticky <= 1'b1;
         if (clip_i) clip_sticky <= 1'b1;
 
@@ -256,6 +267,9 @@ module awg_regs #(
             att_code_o   <= '0;
             lcd_ctl_o    <= '0;
             arb_en_o     <= 1'b0;   arb_mode_o <= 1'b0;
+            arb_iq_o     <= 1'b0;   arb_rs_o   <= 1'b0;
+            arb_step_o   <= 32'h8000_0000;
+            caddr        <= '0;
             arb_base_o   <= 32'h2000_0000;
             arb_len_o    <= 28'd64;
             arb_under_sticky <= 1'b0;
@@ -369,11 +383,21 @@ module awg_regs #(
                     A_ARB_CTRL: begin                     // сразу; запись = перезапуск
                         arb_en_o      <= s_wdata[0];
                         arb_mode_o    <= s_wdata[1];
+                        arb_iq_o      <= s_wdata[2];
+                        arb_rs_o      <= s_wdata[3];
                         arb_restart_o <= 1'b1;
                     end
                     A_ARB_BASE: arb_base_o <= {s_wdata[31:7], 7'd0};
                     A_ARB_LEN:  arb_len_o  <= {s_wdata[27:6], 6'd0};
                     A_ARB_STAT: if (s_wdata[2]) arb_under_sticky <= 1'b0;  // W1C
+                    A_ARB_STEP: arb_step_o <= s_wdata;
+                    A_ARB_CADDR: caddr <= s_wdata[14:0];
+                    A_ARB_CDATA: begin                    // запись и адрес + 1
+                        coef_we_o   <= 1'b1;
+                        coef_addr_o <= caddr;
+                        coef_data_o <= s_wdata[17:0];
+                        caddr       <= caddr + 15'd1;
+                    end
                     A_SYNC_CTRL: begin
                         sh_sync_src <= s_wdata[2:0];
                         sh_sync_inv <= s_wdata[8];
@@ -437,11 +461,13 @@ module awg_regs #(
                     A_TRG_STAT:   s_rdata <= {trg_count_i, 14'd0, bst_run_i, trg_ext_i};
                     A_ATT:        s_rdata <= {att_busy_i, 25'd0, att_code_o};
                     A_LCD:        s_rdata <= {29'd0, lcd_ctl_o};
-                    A_ARB_CTRL:   s_rdata <= {30'd0, arb_mode_o, arb_en_o};
+                    A_ARB_CTRL:   s_rdata <= {28'd0, arb_rs_o, arb_iq_o, arb_mode_o, arb_en_o};
                     A_ARB_BASE:   s_rdata <= arb_base_o;
                     A_ARB_LEN:    s_rdata <= {4'd0, arb_len_o};
                     A_ARB_STAT:   s_rdata <= {29'd0, arb_under_sticky, arb_play_i, arb_ready_i};
                     A_ARB_POS:    s_rdata <= {4'd0, arb_pos_i};
+                    A_ARB_STEP:   s_rdata <= arb_step_o;
+                    A_ARB_CADDR:  s_rdata <= {17'd0, caddr};
                     A_STATUS:  s_rdata <= {31'd0, clip_sticky};
                     A_CLKCNT:  s_rdata <= clk_cnt;
                     A_FS:      s_rdata <= FS_HZ;

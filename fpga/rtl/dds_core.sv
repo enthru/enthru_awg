@@ -37,7 +37,9 @@ module dds_core (
     input  logic               bst_trig_i,   // импульс: начать пачку (если не идёт)
     input  logic               bst_stop_i,   // импульс: остановить (в конце периода)
     input  logic               gate_i,       // уровень для gated-режима
-    input  logic signed [15:0] arb_i,        // WAVE_ARB: отсчёт из arb_engine
+    input  logic signed [15:0] arb_i,        // WAVE_ARB: отсчёт (I) из arb_engine
+    input  logic signed [15:0] arb_q_i,      // WAVE_ARB, I/Q: Q
+    input  logic               arb_iq_i,     // 1 — y = I·cos(ф) - Q·sin(ф), ф — фаза несущей
     output logic               bst_run_o,    // пачка идёт (с аккумулятора)
     output logic               cyc_o,        // импульс: переход фазы несущей через 0
     output logic               ph_msb_o,     // старший бит фазы (меандр на частоте несущей)
@@ -149,9 +151,13 @@ module dds_core (
     // Фазы обоих тонов обнуляются вместе (CTRL.сброс фазы).
     logic [47:0] acc2 = '0;
     logic [31:0] ph2  = '0;
+    // Arb I/Q: второй синус даёт cos фазы несущей (ф + 90°)
+    logic arb_iq;
+    assign arb_iq = (wave_i == WAVE_ARB) && arb_iq_i;
     always_ff @(posedge clk) begin
         acc2 <= (phase_rst_i || (bst_en_i && !run)) ? 48'd0 : acc2 + tt_ftw_i;
-        ph2  <= acc2[47:16] + tt_poff_i;
+        ph2  <= arb_iq ? acc[47:16] + poff_i + pm_t + 32'h4000_0000
+                       : acc2[47:16] + tt_poff_i;
     end
     logic signed [15:0] sine2;
     sine_taylor u_sin2 (.clk(clk), .phase_i(ph2), .sample_o(sine2));
@@ -166,6 +172,18 @@ module dds_core (
         tt2 <= (tsum >  33'sd1073709056) ?  16'sd32767 :
                (tsum < -33'sd1073709056) ? -16'sd32767 : 16'(tsum >>> 15);
         tt3 <= tt2;
+    end
+
+    // перенос I/Q: y = (I·cos - Q·sin) >> 15, с насыщением (|I + jQ| <= 1)
+    logic signed [31:0] mi = '0, mq = '0;
+    logic signed [32:0] msum;
+    logic signed [15:0] mix = '0;
+    assign msum = 33'(mi) - 33'(mq);
+    always_ff @(posedge clk) begin
+        mi  <= arb_i * sine2;
+        mq  <= arb_q_i * sine;
+        mix <= (msum >  33'sd1073709056) ?  16'sd32767 :
+               (msum < -33'sd1073709056) ? -16'sd32767 : 16'(msum >>> 15);
     end
 
     logic signed [15:0] sine_d [LAT-SIN_LAT];
@@ -213,7 +231,7 @@ module dds_core (
 
     logic signed [15:0] sel;
     always_ff @(posedge clk)
-        if (wave_i == WAVE_ARB)       sel <= arb_i;  // свой запуск, бурст не действует
+        if (wave_i == WAVE_ARB)       sel <= arb_iq_i ? mix : arb_i;  // свой запуск, без бурста
         else if (!gd[LAT])            sel <= '0;     // вне пачки бурста
         else unique case (wave_i)
             WAVE_SINE:            sel <= sine_d[LAT-SIN_LAT-1];

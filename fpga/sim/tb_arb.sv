@@ -1,16 +1,18 @@
 // Тест arb_engine: модель S_AXI_HP0 (AXI3, 64 бита) с задержкой и паузами.
 //   1) по кругу: выход = буфер, проход за проходом, без пропусков;
 //   2) перезапуск с другой длиной и базой посреди прохода;
-//   3) проход на запуск: ровно N отсчётов, между проходами 0.
+//   3) проход на запуск: ровно N отсчётов, между проходами 0;
+//   4) I/Q: пары слов (I, Q), отсчёт в такт, по кругу.
 `timescale 1ns/1ps
 module tb_arb;
     logic clk = 0, rstn = 0;
     always #4.069 clk = ~clk;
 
-    logic        en = 0, mode = 0, restart = 0, trig = 0;
+    logic        en = 0, mode = 0, restart = 0, trig = 0, iq = 0;
     logic [31:0] base = 0;
     logic [27:0] len = 0;
-    logic signed [15:0] sample;
+    logic signed [15:0] sample, sample_q;
+    logic        armed;
     logic        pass, play, ready, underrun;
     logic [27:0] pos;
 
@@ -22,9 +24,10 @@ module tb_arb;
     logic        rlast = 0, rvalid = 0, rready;
 
     arb_engine u (
-        .clk, .rstn, .en_i(en), .mode_i(mode), .base_i(base), .len_i(len),
+        .clk, .rstn, .en_i(en), .mode_i(mode), .iq_i(iq), .base_i(base), .len_i(len),
         .restart_i(restart), .trig_i(trig), .adv_i(1'b1),
-        .sample_o(sample), .pass_o(pass), .play_o(play), .ready_o(ready),
+        .sample_o(sample), .sample_q_o(sample_q), .armed_o(armed),
+        .pass_o(pass), .play_o(play), .ready_o(ready),
         .underrun_o(underrun), .pos_o(pos),
         .m_araddr(araddr), .m_arlen(arlen), .m_arsize(arsize), .m_arburst(arburst),
         .m_arcache(arcache), .m_arprot(arprot), .m_arlock(arlock), .m_arqos(arqos),
@@ -85,7 +88,8 @@ module tb_arb;
     always @(posedge clk) begin
         if (v_d) begin
             nsamp++;
-            if (sample !== signed'(f((base_d >> 1) + pos_d))) begin
+            if (sample !== signed'(f((base_d >> 1) + pos_d)) ||
+                sample_q !== (u.iq_q ? signed'(f((base_d >> 1) + pos_d + 1)) : 16'sd0)) begin
                 if (errs < 10) $display("ERR t=%0d pos=%0d got %h exp %h", cyc, pos_d, sample, f((base_d >> 1) + pos_d));
                 errs++;
             end
@@ -134,8 +138,17 @@ module tb_arb;
             if (plen != 192 || npass - p0 != 1) errs++;
         end
         check_zero <= 0;
+        if (armed !== 1'b1) begin $display("ERR armed_o"); errs++; end
         $display("zero errs between passes=%0d, bad bursts=%0d, underruns=%0d", nzero_err, nburst_err, nunder);
         if (nzero_err || nburst_err || nunder) errs++;
+
+        // 4) I/Q по кругу: 320 пар (len 640 слов)
+        en <= 0;  repeat (200) @(posedge clk);
+        s0 = nsamp;  p0 = npass;
+        base <= 32'h0000_8000;  len <= 28'd640;  mode <= 0;  iq <= 1;  en <= 1;
+        repeat (8000) @(posedge clk);
+        $display("iq: samples=%0d passes=%0d underruns=%0d errs=%0d", nsamp - s0, npass - p0, nunder, errs);
+        if (npass - p0 < 15 || nunder != 0 || nsamp - s0 < 7000) errs++;
 
         if (errs == 0) $display("PASS");
         else           $display("FAIL errs=%0d", errs);

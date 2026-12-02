@@ -37,6 +37,8 @@ _W_ARB = 7
 # Arb: отсчёты int16 в буфере DDR (awg_buf в DT, sw/boot), PL читает через HP0
 # и выдаёт по отсчёту на такт. Длина кратна 64 отсчётам.
 R_ARB_CTRL, R_ARB_BASE, R_ARB_LEN, R_ARB_STAT, R_ARB_POS = 0xD0, 0xD4, 0xD8, 0xDC, 0xE0
+R_ARB_STEP, R_ARB_CADDR, R_ARB_CDATA = 0xE4, 0xE8, 0xEC
+ARB_CTL_IQ, ARB_CTL_RS = 4, 8   # ARB_CTRL: пары I/Q; пересчёт частоты (STEP)
 ARB_BUF_BASE = 0x2000_0000
 ARB_BUF_SIZE = 0x2000_0000      # 512 МБ = 256M отсчётов
 ARB_ALIGN = 64
@@ -104,8 +106,8 @@ class _SimRegs:
     """Модель регистров для отладки без платы (поведение как у awg_regs)."""
 
     def __init__(self):
-        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_0008,
-                  R_ARB_CTRL: 0, R_ARB_BASE: ARB_BUF_BASE, R_ARB_LEN: 64, R_ARB_STAT: 0, R_ARB_POS: 0, R_ATT: 0, R_BST_NCYC: 1, R_TRG_PERIOD: 122880,
+        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_0009,
+                  R_ARB_STEP: 0x8000_0000, R_ARB_CADDR: 0, R_ARB_CTRL: 0, R_ARB_BASE: ARB_BUF_BASE, R_ARB_LEN: 64, R_ARB_STAT: 0, R_ARB_POS: 0, R_ATT: 0, R_BST_NCYC: 1, R_TRG_PERIOD: 122880,
                   R_BST_CTRL: 0, R_TRG_CTRL: 0, R_TRG_DELAY: 0, R_SYNC_CTRL: 0, R_TRG_STAT: 0,
                   R_TT_FTW: 0, R_TT_FTW + 4: 0, R_TT_POFF: 0, R_TT_AMP: 0x4000_4000, R_MOD_FTW_HI: 0, R_CTRL: 0,
                   R_MOD: 0, R_MOD_FTW: 0, R_MOD_DEV: 0, R_MOD_AMC: 0x7FFF,
@@ -154,7 +156,7 @@ class _SimRegs:
         elif off == R_DACPH:
             self.r[off] = val & 0x1FF
         elif off == R_ARB_CTRL:
-            self.r[off] = val & 3
+            self.r[off] = val & 15
             self.r[R_ARB_STAT] = (self.r[R_ARB_STAT] & 4) | (1 if val & 1 else 0)
         elif off == R_ARB_STAT:
             if val & 4:
@@ -163,8 +165,31 @@ class _SimRegs:
             self.r[off] = val & 0xFFFF_FF80
         elif off == R_ARB_LEN:
             self.r[off] = val & 0x0FFF_FFC0
+        elif off == R_ARB_CADDR:
+            self.r[off] = val & 0x7FFF
+        elif off == R_ARB_CDATA:
+            self.r[R_ARB_CADDR] = (self.r[R_ARB_CADDR] + 1) & 0x7FFF
         else:
             self.r[off] = val & 0xFFFF_FFFF
+
+
+def _to_i16(a, iq, chunk=1 << 22):
+    """Форма -> int16 (I/Q — чередуются), кусками, без больших временных
+    массивов: float/complex — шкала ±1, целые — коды."""
+    import numpy as np
+    if a.dtype == np.dtype("<i2") and not iq:
+        return a
+    out = np.empty(a.size * (2 if iq else 1), "<i2")
+    for i in range(0, a.size, chunk):
+        c = a[i:i + chunk]
+        if iq:
+            for j, part in enumerate((c.real, c.imag)):
+                out[2 * i + j: 2 * (i + c.size): 2] = np.clip(np.round(part * 32767), -32768, 32767)
+        elif c.dtype.kind == "f":
+            out[i:i + c.size] = np.round(np.clip(c, -1.0, 1.0) * 32767)
+        else:
+            out[i:i + c.size] = np.clip(c, -32768, 32767)
+    return out
 
 
 class _ArbBuf:
@@ -268,7 +293,8 @@ class Awg:
         self.trg = dict(TRIG_DEFAULTS)
         self._load_trig()
         self.arbbuf = _ArbBuf(sim, dev)
-        self.arb_src_len = 0     # длина загруженной формы до выравнивания
+        self.arb_src_len = 0     # длина загруженной формы до выравнивания (отсчётов)
+        self._arb_coef = False   # коэффициенты интерполятора загружены в PL
 
     def _load_mod(self):
         """Восстановить параметры модуляции из регистров (после перезапуска)."""
@@ -389,9 +415,33 @@ class Awg:
         if self.version < 0x0003_0008:
             raise AwgError("Arb: нужен битстрим v3.8+")
 
-    def arb_load(self, x, periodic=True):
-        """Загрузить форму в буфер DDR. x — int16 (коды ±32767) или float
-        (−1…1). Длина приводится к кратной 64: periodic — форма повторяется
+    def _need_arb_rs(self):
+        if self.version < 0x0003_0009:
+            raise AwgError("Arb: пересчёт частоты и I/Q — нужен битстрим v3.9+")
+
+    def _arb_load_coef(self):
+        """Коэффициенты интерполятора (resamp.py) — в BRAM отводов PL."""
+        if self._arb_coef:
+            return
+        import resamp
+        q = resamp.tables()
+        w = self.regs.write
+        for k in range(resamp.TAPS):
+            w(R_ARB_CADDR, k * resamp.ROW)
+            for v in q[k, :resamp.P + 1].tolist():
+                w(R_ARB_CDATA, v & 0x3FFFF)
+        self._arb_coef = True
+
+    def arb_load(self, x, rate=None, periodic=True):
+        """Загрузить форму в буфер DDR.
+
+        x — вещественная (int16 коды ±32767 или float −1…1) или комплексная
+        (I/Q: complex, |z| <= 1; на выходе y = I·cos − Q·sin
+        фазы несущей — частота несущей = FREQ, при 0 Гц выход = I).
+        rate — частота отсчётов формы, Гц (None — fs); при rate < fs PL
+        пересчитывает её полифазным фильтром (полоса 0.4·rate, подавление
+        образов ~95 дБ).
+        Длина приводится к кратной 64 словам: periodic — форма повторяется
         целое число раз (по кругу без шва), иначе дополняется нулями.
         Воспроизведение останавливается; запуск — arb_start(). Возвращает
         длину в буфере (отсчётов)."""
@@ -400,25 +450,39 @@ class Awg:
         a = np.asarray(x).ravel()
         if a.size == 0:
             raise AwgError("Arb: пустая форма")
-        if a.dtype.kind == "f":
-            a = np.round(np.clip(a, -1.0, 1.0) * 32767)
-        a = np.clip(a, -32768, 32767).astype("<i2")
+        iq = a.dtype.kind == "c"
+        rate = float(self.fs if rate is None else rate)
+        rs = abs(rate - self.fs) > 1e-6 * self.fs
+        if iq or rs:
+            self._need_arb_rs()
+        if not 0 < rate <= self.fs * (1 + 1e-6):
+            raise AwgError("Arb: частота отсчётов %g Гц вне 0…%g" % (rate, self.fs))
+        step = int(round(rate / self.fs * 2 ** 32))
+        if rs and not 1 <= step < 2 ** 32:
+            raise AwgError("Arb: частота отсчётов %g Гц слишком мала" % rate)
         n = a.size
-        if n % ARB_ALIGN:
+        a = _to_i16(a, iq)
+        g = ARB_ALIGN // 2 if iq else ARB_ALIGN     # кратность в отсчётах
+        if n % g:
             if periodic:
-                a = np.tile(a, ARB_ALIGN // math.gcd(n, ARB_ALIGN))
+                a = np.tile(a, g // math.gcd(n, g))
             else:
-                a = np.concatenate([a, np.zeros(ARB_ALIGN - n % ARB_ALIGN, "<i2")])
+                a = np.concatenate([a, np.zeros((g - n % g) * (2 if iq else 1), "<i2")])
         if a.nbytes > ARB_BUF_SIZE:
-            raise AwgError("Arb: %d отсчётов не помещается в буфер (%d)"
+            raise AwgError("Arb: %d слов не помещается в буфер (%d)"
                            % (a.size, ARB_BUF_SIZE // 2))
         with self.lock:
             self.regs.write(R_ARB_CTRL, 0)
+            if rs:
+                self._arb_load_coef()
             self.arbbuf.write(0, a)
             self.regs.write(R_ARB_BASE, ARB_BUF_BASE)
             self.regs.write(R_ARB_LEN, a.size)
+            if self.version >= 0x0003_0009:
+                self.regs.write(R_ARB_STEP, step & 0xFFFF_FFFF if rs else 0x8000_0000)
+                self.regs.write(R_ARB_CTRL, (ARB_CTL_IQ if iq else 0) | (ARB_CTL_RS if rs else 0))
             self.arb_src_len = n
-        return a.size
+        return a.size // (2 if iq else 1)
 
     def arb_start(self, mode="loop"):
         """Запустить воспроизведение буфера: loop — по кругу, single — один
@@ -427,20 +491,26 @@ class Awg:
         if mode not in ARB_MODES:
             raise AwgError("Arb: неизвестный режим %r" % (mode,))
         with self.lock:
-            self.regs.write(R_ARB_CTRL, 1 | (2 if mode == "single" else 0))
+            fmt = self.regs.read(R_ARB_CTRL) & (ARB_CTL_IQ | ARB_CTL_RS)
+            self.regs.write(R_ARB_CTRL, fmt | 1 | (2 if mode == "single" else 0))
 
     def arb_stop(self):
         with self.lock:
-            self.regs.write(R_ARB_CTRL, 0)
+            fmt = self.regs.read(R_ARB_CTRL) & (ARB_CTL_IQ | ARB_CTL_RS)
+            self.regs.write(R_ARB_CTRL, fmt)
 
     def arb_state(self):
         rd = self.regs.read
         c, st, n = rd(R_ARB_CTRL), rd(R_ARB_STAT), rd(R_ARB_LEN)
+        iq, rs = bool(c & ARB_CTL_IQ), bool(c & ARB_CTL_RS)
+        rate = rd(R_ARB_STEP) / 2 ** 32 * self.fs if rs else float(self.fs)
+        ns = n // (2 if iq else 1)
         return {"arb_on": bool(c & 1), "arb_mode": ARB_MODES[c >> 1 & 1],
-                "arb_len": n, "arb_src_len": self.arb_src_len,
-                "arb_duration": n / self.fs, "arb_ready": bool(st & 1),
+                "arb_iq": iq, "arb_rate": rate,
+                "arb_len": ns, "arb_src_len": self.arb_src_len,
+                "arb_duration": ns / rate, "arb_ready": bool(st & 1),
                 "arb_playing": bool(st & 2), "arb_underrun": bool(st & 4),
-                "arb_pos": rd(R_ARB_POS)}
+                "arb_pos": rd(R_ARB_POS) // (2 if iq else 1)}
 
     def set_atten(self, db):
         """Аттенюатор PE4302, 0..31.5 дБ, округление до 0.5 дБ. Сразу."""

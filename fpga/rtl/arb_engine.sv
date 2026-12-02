@@ -1,7 +1,8 @@
 // Arb: воспроизведение отсчётов из DDR (буфер awg_buf) через PS S_AXI_HP0.
 //
-// Буфер: N знаковых 16-битных отсчётов (little-endian) с адреса BASE.
-// N кратно 64 (= 128 байт = один пакет AXI из 16 слов по 64 бита).
+// Буфер: N знаковых 16-битных слов (little-endian) с адреса BASE.
+// Режим iq_i = 0 — слово = отсчёт; iq_i = 1 — пары слов (I, Q), отсчёт
+// комплексный, N/2 отсчётов. N кратно 64 (= 128 байт = один пакет AXI из 16 слов по 64 бита).
 // Читатель крутит буфер по кругу пакетами по 128 байт, до 4 запросов в
 // полёте, в FIFO (1024 слова = 4096 отсчётов). Проигрыватель выдаёт по
 // отсчёту на каждый строб adv_i (сейчас — каждый такт, 122.88 Msps).
@@ -20,18 +21,21 @@ module arb_engine #(
     input  logic        rstn,
     input  logic        en_i,
     input  logic        mode_i,           // 0 — по кругу, 1 — проход на запуск
+    input  logic        iq_i,             // 1 — пары (I, Q); читается при перезапуске
     input  logic [31:0] base_i,           // байтовый адрес, кратно 128
     input  logic [27:0] len_i,            // отсчётов, кратно 64, >= 64
     input  logic        restart_i,        // импульс
     input  logic        trig_i,           // импульс: запуск прохода (режим 1)
     input  logic        adv_i,            // строб: следующий отсчёт
 
-    output logic signed [15:0] sample_o,
+    output logic signed [15:0] sample_o,  // I (или вещественный отсчёт)
+    output logic signed [15:0] sample_q_o,  // Q (0 при iq_i = 0)
     output logic        pass_o,           // импульс: начало прохода
     output logic        play_o,           // идёт проход
     output logic        ready_o,          // FIFO наполнено, можно играть
+    output logic        armed_o,          // ждёт запуска (режим 1)
     output logic        underrun_o,       // импульс: FIFO пусто во время прохода
-    output logic [27:0] pos_o,            // номер текущего отсчёта в проходе
+    output logic [27:0] pos_o,            // номер текущего слова в проходе
 
     // AXI3 master, только чтение (S_AXI_HP0)
     output logic [31:0] m_araddr,
@@ -157,51 +161,60 @@ module arb_engine #(
     logic        cur_v = 1'b0;
     logic [1:0]  lane = '0;
     logic [27:0] pos = '0, len_q = '0;
+    logic        iq_q = 1'b0;
     logic        need;                               // нужен новый cur
+    logic        lane_last;                          // последний отсчёт слова cur
+    logic [1:0]  lstep;
 
-    assign need = !cur_v || (ps == P_PLAY && adv_i && lane == 2'd3);
+    assign lstep     = iq_q ? 2'd2 : 2'd1;
+    assign lane_last = (lane == 2'd3) || (iq_q && lane == 2'd2);
+    assign need = !cur_v || (ps == P_PLAY && adv_i && lane_last);
     assign take = need && head_v && !flush;
     assign pos_o   = pos;
     assign play_o  = (ps == P_PLAY);
     assign ready_o = (ps != P_FILL);
+    assign armed_o = (ps == P_ARMED);
 
     always_ff @(posedge clk) begin
         pass_o     <= 1'b0;
         underrun_o <= 1'b0;
         if (!rstn || flush || rs != R_RUN) begin
             ps <= P_FILL;  cur_v <= 1'b0;  lane <= '0;  pos <= '0;
-            sample_o <= '0;
+            sample_o <= '0;  sample_q_o <= '0;
             len_q <= (len_i[27:6] != 0) ? {len_i[27:6], 6'd0} : 28'd64;
+            iq_q  <= iq_i;
         end else begin
             if (take) begin
                 cur <= head;  cur_v <= 1'b1;  lane <= '0;
             end
             unique case (ps)
                 P_FILL: begin
-                    sample_o <= '0;
+                    sample_o <= '0;  sample_q_o <= '0;
                     if (cnt >= THR) begin
                         if (mode_i) ps <= P_ARMED;
                         else begin ps <= P_PLAY;  pass_o <= 1'b1;  pos <= '0; end
                     end
                 end
                 P_ARMED: begin
-                    sample_o <= '0;
+                    sample_o <= '0;  sample_q_o <= '0;
                     if (trig_i) begin ps <= P_PLAY;  pass_o <= 1'b1;  pos <= '0; end
                 end
                 P_PLAY: if (adv_i) begin
                     if (!cur_v) begin
                         sample_o   <= '0;            // нет данных: стоим
+                        sample_q_o <= '0;
                         underrun_o <= 1'b1;
                     end else begin
-                        sample_o <= signed'(cur[16*lane +: 16]);
-                        if (!take) lane <= lane + 2'd1;
-                        if (lane == 2'd3 && !take) cur_v <= 1'b0;
-                        if (pos == len_q - 28'd1) begin
+                        sample_o   <= signed'(cur[16*lane +: 16]);
+                        sample_q_o <= iq_q ? signed'(cur[16*(lane | 2'd1) +: 16]) : 16'sd0;
+                        if (!take) lane <= lane + lstep;
+                        if (lane_last && !take) cur_v <= 1'b0;
+                        if (pos == len_q - 28'(lstep)) begin
                             pos <= '0;
                             if (mode_i) ps <= P_ARMED;
                             else        pass_o <= 1'b1;
                         end else
-                            pos <= pos + 28'd1;
+                            pos <= pos + 28'(lstep);
                     end
                 end
                 default: ps <= P_FILL;
