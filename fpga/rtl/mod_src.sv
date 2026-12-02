@@ -1,4 +1,4 @@
-// Источник модуляции: второй DDS (32-битная фаза) и форма сигнала.
+// Источник модуляции: второй DDS (48-битная фаза, шаг 0.44 мкГц) и форма сигнала.
 //
 // Выход m — знаковые 17 бит. Двуполярные формы: ±32767 (синус, меандр,
 // треугольник, пилы, шум). Униполярные (для FSK/PSK): 0 или 32768 ровно,
@@ -12,7 +12,7 @@
 module mod_src (
     input  logic               clk,
     input  logic               phase_rst_i,
-    input  logic [31:0]        ftw_i,
+    input  logic [47:0]        ftw_i,
     input  logic [2:0]         shape_i,
     output logic signed [16:0] m_o
 );
@@ -29,14 +29,15 @@ module mod_src (
     localparam int SIN_LAT = 7;   // = sine_taylor.LATENCY
 
     // --- фаза ---------------------------------------------------------------
-    logic [31:0] acc = '0, ph = '0;
-    logic        carry, wrap = 1'b0;
-    logic [32:0] acc_n;
+    logic [47:0] acc = '0;
+    logic [31:0] ph  = '0;
+    logic        wrap = 1'b0;
+    logic [48:0] acc_n;
     assign acc_n = {1'b0, acc} + {1'b0, ftw_i};
     always_ff @(posedge clk) begin
-        acc  <= phase_rst_i ? 32'd0 : acc_n[31:0];
-        wrap <= acc_n[32] & !phase_rst_i;
-        ph   <= acc;
+        acc  <= phase_rst_i ? 48'd0 : acc_n[47:0];
+        wrap <= acc_n[48] & !phase_rst_i;
+        ph   <= acc[47:16];
     end
 
     // --- PRBS-15 и шум ------------------------------------------------------

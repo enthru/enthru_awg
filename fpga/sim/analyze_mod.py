@@ -9,6 +9,8 @@
   psk    — демодуляция по символам: фазы 0/180° (±5°), последовательность
            бит удовлетворяет рекуррентности PRBS-15.
   pwm    — скважность по периодам в диапазоне 25..75 % (±1 отсчёт).
+  pwmfull — меандр ±32767, 0 ↔ 100 %: края достигаются точно — целые
+           периоды без импульса и сплошной «1».
 """
 import sys
 
@@ -97,6 +99,16 @@ nper = (len(y) - start) // L
 d = pos[start:start + nper * L].reshape(nper, L).sum(1) / L
 report("pwm", abs(d.min() - 0.25) <= 1.5 / L and abs(d.max() - 0.75) <= 1.5 / L,
        "duty %.3f .. %.3f over %d periods" % (d.min(), d.max(), nper))
+
+# PWM 0..100 %: на краях — целые периоды без импульса и сплошная «1»
+y = load("pwmfull")
+pos = y > 0
+start = np.argmax(pos[1:] & ~pos[:-1]) + 1
+nper = (len(y) - start) // L
+d = pos[start:start + nper * L].reshape(nper, L).sum(1) / L
+report("pwm0..100", (d == 0).sum() >= 25 and (d == 1).sum() >= 25 and ((d == 0) | (d == 1)).sum() >= nper - 4,
+       "duty %.3f .. %.3f, periods at 0%%: %d, at 100%%: %d"
+       % (d.min(), d.max(), (d == 0).sum(), (d == 1).sum()))
 
 print("FAIL" if fail else "PASS")
 sys.exit(1 if fail else 0)

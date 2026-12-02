@@ -12,7 +12,8 @@ module tb_mod;
     logic               phase_rst = 0;
     logic [47:0]        ftw = 0;
     logic [2:0]         wave = 0, mtype = 0, mshape = 0;
-    logic [31:0]        duty = 32'h8000_0000, mftw = 0;
+    logic [31:0]        duty = 32'h8000_0000;
+    logic [47:0]        mftw = 0;
     logic signed [31:0] mdev = 0;
     logic signed [15:0] amc = 16'sh7FFF;
     logic signed [13:0] y;
@@ -38,7 +39,7 @@ module tb_mod;
                        input logic [2:0] w, input logic [2:0] t, input logic [2:0] sh,
                        input real fm, input longint dev, input int c, input real d);
         int fd;
-        ftw = f48(fc); wave = w; mtype = t; mshape = sh; mftw = f32(fm);
+        ftw = f48(fc); wave = w; mtype = t; mshape = sh; mftw = f48(fm);
         mdev = 32'(dev); amc = 16'(c); duty = 32'(longint'(d * 4294967295.0));
         @(negedge clk) phase_rst = 1;
         @(negedge clk) phase_rst = 0;
@@ -68,8 +69,11 @@ module tb_mod;
         run("fsk", 65536, 5e6,  3'd0, 3'd2, 3'd6, FM, longint'(2e6 / FS * P2), 0, 0.5);
         // BPSK: PRBS-15, 960 кс/с, несущая 7.68 МГц, 180° (DEV = -2^31)
         run("psk", 128 * 600, FS / 16, 3'd0, 3'd3, 3'd7, FS / 128, -64'sd2147483648, 0, 0.5);
-        // PWM: меандр 960 кГц, скважность 50 ± 25 %, синус fs/8192
-        run("pwm", 8192 * 2, FS / 128, 3'd1, 3'd4, 3'd0, FS / 8192, 64'sd1073741824, 0, 0.5);
+        // PWM: меандр 960 кГц, скважность 50 ± 25 % (DEV 2^31 = 100 %), синус fs/8192
+        run("pwm", 8192 * 2, FS / 128, 3'd1, 3'd4, 3'd0, FS / 8192, 64'sd536870912, 0, 0.5);
+        // PWM 0 ↔ 100 % меандром ±32767 (худший случай для краёв):
+        // DEV = ⌈2^30 · 32768/32767⌉ + 1 (запас драйвера)
+        run("pwmfull", 8192 * 2, FS / 128, 3'd1, 3'd4, 3'd1, FS / 8192, 64'sd1073774594, 0, 0.5);
         $display("DONE");
         $finish;
     end

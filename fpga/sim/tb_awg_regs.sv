@@ -23,7 +23,7 @@ module tb_awg_regs;
     logic signed [15:0] ampl, offs;
     logic signed [13:0] sample;
     logic [2:0]         mod_type, mod_shape;
-    logic [31:0]        mod_ftw;
+    logic [47:0]        mod_ftw;
     logic signed [31:0] mod_dev;
     logic signed [15:0] mod_amc;
 
@@ -143,6 +143,7 @@ module tb_awg_regs;
         // регистры модуляции: тень, APPLY
         axi_write(16'h40, 32'h0000_0602);  // FM, униполярный меандр
         axi_write(16'h44, 32'h1234_5678);
+        axi_write(16'h50, 32'hFFFF_9ABC);
         axi_write(16'h48, 32'hF000_0001);
         axi_write(16'h4C, 32'h0000_8001);
         axi_read (16'h40, r);  check("MOD shadow", r, 32'h0000_0602);
@@ -152,11 +153,13 @@ module tb_awg_regs;
         @(posedge clk);
         check("mod_type", {29'd0, mod_type}, 32'd2);
         check("mod_shape", {29'd0, mod_shape}, 32'd6);
-        check("mod_ftw", mod_ftw, 32'h1234_5678);
+        check("mod_ftw lo", mod_ftw[31:0], 32'h1234_5678);
+        check("mod_ftw hi", {16'd0, mod_ftw[47:32]}, 32'h9ABC);
+        axi_read (16'h50, r);  check("MOD_FTW_HI", r, 32'h9ABC);
         check("mod_dev", mod_dev, 32'hF000_0001);
         axi_write(16'h40, 32'h0);
         axi_write(16'h0C, 32'd1);
-        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_0000);
+        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_0002);
 
         axi_read (16'h30, r);
         begin

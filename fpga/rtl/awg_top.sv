@@ -91,7 +91,7 @@ module awg_top (
     logic signed [15:0] ampl, offs;
     logic signed [13:0] sample;
     logic [2:0]         mod_type, mod_shape;
-    logic [31:0]        mod_ftw;
+    logic [47:0]        mod_ftw;
     logic signed [31:0] mod_dev;
     logic signed [15:0] mod_amc;
 

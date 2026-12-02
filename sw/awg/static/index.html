@@ -209,9 +209,13 @@ canvas { width: 100%; height: 180px; display: block; border-radius: 8px; backgro
             <label for="psk_phase">Фаза «1», °</label>
             <input id="psk_phase" type="number" min="0" max="360" step="0.1" class="span2">
           </div>
-          <div class="frow" id="r_pwm_dev">
-            <label for="pwm_dev">Девиация, %</label>
-            <input id="pwm_dev" type="number" min="0" max="50" step="0.1" class="span2">
+          <div class="frow" id="r_pwm_min">
+            <label for="pwm_min">Скважность от, %</label>
+            <input id="pwm_min" type="number" min="0" max="100" step="0.1" class="span2">
+          </div>
+          <div class="frow" id="r_pwm_max">
+            <label for="pwm_max">до, %</label>
+            <input id="pwm_max" type="number" min="0" max="100" step="0.1" class="span2">
           </div>
         </div>
       </div>
@@ -262,14 +266,14 @@ const WAVES = [
 const MODS = [["off", "Выкл"], ["am", "AM"], ["fm", "FM"], ["pm", "PM"],
               ["fsk", "FSK"], ["psk", "PSK"], ["pwm", "PWM"]];
 const MOD_ROWS = { am: ["r_am_depth", "r_am_dsbsc"], fm: ["r_fm_dev"], pm: ["r_pm_dev"],
-                   fsk: ["r_fsk_freq"], psk: ["r_psk_phase"], pwm: ["r_pwm_dev"] };
+                   fsk: ["r_fsk_freq"], psk: ["r_psk_phase"], pwm: ["r_pwm_min", "r_pwm_max"] };
 const MOD_NOTES = {
   am: "Пик огибающей = заданная амплитуда: несущая 1/(1+m), при m > 100 % — перемодуляция.",
   fm: "Фазонепрерывная ЧМ: девиация прибавляется к частоте несущей.",
   pm: "Девиация до ±180°.",
   fsk: "Частота «0» — частота несущей. Скорость — символов в секунду.",
   psk: "Фаза «0» — фаза несущей; 180° — BPSK. Скорость — символов в секунду.",
-  pwm: "ШИМ меандра: скважность ± девиация.",
+  pwm: "Частота ШИМ — частота несущей. Скважность ходит между «от» и «до» с частотой изменения: треугольник — плавно туда и обратно, пила — в одну сторону и сброс, меандр — скачками.",
 };
 let st = null;            // последнее состояние с сервера
 let pending = {};         // несохранённые изменения
@@ -311,7 +315,7 @@ function buildWaves() {
   for (const [id, name] of MODS) {
     const b = document.createElement("button");
     b.dataset.mod = id; b.textContent = name;
-    b.onclick = () => push({ mod: id });
+    b.onclick = () => push(id === "pwm" && st.mod !== "pwm" ? { mod: id, mod_shape: "triangle" } : { mod: id });
     $("mods").appendChild(b);
   }
   for (const f of [1e3, 1e4, 1e5, 1e6, 5e6, 10e6, 25e6]) {
@@ -354,7 +358,7 @@ function render(s) {
   }
   const a = Math.abs(s.ampl);
   $("dbfs").textContent = a > 0 ? `${(20 * Math.log10(a)).toFixed(2)} dBFS` : "−∞ dBFS";
-  $("duty_row").classList.toggle("hidden", s.wave !== "square");
+  $("duty_row").classList.toggle("hidden", s.wave !== "square" || s.mod === "pwm");
   const edgy = s.wave === "square" || s.wave === "saw";
   $("bl_row").classList.toggle("hidden", !edgy);
   $("bl").checked = !!s.bandlimit;
@@ -375,13 +379,12 @@ function render(s) {
 function renderMod(s) {
   for (const b of $("mods").children) {
     b.classList.toggle("sel", b.dataset.mod === s.mod);
-    b.disabled = b.dataset.mod === "pwm" && s.wave !== "square" && s.mod !== "pwm";
   }
   const on = s.mod !== "off", keyed = s.mod === "fsk" || s.mod === "psk";
   $("mparams").classList.toggle("hidden", !on);
   $("r_shape").classList.toggle("hidden", keyed);
   $("r_key").classList.toggle("hidden", !keyed);
-  $("l_mod_freq").textContent = keyed ? "Скорость, сим/с" : "Частота мод.";
+  $("l_mod_freq").textContent = keyed ? "Скорость, сим/с" : s.mod === "pwm" ? "Частота изменения" : "Частота мод.";
   for (const rows of Object.values(MOD_ROWS))
     for (const r of rows) $(r).classList.add("hidden");
   for (const r of MOD_ROWS[s.mod] || []) $(r).classList.remove("hidden");
@@ -394,7 +397,8 @@ function renderMod(s) {
   $("r_am_depth").classList.toggle("hidden", s.mod !== "am" || s.am_dsbsc);
   setIfIdle($("pm_dev"), +s.pm_dev.toFixed(2));
   setIfIdle($("psk_phase"), +s.psk_phase.toFixed(2));
-  setIfIdle($("pwm_dev"), +(s.pwm_dev * 100).toFixed(2));
+  setIfIdle($("pwm_min"), +(s.pwm_min * 100).toFixed(2));
+  setIfIdle($("pwm_max"), +(s.pwm_max * 100).toFixed(2));
   let note = MOD_NOTES[s.mod] || "";
   if (s.mod === "pwm" && s.wave !== "square") note = "ШИМ действует только на меандр.";
   $("mnote").textContent = note;
@@ -462,7 +466,7 @@ for (const k of ["mod_freq", "fm_dev", "fsk_freq"]) {
   $(k).onchange = send;
   $(k + "_u").onchange = () => render(st);
 }
-for (const [k, scale] of [["am_depth", 100], ["pm_dev", 1], ["psk_phase", 1], ["pwm_dev", 100]])
+for (const [k, scale] of [["am_depth", 100], ["pm_dev", 1], ["psk_phase", 1], ["pwm_min", 100], ["pwm_max", 100]])
   $(k).onchange = () => { const v = parseFloat($(k).value); if (!isNaN(v)) push({ [k]: v / scale }); };
 $("mod_shape").onchange = () => push({ mod_shape: $("mod_shape").value });
 $("key_src").onchange = () => push({ key_src: $("key_src").value });

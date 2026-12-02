@@ -4,6 +4,7 @@
   sudo ./awgctl.py                         состояние
   sudo ./awgctl.py set freq=10e6 wave=sine ampl=0.5
   sudo ./awgctl.py set mod=fm mod_shape=sine mod_freq=1e3 fm_dev=5e3
+  sudo ./awgctl.py set freq=1e3 mod=pwm pwm_min=0 pwm_max=1 mod_shape=triangle mod_freq=0.5
   sudo ./awgctl.py set mod=fsk fsk_freq=10.001e6 mod_freq=100 key_src=prbs
   sudo ./awgctl.py on | off | reset | clock
 """
@@ -20,7 +21,7 @@ def show(st):
         print("%-8s %s" % (k, st[k]))
     keys = {"am": ("am_depth", "am_dsbsc"), "fm": ("fm_dev",), "pm": ("pm_dev",),
             "fsk": ("fsk_freq", "key_src"), "psk": ("psk_phase", "key_src"),
-            "pwm": ("pwm_dev",)}.get(st["mod"])
+            "pwm": ("pwm_min", "pwm_max")}.get(st["mod"])
     if keys:
         shape = () if st["mod"] in ("fsk", "psk") else ("mod_shape",)
         for k in ("mod",) + shape + ("mod_freq",) + keys:

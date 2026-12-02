@@ -2,6 +2,7 @@
 
 Python 3.8, только stdlib. Для отладки без железа: Awg(sim=True).
 """
+import math
 import mmap
 import os
 import struct
@@ -16,6 +17,7 @@ R_FTW_LO, R_FTW_HI, R_POFF, R_WAVE = 0x10, 0x14, 0x18, 0x1C
 R_DUTY, R_AMPL, R_OFFS, R_STATUS = 0x20, 0x24, 0x28, 0x2C
 R_CLKCNT, R_FS, R_DACPH, R_INV = 0x30, 0x34, 0x38, 0x3C
 R_MOD, R_MOD_FTW, R_MOD_DEV, R_MOD_AMC = 0x40, 0x44, 0x48, 0x4C
+R_MOD_FTW_HI = 0x50
 
 WAVE_BLEP = 1 << 8   # бит WAVE: фронты с ограниченной полосой
 BLEP_MIN_F32 = 1 << 14  # ниже — INV не помещается в 32 бита, BLEP не нужен
@@ -39,7 +41,7 @@ MOD_DEFAULTS = {
     "am_depth": 0.5, "am_dsbsc": False,
     "fm_dev": 10e3, "pm_dev": 90.0,
     "fsk_freq": 2e6, "psk_phase": 180.0, "key_src": "rate",
-    "pwm_dev": 0.2,
+    "pwm_min": 0.0, "pwm_max": 1.0,
 }
 
 
@@ -51,7 +53,7 @@ class _SimRegs:
     """Модель регистров для отладки без платы (поведение как у awg_regs)."""
 
     def __init__(self):
-        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_0000, R_CTRL: 0,
+        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_0002, R_MOD_FTW_HI: 0, R_CTRL: 0,
                   R_MOD: 0, R_MOD_FTW: 0, R_MOD_DEV: 0, R_MOD_AMC: 0x7FFF,
                   R_FTW_LO: 0, R_FTW_HI: 0, R_POFF: 0, R_WAVE: 0,
                   R_DUTY: 0x8000_0000, R_AMPL: 0x7FFF, R_OFFS: 0,
@@ -79,7 +81,7 @@ class _SimRegs:
             pass
         elif off == R_MOD:
             self.r[off] = val & 0x707
-        elif off in (R_FTW_HI, R_AMPL, R_OFFS, R_MOD_AMC):
+        elif off in (R_FTW_HI, R_AMPL, R_OFFS, R_MOD_AMC, R_MOD_FTW_HI):
             self.r[off] = val & 0xFFFF
         elif off == R_WAVE:
             self.r[off] = val & 0x107
@@ -138,10 +140,11 @@ class Awg:
         self.version = self.regs.read(R_VERSION)
         self.fs = self.regs.read(R_FS)
         self.bandlimit = True   # желание пользователя; в железе — только если f достаточна
-        if self.version >> 16 < 3:
-            raise AwgError("битстрим v%d.%d без модуляций — нужен v3+"
+        if self.version < 0x0003_0002:
+            raise AwgError("битстрим v%d.%d устарел — нужен v3.2+"
                            % (self.version >> 16, self.version & 0xFFFF))
         self.mod = dict(MOD_DEFAULTS)
+        self._duty_saved = 0x8000_0000   # скважность меандра на время PWM
         self._load_mod()
 
     def _load_mod(self):
@@ -154,7 +157,7 @@ class Awg:
         if t == _MT_OFF:     # остальные регистры могут быть нулевыми — оставить прежние
             m["mod"] = "off"
             return
-        m["mod_freq"] = rd(R_MOD_FTW) * self.fs / 2**32
+        m["mod_freq"] = (rd(R_MOD_FTW) | (rd(R_MOD_FTW_HI) & 0xFFFF) << 32) * self.fs / 2**48
         keyed = sh in (_SH_USQ, _SH_PRBS)
         if keyed:
             m["key_src"] = "prbs" if sh == _SH_PRBS else "rate"
@@ -178,7 +181,9 @@ class Awg:
             else:
                 m["mod"], m["pm_dev"] = "pm", abs(dev) * 360.0 / 2**32
         elif t == _MT_PWM:
-            m["mod"], m["pwm_dev"] = "pwm", abs(dev) / 2**32
+            c, h = rd(R_DUTY) / 2**32, abs(dev) / 2**31 * 32767 / 32768
+            m["mod"] = "pwm"
+            m["pwm_min"], m["pwm_max"] = _clamp(c - h, 0.0, 1.0), _clamp(c + h, 0.0, 1.0)
         else:
             m["mod"] = "off"
 
@@ -222,12 +227,17 @@ class Awg:
         mod_shape, mod_freq [Гц] — форма и частота модулирующего сигнала
         (для FSK/PSK mod_freq — скорость символов, key_src — rate/prbs);
         am_depth (0..1.2), am_dsbsc; fm_dev [Гц]; pm_dev [°]; fsk_freq [Гц] —
-        вторая частота; psk_phase [°]; pwm_dev — доля периода."""
+        вторая частота; psk_phase [°]; pwm_min, pwm_max — границы скважности
+        (0..1), скважность ходит между ними с частотой mod_freq по форме
+        mod_shape (треугольник — туда и обратно). В режиме PWM регистр DUTY
+        занят серединой диапазона; duty запоминается и восстанавливается
+        при выходе из PWM. При включении PWM форма переключается на меандр."""
         bad = set(mod) - set(MOD_DEFAULTS)
         if bad:
             raise AwgError("неизвестные параметры: %s" % ", ".join(sorted(bad)))
         wr, rd = self.regs.write, self.regs.read
         with self.lock:
+            prev = self.mod["mod"]
             m = self._check_mod(dict(self.mod, **mod))
             if freq is not None:
                 ftw = int(round(_clamp(float(freq), 0.0, self.fs / 2) * 2**48 / self.fs))
@@ -239,6 +249,8 @@ class Awg:
                 if wave not in WAVES:
                     raise AwgError("неизвестная форма: %r" % (wave,))
                 w = WAVES.index(wave)
+            elif m["mod"] == "pwm" and prev != "pwm":
+                w = WAVES.index("square")
             else:
                 w = rd(R_WAVE) & 7
             if bandlimit is not None:
@@ -256,8 +268,17 @@ class Awg:
                 wr(R_AMPL, int(round(_clamp(float(ampl), -1.0, 1.0) * 32767)) & 0xFFFF)
             if offset is not None:
                 wr(R_OFFS, int(round(_clamp(float(offset), -1.0, 1.0) * 32767)) & 0xFFFF)
-            if duty is not None:
-                wr(R_DUTY, min(int(round(_clamp(float(duty), 0.0, 1.0) * 2**32)), 2**32 - 1))
+            d32 = lambda x: min(int(round(_clamp(float(x), 0.0, 1.0) * 2**32)), 2**32 - 1)  # noqa: E731
+            if m["mod"] == "pwm":
+                if prev != "pwm":
+                    self._duty_saved = rd(R_DUTY)
+                if duty is not None:
+                    self._duty_saved = d32(duty)
+                wr(R_DUTY, d32((m["pwm_min"] + m["pwm_max"]) / 2))
+            elif duty is not None:
+                wr(R_DUTY, d32(duty))
+            elif prev == "pwm":
+                wr(R_DUTY, self._duty_saved)
             if phase is not None:
                 wr(R_POFF, int(round((float(phase) % 360.0) / 360.0 * 2**32)) & 0xFFFF_FFFF)
             wr(R_APPLY, 1)
@@ -277,7 +298,9 @@ class Awg:
         m["pm_dev"] = _clamp(float(m["pm_dev"]), 0.0, 180.0)
         m["fsk_freq"] = _clamp(float(m["fsk_freq"]), 0.0, half)
         m["psk_phase"] = float(m["psk_phase"]) % 360.0
-        m["pwm_dev"] = _clamp(float(m["pwm_dev"]), 0.0, 0.5)
+        lo = _clamp(float(m["pwm_min"]), 0.0, 1.0)
+        hi = _clamp(float(m["pwm_max"]), 0.0, 1.0)
+        m["pwm_min"], m["pwm_max"] = min(lo, hi), max(lo, hi)
         return m
 
     def _mod_regs(self, m, ftw):
@@ -305,12 +328,17 @@ class Awg:
             t, sh = _MT_PM, key
             dev = u32(m["psk_phase"] / 360.0)
         elif kind == "pwm":
-            t, dev = _MT_PWM, u32(m["pwm_dev"])
+            # DEV: 2^31 = 100 %; запас 32768/32767 — чтобы при m = ±32767
+            # края (0 / 100 %) достигались точно (лишнее срежет насыщение)
+            # (округление вверх + 1 LSB: при округлении вниз край недотягивает)
+            half = (m["pwm_max"] - m["pwm_min"]) / 2
+            t, dev = _MT_PWM, (math.ceil(half * 2**31 * 32768 / 32767) + 1 if half > 0 else 0)
         else:
             t = _MT_OFF
         dev = _clamp(_s32(dev) if kind == "psk" else dev, -2**31, 2**31 - 1)
+        mftw = min(int(round(m["mod_freq"] * 2**48 / self.fs)), 2**48 - 1)
         return {R_MOD: t | sh << 8,
-                R_MOD_FTW: min(u32(m["mod_freq"] / self.fs), 0xFFFF_FFFF),
+                R_MOD_FTW: mftw & 0xFFFF_FFFF, R_MOD_FTW_HI: mftw >> 32,
                 R_MOD_DEV: dev & 0xFFFF_FFFF,
                 R_MOD_AMC: amc & 0xFFFF}
 

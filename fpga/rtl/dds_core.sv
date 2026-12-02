@@ -3,7 +3,8 @@
 // Модуляция: источник m (mod_src, 17 бит) умножается на DEV, mt = m·DEV >> 15:
 //   FM  — mt прибавляется к FTW[47:16]           (DEV: 2^32 = fs)
 //   PM  — mt прибавляется к фазе                  (DEV: 2^32 = 360°)
-//   PWM — mt прибавляется к скважности, с насыщением (DEV: 2^32 = 100 %)
+//   PWM — 2·mt прибавляется к скважности, с насыщением (DEV: 2^31 = 100 %,
+//         чтобы размах ±100 % гарантированно доставал до 0 и 100 %)
 //   AM  — форма умножается на g = AMC + mt        (DEV = K, Q1.15)
 // FSK/PSK — те же FM/PM с униполярным источником (0 / +1).
 //
@@ -23,7 +24,7 @@ module dds_core (
     input  logic signed [15:0] offs_i,       // в единицах 16-битной шкалы
     input  logic [2:0]         mod_type_i,   // см. MOD_*
     input  logic [2:0]         mod_shape_i,  // форма источника, см. mod_src
-    input  logic [31:0]        mod_ftw_i,    // частота источника, 2^32 = fs
+    input  logic [47:0]        mod_ftw_i,    // частота источника, 2^48 = fs
     input  logic signed [31:0] mod_dev_i,
     input  logic signed [15:0] mod_amc_i,    // AM: несущая, Q1.15
     output logic signed [13:0] sample_o,
@@ -63,7 +64,7 @@ module dds_core (
     logic [31:0]        pm_t   = '0;
     logic [31:0]        duty_m = 32'h8000_0000;
     logic signed [35:0] duty_s;
-    assign duty_s = 36'(signed'({1'b0, duty_i})) + 36'(mt);
+    assign duty_s = 36'(signed'({1'b0, duty_i})) + (36'(mt) <<< 1);
     always_ff @(posedge clk) begin
         ftw_m  <= ftw_i + ((mod_type_i == MOD_FM) ? {mt[31:0], 16'd0} : 48'd0);
         pm_t   <= (mod_type_i == MOD_PM) ? mt[31:0] : 32'd0;

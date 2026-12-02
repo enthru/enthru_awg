@@ -5,7 +5,7 @@
 // атомарно записью в APPLY: частота, фаза, форма и амплитуда меняются
 // в одном такте.
 module awg_regs #(
-    parameter logic [31:0] VERSION = 32'h0003_0000,
+    parameter logic [31:0] VERSION = 32'h0003_0002,
     parameter logic [31:0] FS_HZ   = 32'd122_880_000
 ) (
     input  logic        clk,
@@ -43,7 +43,7 @@ module awg_regs #(
     output logic signed [15:0] offs_o,
     output logic [2:0]         mod_type_o,
     output logic [2:0]         mod_shape_o,
-    output logic [31:0]        mod_ftw_o,
+    output logic [47:0]        mod_ftw_o,
     output logic signed [31:0] mod_dev_o,
     output logic signed [15:0] mod_amc_o,
     input  logic               clip_i,
@@ -77,6 +77,7 @@ module awg_regs #(
     localparam logic [7:0] A_MOD_FTW = 8'h44;
     localparam logic [7:0] A_MOD_DEV = 8'h48;
     localparam logic [7:0] A_MOD_AMC = 8'h4C;
+    localparam logic [7:0] A_MOD_FTW_HI = 8'h50;
 
     // теневые
     logic [47:0]        sh_ftw;
@@ -86,7 +87,7 @@ module awg_regs #(
     logic [31:0]        sh_inv;
     logic signed [15:0] sh_ampl, sh_offs;
     logic [2:0]         sh_mod_type, sh_mod_shape;
-    logic [31:0]        sh_mod_ftw;
+    logic [47:0]        sh_mod_ftw;
     logic signed [31:0] sh_mod_dev;
     logic signed [15:0] sh_mod_amc;
 
@@ -164,7 +165,8 @@ module awg_regs #(
                         sh_mod_type  <= s_wdata[2:0];
                         sh_mod_shape <= s_wdata[10:8];
                     end
-                    A_MOD_FTW: sh_mod_ftw <= s_wdata;
+                    A_MOD_FTW: sh_mod_ftw[31:0] <= s_wdata;
+                    A_MOD_FTW_HI: sh_mod_ftw[47:32] <= s_wdata[15:0];
                     A_MOD_DEV: sh_mod_dev <= s_wdata;
                     A_MOD_AMC: sh_mod_amc <= s_wdata[15:0];
                     A_STATUS: if (s_wdata[0]) clip_sticky <= 1'b0;  // W1C
@@ -195,7 +197,8 @@ module awg_regs #(
                     A_AMPL:    s_rdata <= {{16{sh_ampl[15]}}, sh_ampl};
                     A_OFFS:    s_rdata <= {{16{sh_offs[15]}}, sh_offs};
                     A_MOD:     s_rdata <= {21'd0, sh_mod_shape, 5'd0, sh_mod_type};
-                    A_MOD_FTW: s_rdata <= sh_mod_ftw;
+                    A_MOD_FTW: s_rdata <= sh_mod_ftw[31:0];
+                    A_MOD_FTW_HI: s_rdata <= {16'd0, sh_mod_ftw[47:32]};
                     A_MOD_DEV: s_rdata <= sh_mod_dev;
                     A_MOD_AMC: s_rdata <= {{16{sh_mod_amc[15]}}, sh_mod_amc};
                     A_STATUS:  s_rdata <= {31'd0, clip_sticky};
