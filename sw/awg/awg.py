@@ -18,6 +18,10 @@ R_DUTY, R_AMPL, R_OFFS, R_STATUS = 0x20, 0x24, 0x28, 0x2C
 R_CLKCNT, R_FS, R_DACPH, R_INV = 0x30, 0x34, 0x38, 0x3C
 R_MOD, R_MOD_FTW, R_MOD_DEV, R_MOD_AMC = 0x40, 0x44, 0x48, 0x4C
 R_MOD_FTW_HI = 0x50
+R_SWP_CTRL, R_SWP_START, R_SWP_STOP = 0x54, 0x58, 0x60   # START/STOP: LO, HI (+4)
+R_SWP_STEP, R_SWP_RSTEP = 0x68, 0x70                     # 64 бит: LO, HI (+4)
+R_SWP_HOLDE, R_SWP_HOLDS, R_SWP_MARK = 0x78, 0x7C, 0x80
+R_SWP_TRIG, R_SWP_STAT, R_SWP_CUR = 0x84, 0x88, 0x8C
 
 WAVE_BLEP = 1 << 8   # бит WAVE: фронты с ограниченной полосой
 BLEP_MIN_F32 = 1 << 14  # ниже — INV не помещается в 32 бита, BLEP не нужен
@@ -36,6 +40,18 @@ _SH_USQ, _SH_PRBS = 6, 7          # униполярные источники д
 KEY_SOURCES = ["rate", "prbs"]    # FSK/PSK: чередование с частотой mod_freq / PRBS-15
 BLEP_FM_MAX_RATIO = 1.05          # BLEP при FM/FSK — только при малой девиации
 
+# Свип. В PL аккумулятор идёт от START к STOP: лин. — коды FTW,
+# лог. — log2(FTW)·2^42; шаг — 2^-32 кода за такт, не больше 2^63-1.
+SWEEP_TYPES = ["off", "lin", "log"]
+SWEEP_DEFAULTS = {
+    "sweep": "off", "swp_start": 1e3, "swp_stop": 1e6, "swp_time": 1.0,
+    "swp_return": 0.0, "swp_hold_stop": 0.0, "swp_hold_start": 0.0,
+    "swp_single": False, "swp_marker": 0.0,
+}
+SWP_LOG_FMIN = 0.01        # Гц, нижняя граница лог. свипа
+SWP_TIME_MAX = 10000.0     # с
+_STEP_MAX = 2**63 - 1
+
 MOD_DEFAULTS = {
     "mod": "off", "mod_shape": "sine", "mod_freq": 1e3,
     "am_depth": 0.5, "am_dsbsc": False,
@@ -53,7 +69,7 @@ class _SimRegs:
     """Модель регистров для отладки без платы (поведение как у awg_regs)."""
 
     def __init__(self):
-        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_0002, R_MOD_FTW_HI: 0, R_CTRL: 0,
+        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_0003, R_MOD_FTW_HI: 0, R_CTRL: 0,
                   R_MOD: 0, R_MOD_FTW: 0, R_MOD_DEV: 0, R_MOD_AMC: 0x7FFF,
                   R_FTW_LO: 0, R_FTW_HI: 0, R_POFF: 0, R_WAVE: 0,
                   R_DUTY: 0x8000_0000, R_AMPL: 0x7FFF, R_OFFS: 0,
@@ -64,6 +80,10 @@ class _SimRegs:
         if off == R_DACPH:
             t = self.r[R_DACPH]
             return 1 << 31 | t << 16 | t
+        if off == R_SWP_STAT:
+            return 1 if self.r.get(R_SWP_CTRL, 0) & 3 else 0
+        if off == R_SWP_CUR:
+            return self.r.get(R_SWP_START + 4, 0) << 16 | self.r.get(R_SWP_START, 0) >> 16
         if off == R_CLKCNT:
             return int((time.monotonic() - self.t0) * 122_880_000) & 0xFFFF_FFFF
         v = self.r.get(off, 0xDEAD_BEEF)
@@ -77,8 +97,12 @@ class _SimRegs:
         elif off == R_STATUS:
             if val & 1:
                 self.r[R_STATUS] = 0
-        elif off == R_APPLY:
+        elif off in (R_APPLY, R_SWP_TRIG):
             pass
+        elif off in (R_SWP_START + 4, R_SWP_STOP + 4):
+            self.r[off] = val & 0xFFFF
+        elif off == R_SWP_CTRL:
+            self.r[off] = val & 0x13
         elif off == R_MOD:
             self.r[off] = val & 0x707
         elif off in (R_FTW_HI, R_AMPL, R_OFFS, R_MOD_AMC, R_MOD_FTW_HI):
@@ -140,12 +164,15 @@ class Awg:
         self.version = self.regs.read(R_VERSION)
         self.fs = self.regs.read(R_FS)
         self.bandlimit = True   # желание пользователя; в железе — только если f достаточна
-        if self.version < 0x0003_0002:
-            raise AwgError("битстрим v%d.%d устарел — нужен v3.2+"
+        if self.version < 0x0003_0003:
+            raise AwgError("битстрим v%d.%d устарел — нужен v3.3+"
                            % (self.version >> 16, self.version & 0xFFFF))
         self.mod = dict(MOD_DEFAULTS)
         self._duty_saved = 0x8000_0000   # скважность меандра на время PWM
         self._load_mod()
+        self.swp = dict(SWEEP_DEFAULTS)
+        self._swp_last = (None, None)   # (регистры, параметры) последней записи
+        self._load_sweep()
 
     def _load_mod(self):
         """Восстановить параметры модуляции из регистров (после перезапуска)."""
@@ -187,6 +214,93 @@ class Awg:
         else:
             m["mod"] = "off"
 
+    def _rd64(self, off, hi_mask=0xFFFF_FFFF):
+        return self.regs.read(off) | (self.regs.read(off + 4) & hi_mask) << 32
+
+    def _load_sweep(self):
+        """Восстановить параметры свипа из регистров."""
+        rd, w = self.regs.read, self.swp
+        regs = {off: rd(off) for off in self._SWP_OFFS}
+        if regs == self._swp_last[0]:    # не менялись — точные исходные значения
+            self.swp = dict(self._swp_last[1])
+            return
+        c = rd(R_SWP_CTRL)
+        t = c & 3
+        if t not in (1, 2):
+            w["sweep"] = "off"
+            return
+        w["sweep"], w["swp_single"] = SWEEP_TYPES[t], bool(c & 0x10)
+        s, e = self._rd64(R_SWP_START, 0xFFFF), self._rd64(R_SWP_STOP, 0xFFFF)
+        dec = (lambda v: 2.0 ** (v / 2**42)) if t == 2 else float  # noqa: E731
+        w["swp_start"], w["swp_stop"] = (dec(v) * self.fs / 2**48 for v in (s, e))
+        span = abs(e - s) * 2**32
+        for key, off in (("swp_time", R_SWP_STEP), ("swp_return", R_SWP_RSTEP)):
+            st = self._rd64(off)
+            w[key] = span / st / self.fs if st else 0.0
+        w["swp_hold_stop"] = rd(R_SWP_HOLDE) / self.fs
+        w["swp_hold_start"] = rd(R_SWP_HOLDS) / self.fs
+        w["swp_marker"] = rd(R_SWP_MARK) * self.fs / 2**32
+
+    _SWP_OFFS = (R_SWP_CTRL, R_SWP_START, R_SWP_START + 4, R_SWP_STOP, R_SWP_STOP + 4,
+                 R_SWP_STEP, R_SWP_STEP + 4, R_SWP_RSTEP, R_SWP_RSTEP + 4,
+                 R_SWP_HOLDE, R_SWP_HOLDS, R_SWP_MARK)
+
+    def _check_sweep(self, w):
+        if w["sweep"] not in SWEEP_TYPES:
+            raise AwgError("неизвестный свип: %r" % (w["sweep"],))
+        lo = SWP_LOG_FMIN if w["sweep"] == "log" else 0.0
+        for k in ("swp_start", "swp_stop", "swp_marker"):
+            w[k] = _clamp(float(w[k]), 0.0 if k == "swp_marker" else lo, self.fs / 2)
+        for k in ("swp_time", "swp_return"):
+            w[k] = _clamp(float(w[k]), 0.0, SWP_TIME_MAX)
+        for k in ("swp_hold_stop", "swp_hold_start"):
+            w[k] = _clamp(float(w[k]), 0.0, (2**32 - 1) / self.fs)
+        w["swp_single"] = bool(w["swp_single"])
+        return w
+
+    def _sweep_regs(self, w):
+        """Параметры свипа -> регистры SWP_*. Время прохода не меньше
+        минимального (шаг ≤ 2^63−1): span_кодов / 2^31 тактов."""
+        t = SWEEP_TYPES.index(w["sweep"])
+        ftw = lambda f: max(1, int(round(f * 2**48 / self.fs)))  # noqa: E731
+        if t == 2:
+            code = lambda f: int(round(math.log2(ftw(f)) * 2**42))  # noqa: E731
+        else:
+            code = ftw
+        s, e = code(w["swp_start"]), code(w["swp_stop"])
+        span = abs(e - s) * 2**32
+
+        def step(sec, zero_ok):
+            if sec <= 0:
+                return 0 if zero_ok else _STEP_MAX
+            return _clamp(int(math.ceil(span / (sec * self.fs))), 1, _STEP_MAX)
+
+        st, rs = step(w["swp_time"], False), step(w["swp_return"], True)
+        r = {R_SWP_CTRL: t | (0x10 if w["swp_single"] else 0),
+             R_SWP_START: s & 0xFFFF_FFFF, R_SWP_START + 4: s >> 32,
+             R_SWP_STOP: e & 0xFFFF_FFFF, R_SWP_STOP + 4: e >> 32,
+             R_SWP_STEP: st & 0xFFFF_FFFF, R_SWP_STEP + 4: st >> 32,
+             R_SWP_RSTEP: rs & 0xFFFF_FFFF, R_SWP_RSTEP + 4: rs >> 32,
+             R_SWP_HOLDE: int(round(w["swp_hold_stop"] * self.fs)),
+             R_SWP_HOLDS: int(round(w["swp_hold_start"] * self.fs)),
+             R_SWP_MARK: min(int(w["swp_marker"] * 2**32 / self.fs), 2**32 - 1)}
+        return r
+
+    def swp_time_min(self, w=None):
+        """Минимальное время прохода свипа (шаг упирается в 2^63−1), с."""
+        w = w or self.swp
+        if w["sweep"] == "off":
+            return 0.0
+        r = self._sweep_regs(dict(w, swp_time=0.0))
+        s = r[R_SWP_START] | r[R_SWP_START + 4] << 32
+        e = r[R_SWP_STOP] | r[R_SWP_STOP + 4] << 32
+        return abs(e - s) * 2**32 / _STEP_MAX / self.fs
+
+    def sweep_trigger(self):
+        """Запуск (одиночный режим) или перезапуск свипа с START."""
+        with self.lock:
+            self.regs.write(R_SWP_TRIG, 1)
+
     # ---- чтение -----------------------------------------------------------
     def state(self):
         rd = self.regs.read
@@ -210,6 +324,12 @@ class Awg:
                       dac_locked=bool(ph >> 31))
             self._load_mod()   # регистры могли поменять из другого процесса (awgctl)
             st.update(self.mod)
+            self._load_sweep()
+            st.update(self.swp)
+            ss = rd(R_SWP_STAT)
+            st.update(swp_running=bool(ss & 1), swp_marker_on=bool(ss & 2),
+                      swp_freq=rd(R_SWP_CUR) * self.fs / 2**32,
+                      swp_time_min=self.swp_time_min())
         st.update(dac_phase_steps=DACPH_STEPS,
                   dac_phase_step_ps=1e12 / (self.fs * DACPH_STEPS))
         st.update(fs=self.fs, version="%d.%d" % (self.version >> 16, self.version & 0xFFFF),
@@ -231,13 +351,24 @@ class Awg:
         (0..1), скважность ходит между ними с частотой mod_freq по форме
         mod_shape (треугольник — туда и обратно). В режиме PWM регистр DUTY
         занят серединой диапазона; duty запоминается и восстанавливается
-        при выходе из PWM. При включении PWM форма переключается на меандр."""
-        bad = set(mod) - set(MOD_DEFAULTS)
+        при выходе из PWM. При включении PWM форма переключается на меандр.
+
+        Свип (ключи SWEEP_DEFAULTS): sweep — off/lin/log; swp_start, swp_stop
+        [Гц] (вниз — если start > stop); swp_time [с] — проход; swp_return [с]
+        — возврат (0 — скачком); swp_hold_stop, swp_hold_start [с, до 35] —
+        стоянка на концах; swp_single — один проход по sweep_trigger();
+        swp_marker [Гц] — порог маркера. Пока свип включён, freq не действует.
+        Смена параметров свипа перезапускает его с начала."""
+        bad = set(mod) - set(MOD_DEFAULTS) - set(SWEEP_DEFAULTS)
         if bad:
             raise AwgError("неизвестные параметры: %s" % ", ".join(sorted(bad)))
         wr, rd = self.regs.write, self.regs.read
         with self.lock:
             prev = self.mod["mod"]
+            kw = mod
+            swp = self._check_sweep(dict(self.swp, **{k: v for k, v in kw.items()
+                                                       if k in SWEEP_DEFAULTS}))
+            mod = {k: v for k, v in kw.items() if k in MOD_DEFAULTS}
             m = self._check_mod(dict(self.mod, **mod))
             if freq is not None:
                 ftw = int(round(_clamp(float(freq), 0.0, self.fs / 2) * 2**48 / self.fs))
@@ -259,9 +390,25 @@ class Awg:
             for off, val in mreg.items():
                 wr(off, val)
             self.mod = m
+            # SWP_* — только если их меняли: смена любого перезапускает свип
+            if any(k in SWEEP_DEFAULTS for k in kw):
+                tmin = self.swp_time_min(swp)    # быстрее шаг не позволяет
+                swp["swp_time"] = max(swp["swp_time"], tmin)
+                if swp["swp_return"] > 0:
+                    swp["swp_return"] = max(swp["swp_return"], tmin)
+                sregs = self._sweep_regs(swp)
+                for off, val in sregs.items():
+                    wr(off, val)
+                self.swp = swp
+                self._swp_last = ({o: rd(o) for o in self._SWP_OFFS}, dict(swp))
+            else:
+                swp = self.swp
             # BLEP: INV = 2^46 / f32 (расстояние до фронта в отсчётах без деления в PL)
             f32 = ftw >> 16
-            bl = self.bandlimit and f32 >= BLEP_MIN_F32 and self._blep_ok(m, ftw)
+            if swp["sweep"] != "off":    # BLEP считает фронт по одной частоте
+                f32 = int(min(swp["swp_start"], swp["swp_stop"]) * 2**32 / self.fs)
+            bl = (self.bandlimit and f32 >= BLEP_MIN_F32 and self._blep_ok(m, ftw)
+                  and self._blep_ok_sweep(swp))
             wr(R_INV, min((1 << 46) // f32, 0xFFFF_FFFF) if bl else 0)
             wr(R_WAVE, w | (WAVE_BLEP if bl else 0))
             if ampl is not None:
@@ -352,6 +499,13 @@ class Awg:
             lo, hi = min(f, m["fsk_freq"]), max(f, m["fsk_freq"])
         else:
             return True
+        return lo > 0 and hi / lo <= BLEP_FM_MAX_RATIO
+
+    @staticmethod
+    def _blep_ok_sweep(w):
+        if w["sweep"] == "off":
+            return True
+        lo, hi = sorted((w["swp_start"], w["swp_stop"]))
         return lo > 0 and hi / lo <= BLEP_FM_MAX_RATIO
 
     def set_dac_phase(self, steps):

@@ -26,6 +26,11 @@ module tb_awg_regs;
     logic [47:0]        mod_ftw;
     logic signed [31:0] mod_dev;
     logic signed [15:0] mod_amc;
+    logic [1:0]         swp_mode;
+    logic               swp_single, swp_trig;
+    logic [47:0]        swp_start, swp_stop;
+    logic [63:0]        swp_step, swp_rstep;
+    logic [31:0]        swp_holde, swp_holds, swp_mark;
 
     awg_regs dut (
         .clk, .rstn,
@@ -40,6 +45,12 @@ module tb_awg_regs;
         .ampl_o(ampl), .offs_o(offs), .clip_i(clip),
         .mod_type_o(mod_type), .mod_shape_o(mod_shape), .mod_ftw_o(mod_ftw),
         .mod_dev_o(mod_dev), .mod_amc_o(mod_amc),
+        .swp_mode_o(swp_mode), .swp_single_o(swp_single),
+        .swp_start_o(swp_start), .swp_stop_o(swp_stop),
+        .swp_step_o(swp_step), .swp_rstep_o(swp_rstep),
+        .swp_hold_stop_o(swp_holde), .swp_hold_start_o(swp_holds),
+        .swp_mark_o(swp_mark), .swp_trig_o(swp_trig),
+        .swp_running_i(1'b1), .swp_marker_i(1'b0), .swp_ftw_i(48'h1234_5678_9ABC),
         .dacph_o(), .dacph_pos_i(9'd0), .dacph_locked_i(1'b1)
     );
 
@@ -159,7 +170,45 @@ module tb_awg_regs;
         check("mod_dev", mod_dev, 32'hF000_0001);
         axi_write(16'h40, 32'h0);
         axi_write(16'h0C, 32'd1);
-        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_0002);
+        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_0003);
+
+        // регистры свипа: тень, APPLY, TRIG (импульс, без APPLY), STAT/CUR
+        axi_write(16'h54, 32'h0000_0012);  // лог., одиночный
+        axi_write(16'h58, 32'hA5A5_0001);
+        axi_write(16'h5C, 32'hFFFF_0102);
+        axi_write(16'h64, 32'h0000_0304);
+        axi_write(16'h6C, 32'h8000_0005);
+        axi_write(16'h70, 32'h0000_0006);
+        axi_write(16'h78, 32'd7);
+        axi_write(16'h7C, 32'd8);
+        axi_write(16'h80, 32'd9);
+        axi_read (16'h54, r);  check("SWP_CTRL shadow", r, 32'h12);
+        axi_read (16'h5C, r);  check("SWP_START_HI", r, 32'h0102);
+        check("swp_mode before apply", {30'd0, swp_mode}, 32'd0);
+        axi_write(16'h0C, 32'd1);
+        @(posedge clk);
+        check("swp_mode", {30'd0, swp_mode}, 32'd2);
+        check("swp_single", {31'd0, swp_single}, 32'd1);
+        check("swp_start lo", swp_start[31:0], 32'hA5A5_0001);
+        check("swp_start hi", {16'd0, swp_start[47:32]}, 32'h0102);
+        check("swp_stop hi", {16'd0, swp_stop[47:32]}, 32'h0304);
+        check("swp_step hi", swp_step[63:32], 32'h8000_0005);
+        check("swp_rstep lo", swp_rstep[31:0], 32'h6);
+        check("swp_holds", swp_holds, 32'd8);
+        check("swp_mark", swp_mark, 32'd9);
+        begin
+            bit seen = 0;
+            fork
+                axi_write(16'h84, 32'd1);
+                repeat (12) @(posedge clk) if (swp_trig) seen = 1;
+            join
+            check("swp_trig pulse", {31'd0, seen}, 32'd1);
+            check("swp_trig back to 0", {31'd0, swp_trig}, 32'd0);
+        end
+        axi_read (16'h88, r);  check("SWP_STAT", r, 32'd1);
+        axi_read (16'h8C, r);  check("SWP_CUR", r, 32'h1234_5678);
+        axi_write(16'h54, 32'h0);
+        axi_write(16'h0C, 32'd1);
 
         axi_read (16'h30, r);
         begin

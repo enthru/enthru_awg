@@ -5,7 +5,7 @@
 // атомарно записью в APPLY: частота, фаза, форма и амплитуда меняются
 // в одном такте.
 module awg_regs #(
-    parameter logic [31:0] VERSION = 32'h0003_0002,
+    parameter logic [31:0] VERSION = 32'h0003_0003,
     parameter logic [31:0] FS_HZ   = 32'd122_880_000
 ) (
     input  logic        clk,
@@ -48,6 +48,21 @@ module awg_regs #(
     output logic signed [15:0] mod_amc_o,
     input  logic               clip_i,
 
+    // свип (sweep_gen)
+    output logic [1:0]         swp_mode_o,
+    output logic               swp_single_o,
+    output logic [47:0]        swp_start_o,
+    output logic [47:0]        swp_stop_o,
+    output logic [63:0]        swp_step_o,
+    output logic [63:0]        swp_rstep_o,
+    output logic [31:0]        swp_hold_stop_o,
+    output logic [31:0]        swp_hold_start_o,
+    output logic [31:0]        swp_mark_o,
+    output logic               swp_trig_o,
+    input  logic               swp_running_i,
+    input  logic               swp_marker_i,
+    input  logic [47:0]        swp_ftw_i,
+
     // фаза такта ЦАП (MMCM)
     output logic [8:0]         dacph_o,
     input  logic [8:0]         dacph_pos_i,
@@ -78,6 +93,21 @@ module awg_regs #(
     localparam logic [7:0] A_MOD_DEV = 8'h48;
     localparam logic [7:0] A_MOD_AMC = 8'h4C;
     localparam logic [7:0] A_MOD_FTW_HI = 8'h50;
+    localparam logic [7:0] A_SWP_CTRL   = 8'h54;
+    localparam logic [7:0] A_SWP_STA_LO = 8'h58;
+    localparam logic [7:0] A_SWP_STA_HI = 8'h5C;
+    localparam logic [7:0] A_SWP_STO_LO = 8'h60;
+    localparam logic [7:0] A_SWP_STO_HI = 8'h64;
+    localparam logic [7:0] A_SWP_STP_LO = 8'h68;
+    localparam logic [7:0] A_SWP_STP_HI = 8'h6C;
+    localparam logic [7:0] A_SWP_RST_LO = 8'h70;
+    localparam logic [7:0] A_SWP_RST_HI = 8'h74;
+    localparam logic [7:0] A_SWP_HOLDE  = 8'h78;
+    localparam logic [7:0] A_SWP_HOLDS  = 8'h7C;
+    localparam logic [7:0] A_SWP_MARK   = 8'h80;
+    localparam logic [7:0] A_SWP_TRIG   = 8'h84;
+    localparam logic [7:0] A_SWP_STAT   = 8'h88;
+    localparam logic [7:0] A_SWP_CUR    = 8'h8C;
 
     // теневые
     logic [47:0]        sh_ftw;
@@ -90,6 +120,11 @@ module awg_regs #(
     logic [47:0]        sh_mod_ftw;
     logic signed [31:0] sh_mod_dev;
     logic signed [15:0] sh_mod_amc;
+    logic [1:0]         sh_swp_mode;
+    logic               sh_swp_single;
+    logic [47:0]        sh_swp_start, sh_swp_stop;
+    logic [63:0]        sh_swp_step, sh_swp_rstep;
+    logic [31:0]        sh_swp_holde, sh_swp_holds, sh_swp_mark;
 
     logic        clip_sticky;
     logic [31:0] clk_cnt;
@@ -101,6 +136,7 @@ module awg_regs #(
 
     always_ff @(posedge clk) begin
         phase_rst_o <= 1'b0;
+        swp_trig_o  <= 1'b0;
         if (clip_i) clip_sticky <= 1'b1;
 
         if (!rstn) begin
@@ -120,6 +156,15 @@ module awg_regs #(
             sh_mod_ftw   <= '0;       mod_ftw_o   <= '0;
             sh_mod_dev   <= '0;       mod_dev_o   <= '0;
             sh_mod_amc   <= 16'sh7FFF; mod_amc_o  <= 16'sh7FFF;
+            sh_swp_mode  <= '0;       swp_mode_o       <= '0;
+            sh_swp_single <= 1'b0;    swp_single_o     <= 1'b0;
+            sh_swp_start <= '0;       swp_start_o      <= '0;
+            sh_swp_stop  <= '0;       swp_stop_o       <= '0;
+            sh_swp_step  <= '0;       swp_step_o       <= '0;
+            sh_swp_rstep <= '0;       swp_rstep_o      <= '0;
+            sh_swp_holde <= '0;       swp_hold_stop_o  <= '0;
+            sh_swp_holds <= '0;       swp_hold_start_o <= '0;
+            sh_swp_mark  <= '0;       swp_mark_o       <= '0;
             clip_sticky <= 1'b0;
             dacph_o     <= '0;
         end else begin
@@ -149,6 +194,12 @@ module awg_regs #(
                         mod_type_o <= sh_mod_type;  mod_shape_o <= sh_mod_shape;
                         mod_ftw_o  <= sh_mod_ftw;   mod_dev_o   <= sh_mod_dev;
                         mod_amc_o  <= sh_mod_amc;
+                        swp_mode_o  <= sh_swp_mode;   swp_single_o <= sh_swp_single;
+                        swp_start_o <= sh_swp_start;  swp_stop_o   <= sh_swp_stop;
+                        swp_step_o  <= sh_swp_step;   swp_rstep_o  <= sh_swp_rstep;
+                        swp_hold_stop_o  <= sh_swp_holde;
+                        swp_hold_start_o <= sh_swp_holds;
+                        swp_mark_o  <= sh_swp_mark;
                     end
                     A_FTW_LO: sh_ftw[31:0]  <= s_wdata;
                     A_FTW_HI: sh_ftw[47:32] <= s_wdata[15:0];
@@ -169,6 +220,22 @@ module awg_regs #(
                     A_MOD_FTW_HI: sh_mod_ftw[47:32] <= s_wdata[15:0];
                     A_MOD_DEV: sh_mod_dev <= s_wdata;
                     A_MOD_AMC: sh_mod_amc <= s_wdata[15:0];
+                    A_SWP_CTRL: begin
+                        sh_swp_mode   <= s_wdata[1:0];
+                        sh_swp_single <= s_wdata[4];
+                    end
+                    A_SWP_STA_LO: sh_swp_start[31:0]  <= s_wdata;
+                    A_SWP_STA_HI: sh_swp_start[47:32] <= s_wdata[15:0];
+                    A_SWP_STO_LO: sh_swp_stop[31:0]   <= s_wdata;
+                    A_SWP_STO_HI: sh_swp_stop[47:32]  <= s_wdata[15:0];
+                    A_SWP_STP_LO: sh_swp_step[31:0]   <= s_wdata;
+                    A_SWP_STP_HI: sh_swp_step[63:32]  <= s_wdata;
+                    A_SWP_RST_LO: sh_swp_rstep[31:0]  <= s_wdata;
+                    A_SWP_RST_HI: sh_swp_rstep[63:32] <= s_wdata;
+                    A_SWP_HOLDE:  sh_swp_holde <= s_wdata;
+                    A_SWP_HOLDS:  sh_swp_holds <= s_wdata;
+                    A_SWP_MARK:   sh_swp_mark  <= s_wdata;
+                    A_SWP_TRIG:   swp_trig_o   <= s_wdata[0];   // сразу, без APPLY
                     A_STATUS: if (s_wdata[0]) clip_sticky <= 1'b0;  // W1C
                     A_DACPH:  dacph_o <= s_wdata[8:0];
                     default: ;
@@ -201,6 +268,20 @@ module awg_regs #(
                     A_MOD_FTW_HI: s_rdata <= {16'd0, sh_mod_ftw[47:32]};
                     A_MOD_DEV: s_rdata <= sh_mod_dev;
                     A_MOD_AMC: s_rdata <= {{16{sh_mod_amc[15]}}, sh_mod_amc};
+                    A_SWP_CTRL:   s_rdata <= {27'd0, sh_swp_single, 2'd0, sh_swp_mode};
+                    A_SWP_STA_LO: s_rdata <= sh_swp_start[31:0];
+                    A_SWP_STA_HI: s_rdata <= {16'd0, sh_swp_start[47:32]};
+                    A_SWP_STO_LO: s_rdata <= sh_swp_stop[31:0];
+                    A_SWP_STO_HI: s_rdata <= {16'd0, sh_swp_stop[47:32]};
+                    A_SWP_STP_LO: s_rdata <= sh_swp_step[31:0];
+                    A_SWP_STP_HI: s_rdata <= sh_swp_step[63:32];
+                    A_SWP_RST_LO: s_rdata <= sh_swp_rstep[31:0];
+                    A_SWP_RST_HI: s_rdata <= sh_swp_rstep[63:32];
+                    A_SWP_HOLDE:  s_rdata <= sh_swp_holde;
+                    A_SWP_HOLDS:  s_rdata <= sh_swp_holds;
+                    A_SWP_MARK:   s_rdata <= sh_swp_mark;
+                    A_SWP_STAT:   s_rdata <= {30'd0, swp_marker_i, swp_running_i};
+                    A_SWP_CUR:    s_rdata <= swp_ftw_i[47:16];
                     A_STATUS:  s_rdata <= {31'd0, clip_sticky};
                     A_CLKCNT:  s_rdata <= clk_cnt;
                     A_FS:      s_rdata <= FS_HZ;

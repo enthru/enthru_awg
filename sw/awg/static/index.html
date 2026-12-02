@@ -57,6 +57,8 @@ header h1 b { color: var(--accent); }
   padding: 10px 12px; text-align: right; }
 .freq select { font-size: 16px; padding: 0 10px; }
 .quick { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.quick button:disabled { opacity: .4; cursor: default; }
+.note a { color: var(--accent); }
 .quick button { appearance: none; cursor: pointer; background: var(--panel2); color: var(--muted);
   border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font-size: 12px; }
 
@@ -92,9 +94,25 @@ canvas { width: 100%; height: 180px; display: block; border-radius: 8px; backgro
 .frow input, .frow select { padding: 6px 8px; min-width: 0; width: 100%; }
 .frow input[type=number] { text-align: right; }
 .frow .span2 { grid-column: 2 / -1; }
-.frow.hidden, .mgrid.hidden { display: none; }
+.frow.hidden, .mgrid.hidden, .status.hidden { display: none; }
 .note { font-size: 12px; color: var(--muted); margin-top: 4px; }
-.err { color: var(--warn); font-size: 13px; min-height: 1.2em; margin-top: 8px; }
+.err { color: var(--warn); font-size: 13px; }
+.err:not(:empty) { margin: -4px 0 10px; }
+.tabs { display: flex; gap: 4px; margin: 0 0 14px; border-bottom: 1px solid var(--line);
+  overflow-x: auto; scrollbar-width: none; }
+.tabs button { appearance: none; cursor: pointer; background: none; border: 0;
+  border-bottom: 2px solid transparent; color: var(--muted); font: 600 14px/1 inherit;
+  padding: 10px 14px 9px; white-space: nowrap; margin-bottom: -1px; }
+.tabs button:hover { color: var(--text); }
+.tabs button.sel { color: var(--text); border-bottom-color: var(--accent); }
+.tabs button i { display: none; width: 7px; height: 7px; border-radius: 50%; background: var(--on);
+  margin-left: 7px; vertical-align: 2px; }
+.tabs button.active i { display: inline-block; }
+section[data-tab] { display: none; }
+body[data-tab="signal"]  section[data-tab="signal"],
+body[data-tab="mod"]     section[data-tab="mod"],
+body[data-tab="sweep"]   section[data-tab="sweep"],
+body[data-tab="service"] section[data-tab="service"] { display: block; }
 </style>
 </head>
 <body>
@@ -109,8 +127,16 @@ canvas { width: 100%; height: 180px; display: block; border-radius: 8px; backgro
     </div>
   </header>
 
+  <nav class="tabs" id="tabs">
+    <button data-tab="signal">Сигнал</button>
+    <button data-tab="mod">Модуляция<i></i></button>
+    <button data-tab="sweep">Свип<i></i></button>
+    <button data-tab="service">Сервис</button>
+  </nav>
+  <div class="err" id="err"></div>
+
   <div class="grid">
-    <section class="card full">
+    <section data-tab="signal" class="card full">
       <h2>Форма</h2>
       <div class="waves" id="waves"></div>
       <label class="toggle" id="bl_row">
@@ -120,7 +146,7 @@ canvas { width: 100%; height: 180px; display: block; border-radius: 8px; backgro
       </label>
     </section>
 
-    <section class="card">
+    <section data-tab="signal" class="card">
       <h2>Частота</h2>
       <div class="freq">
         <input id="freq" type="number" min="0" step="any" inputmode="decimal" aria-label="Частота">
@@ -129,6 +155,7 @@ canvas { width: 100%; height: 180px; display: block; border-radius: 8px; backgro
         </select>
       </div>
       <div class="quick" id="quick"></div>
+      <div class="note" id="fnote"></div>
       <div class="row">
         <label for="phase">Фаза, °</label>
         <input id="phase_r" type="range" min="0" max="360" step="1">
@@ -137,7 +164,7 @@ canvas { width: 100%; height: 180px; display: block; border-radius: 8px; backgro
       <button class="btn" id="preset">Сброс фазы</button>
     </section>
 
-    <section class="card">
+    <section data-tab="signal" class="card">
       <h2>Уровень</h2>
       <div class="row">
         <label for="ampl">Амплитуда, %</label>
@@ -158,7 +185,7 @@ canvas { width: 100%; height: 180px; display: block; border-radius: 8px; backgro
       <div class="hint" style="font-size:12px;color:var(--muted)">% от полной шкалы ЦАП. Калибровка в вольтах — позже.</div>
     </section>
 
-    <section class="card full">
+    <section data-tab="mod" class="card full">
       <h2>Модуляция</h2>
       <div class="seg" id="mods"></div>
       <div class="mgrid" id="mparams">
@@ -222,19 +249,68 @@ canvas { width: 100%; height: 180px; display: block; border-radius: 8px; backgro
       <div class="note" id="mnote"></div>
     </section>
 
-    <section class="card full">
+    <section data-tab="sweep" class="card full">
+      <h2>Свип</h2>
+      <div class="seg" id="sweeps"></div>
+      <div class="mgrid" id="sparams">
+        <div>
+          <div class="frow">
+            <label for="swp_start">Старт</label>
+            <input id="swp_start" type="number" min="0" step="any">
+            <select id="swp_start_u"><option value="1">Hz</option><option value="1e3">kHz</option><option value="1e6" selected>MHz</option></select>
+          </div>
+          <div class="frow">
+            <label for="swp_stop">Стоп</label>
+            <input id="swp_stop" type="number" min="0" step="any">
+            <select id="swp_stop_u"><option value="1">Hz</option><option value="1e3">kHz</option><option value="1e6" selected>MHz</option></select>
+          </div>
+          <div class="frow">
+            <label for="swp_marker">Маркер</label>
+            <input id="swp_marker" type="number" min="0" step="any">
+            <select id="swp_marker_u"><option value="1">Hz</option><option value="1e3">kHz</option><option value="1e6" selected>MHz</option></select>
+          </div>
+        </div>
+        <div>
+          <div class="frow">
+            <label for="swp_time">Время прохода</label>
+            <input id="swp_time" type="number" min="0" step="any">
+            <select id="swp_time_u"><option value="1" selected>s</option><option value="1e-3">ms</option></select>
+          </div>
+          <div class="frow">
+            <label for="swp_return">Возврат (0 — скачок)</label>
+            <input id="swp_return" type="number" min="0" step="any">
+            <select id="swp_return_u"><option value="1" selected>s</option><option value="1e-3">ms</option></select>
+          </div>
+          <div class="frow">
+            <label for="swp_hold_stop">Стоянка на стопе</label>
+            <input id="swp_hold_stop" type="number" min="0" step="any">
+            <select id="swp_hold_stop_u"><option value="1" selected>s</option><option value="1e-3">ms</option></select>
+          </div>
+          <div class="frow">
+            <label for="swp_hold_start">Стоянка на старте</label>
+            <input id="swp_hold_start" type="number" min="0" step="any">
+            <select id="swp_hold_start_u"><option value="1" selected>s</option><option value="1e-3">ms</option></select>
+          </div>
+        </div>
+      </div>
+      <div class="status" id="srow">
+        <label class="toggle" style="margin:0"><input type="checkbox" id="swp_single"><span>Одиночный (по запуску)</span></label>
+        <button class="btn" id="swp_trig">Пуск</button>
+        <span class="pill" id="swp_stat">—</span>
+      </div>
+      <div class="note" id="snote"></div>
+    </section>
+
+    <section data-tab="signal" class="card full">
       <h2>Превью</h2>
       <canvas id="scope" width="880" height="180"></canvas>
       <div class="status">
         <button class="btn clip" id="clip" title="Сбросить">CLIP</button>
-        <button class="btn" id="clockbtn">Замерить такт</button>
-        <span class="pill" id="clock">—</span>
       </div>
-      <div class="err" id="err"></div>
     </section>
 
-    <section class="card full">
-      <h2>Сервис · фаза такта ЦАП</h2>
+    <section data-tab="service" class="card full">
+      <h2>Фаза такта ЦАП</h2>
       <div class="row" style="grid-template-columns: 86px 1fr 96px">
         <label for="dacph">Шаг</label>
         <input id="dacph_r" type="range" min="0" max="447" step="1">
@@ -247,6 +323,11 @@ canvas { width: 100%; height: 180px; display: block; border-radius: 8px; backgro
         <button class="btn" id="dacph_m10">−10</button>
         <button class="btn" id="dacph_p10">+10</button>
         <span class="pill" id="locked">MMCM</span>
+      </div>
+      <h2 style="margin-top:18px">Такт PL</h2>
+      <div class="status">
+        <button class="btn" id="clockbtn">Замерить такт</button>
+        <span class="pill" id="clock">—</span>
       </div>
     </section>
   </div>
@@ -275,6 +356,9 @@ const MOD_NOTES = {
   psk: "Фаза «0» — фаза несущей; 180° — BPSK. Скорость — символов в секунду.",
   pwm: "Частота ШИМ — частота несущей. Скважность ходит между «от» и «до» с частотой изменения: треугольник — плавно туда и обратно, пила — в одну сторону и сброс, меандр — скачками.",
 };
+const SWEEPS = [["off", "Выкл"], ["lin", "Линейный"], ["log", "Логарифм."]];
+const SWP_KEYS = ["swp_start", "swp_stop", "swp_marker", "swp_time", "swp_return",
+                  "swp_hold_stop", "swp_hold_start"];
 let st = null;            // последнее состояние с сервера
 let pending = {};         // несохранённые изменения
 let timer = null;
@@ -317,6 +401,12 @@ function buildWaves() {
     b.dataset.mod = id; b.textContent = name;
     b.onclick = () => push(id === "pwm" && st.mod !== "pwm" ? { mod: id, mod_shape: "triangle" } : { mod: id });
     $("mods").appendChild(b);
+  }
+  for (const [id, name] of SWEEPS) {
+    const b = document.createElement("button");
+    b.dataset.sweep = id; b.textContent = name;
+    b.onclick = () => push({ sweep: id });
+    $("sweeps").appendChild(b);
   }
   for (const f of [1e3, 1e4, 1e5, 1e6, 5e6, 10e6, 25e6]) {
     const b = document.createElement("button");
@@ -364,6 +454,10 @@ function render(s) {
   $("bl").checked = !!s.bandlimit;
   $("bl_state").textContent = s.bandlimit_active ? "активно" : (s.bandlimit ? "неактивно: низкая частота" : "выкл");
   renderMod(s);
+  renderSweep(s);
+  for (const b of $("tabs").children)
+    b.classList.toggle("active", (b.dataset.tab === "mod" && s.mod !== "off") ||
+                                 (b.dataset.tab === "sweep" && s.sweep !== "off"));
   $("clip").classList.toggle("on", s.clip);
   if (s.dac_phase_steps !== undefined) {
     setIfIdle($("dacph"), s.dac_phase); setIfIdle($("dacph_r"), s.dac_phase);
@@ -404,6 +498,33 @@ function renderMod(s) {
   $("mnote").textContent = note;
 }
 
+function renderSweep(s) {
+  for (const b of $("sweeps").children) b.classList.toggle("sel", b.dataset.sweep === s.sweep);
+  const on = s.sweep !== "off";
+  for (const id of ["sparams", "srow"]) $(id).classList.toggle("hidden", !on);
+  for (const k of SWP_KEYS) setIfIdle($(k), +(s[k] / +$(k + "_u").value).toPrecision(9));
+  $("swp_single").checked = !!s.swp_single;
+  $("swp_trig").textContent = s.swp_single ? "Пуск" : "Перезапуск";
+  $("swp_stat").textContent = !on ? "—" :
+    s.swp_running ? `идёт · ${fmtFreq(s.swp_freq)}` : "ждёт запуска";
+  let note = "";
+  if (on) {
+    note = "Частота несущей во время свипа не действует. Изменение параметров перезапускает свип.";
+    if (s.swp_time_min > 0)
+      note += ` Мин. время прохода для этого диапазона: ${fmtTime(s.swp_time_min)}.`;
+    if (s.swp_marker > 0) note += " Маркер: 1 от начала прохода до частоты маркера (выход — в M3c).";
+  }
+  $("snote").textContent = note;
+  $("freq").disabled = on;
+  for (const b of $("quick").children) b.disabled = on;
+  $("fnote").innerHTML = on ? `Включён свип ${fmtFreq(s.swp_start)} → ${fmtFreq(s.swp_stop)} — <a href="#sweep">вкладка «Свип»</a>` : "";
+}
+function fmtTime(t) {
+  if (t >= 1) return +t.toPrecision(4) + " с";
+  if (t >= 1e-3) return +(t * 1e3).toPrecision(4) + " мс";
+  return +(t * 1e6).toPrecision(4) + " мкс";
+}
+
 // ---------- превью ----------
 function sample(w, x, duty) {          // x — фаза в периодах, результат -1..1
   const p = x - Math.floor(x);
@@ -422,6 +543,7 @@ function draw() {
   const c = $("scope"), g = c.getContext("2d");
   const dpr = window.devicePixelRatio || 1;
   const W = c.clientWidth, H = c.clientHeight;
+  if (!W) return;   // вкладка скрыта
   if (c.width !== W * dpr) { c.width = W * dpr; c.height = H * dpr; }
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   const css = getComputedStyle(document.documentElement);
@@ -468,6 +590,12 @@ for (const k of ["mod_freq", "fm_dev", "fsk_freq"]) {
 }
 for (const [k, scale] of [["am_depth", 100], ["pm_dev", 1], ["psk_phase", 1], ["pwm_min", 100], ["pwm_max", 100]])
   $(k).onchange = () => { const v = parseFloat($(k).value); if (!isNaN(v)) push({ [k]: v / scale }); };
+for (const k of SWP_KEYS) {
+  $(k).onchange = () => { const v = parseFloat($(k).value) * +$(k + "_u").value; if (!isNaN(v)) push({ [k]: v }); };
+  $(k + "_u").onchange = () => render(st);
+}
+$("swp_single").onchange = () => push({ swp_single: $("swp_single").checked });
+$("swp_trig").onclick = async () => { try { render(await api("/api/sweep_trigger", {})); } catch (e) { setErr(e.message); } };
 $("mod_shape").onchange = () => push({ mod_shape: $("mod_shape").value });
 $("key_src").onchange = () => push({ key_src: $("key_src").value });
 $("am_dsbsc").onchange = () => push({ am_dsbsc: $("am_dsbsc").checked });
@@ -487,6 +615,19 @@ async function poll() {
   }
   setTimeout(poll, 1500);
 }
+// ---------- вкладки ----------
+const TABS = ["signal", "mod", "sweep", "service"];
+function showTab(t) {
+  if (!TABS.includes(t)) t = "signal";
+  document.body.dataset.tab = t;
+  for (const b of $("tabs").children) b.classList.toggle("sel", b.dataset.tab === t);
+  if (location.hash.slice(1) !== t) history.replaceState(null, "", "#" + t);
+  draw();
+}
+for (const b of $("tabs").children) b.onclick = () => showTab(b.dataset.tab);
+window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
+showTab(location.hash.slice(1));
+
 buildWaves();
 poll();
 </script>

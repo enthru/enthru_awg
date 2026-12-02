@@ -6,7 +6,9 @@
   sudo ./awgctl.py set mod=fm mod_shape=sine mod_freq=1e3 fm_dev=5e3
   sudo ./awgctl.py set freq=1e3 mod=pwm pwm_min=0 pwm_max=1 mod_shape=triangle mod_freq=0.5
   sudo ./awgctl.py set mod=fsk fsk_freq=10.001e6 mod_freq=100 key_src=prbs
-  sudo ./awgctl.py on | off | reset | clock
+  sudo ./awgctl.py set sweep=log swp_start=100 swp_stop=10e6 swp_time=2
+  sudo ./awgctl.py set sweep=lin swp_single=1 ...; sudo ./awgctl.py trig
+  sudo ./awgctl.py on | off | reset | trig | clock
 """
 import os
 import sys
@@ -28,12 +30,17 @@ def show(st):
             print("%-8s %s" % (k, st[k]))
     else:
         print("%-8s off" % "mod")
+    if st["sweep"] != "off":
+        for k in ("sweep", "swp_start", "swp_stop", "swp_time", "swp_return",
+                  "swp_hold_stop", "swp_hold_start", "swp_single", "swp_marker",
+                  "swp_running", "swp_freq"):
+            print("%-14s %s" % (k, st[k]))
 
 
 def conv(k, v):
-    if k in ("wave", "mod", "mod_shape", "key_src"):
+    if k in ("wave", "mod", "mod_shape", "key_src", "sweep"):
         return v
-    if k in ("am_dsbsc", "bandlimit"):
+    if k in ("am_dsbsc", "bandlimit", "swp_single"):
         return v.lower() in ("1", "true", "on", "yes")
     return float(v)
 
@@ -50,6 +57,8 @@ def main(argv):
         awg.enable(cmd == "on")
     elif cmd == "reset":
         awg.phase_reset()
+    elif cmd == "trig":
+        awg.sweep_trigger()
     elif cmd == "clock":
         m = awg.measure_clock(2.0)
         print("clk %.1f Hz (%+.2f ppm)" % (m["freq"], m["ppm"]))

@@ -8,8 +8,9 @@ API (JSON):
   POST /api/state            {"freq":..,"wave":..,"ampl":..,"offset":..,
                               "duty":..,"phase":..,"enabled":..,
                               "dac_phase":.., "mod":.., ...} — любые поля
-                             (модуляция — см. Awg.set)
+                             (модуляция, свип — см. Awg.set)
   POST /api/phase_reset
+  POST /api/sweep_trigger    запуск/перезапуск свипа
   POST /api/clear_clip
   GET  /api/clock            замер частоты такта PL (~1 с)
 """
@@ -20,10 +21,11 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from awg import MOD_DEFAULTS, Awg, AwgError  # noqa: E402
+from awg import MOD_DEFAULTS, SWEEP_DEFAULTS, Awg, AwgError  # noqa: E402
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-SET_KEYS = ("freq", "wave", "ampl", "offset", "duty", "phase", "bandlimit") + tuple(MOD_DEFAULTS)
+SET_KEYS = (("freq", "wave", "ampl", "offset", "duty", "phase", "bandlimit")
+            + tuple(MOD_DEFAULTS) + tuple(SWEEP_DEFAULTS))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -74,6 +76,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.awg.enable(bool(req["enabled"]))
             elif self.path == "/api/phase_reset":
                 self.awg.phase_reset()
+            elif self.path == "/api/sweep_trigger":
+                self.awg.sweep_trigger()
             elif self.path == "/api/clear_clip":
                 self.awg.clear_clip()
             else:

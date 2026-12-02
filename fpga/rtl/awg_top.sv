@@ -1,7 +1,7 @@
-// M2/M3: AWG с управлением из Linux (DDS, формы, модуляции).
+// M2/M3: AWG с управлением из Linux (DDS, формы, модуляции, свип).
 //
 //   CVHD-950 -> K17 -> BUFG -> clk (122.88 МГц): DDS, регистры, AXI GP0
-//   PS M_AXI_GP0 -> AXI4-Lite -> awg_regs -> dds_core -> dac904_if -> ЦАП
+//   PS M_AXI_GP0 -> AXI4-Lite -> awg_regs -> sweep_gen -> dds_core -> dac904_if -> ЦАП
 //
 // Внимание: интерфейс AXI тактуется от внешнего VCXO. Без такта 122.88 МГц
 // обращение CPU к 0x4000_0000 повесит систему.
@@ -94,6 +94,11 @@ module awg_top (
     logic [47:0]        mod_ftw;
     logic signed [31:0] mod_dev;
     logic signed [15:0] mod_amc;
+    logic [1:0]         swp_mode;
+    logic               swp_single, swp_trig, swp_running, swp_marker, swp_sync;
+    logic [47:0]        swp_start, swp_stop, ftw_swp;
+    logic [63:0]        swp_step, swp_rstep;
+    logic [31:0]        swp_holde, swp_holds, swp_mark;
 
     logic [8:0] dacph, dacph_pos;
     logic       dacph_locked, clk_dac;
@@ -111,6 +116,12 @@ module awg_top (
         .ampl_o(ampl), .offs_o(offs), .clip_i(clip),
         .mod_type_o(mod_type), .mod_shape_o(mod_shape), .mod_ftw_o(mod_ftw),
         .mod_dev_o(mod_dev), .mod_amc_o(mod_amc),
+        .swp_mode_o(swp_mode), .swp_single_o(swp_single),
+        .swp_start_o(swp_start), .swp_stop_o(swp_stop),
+        .swp_step_o(swp_step), .swp_rstep_o(swp_rstep),
+        .swp_hold_stop_o(swp_holde), .swp_hold_start_o(swp_holds),
+        .swp_mark_o(swp_mark), .swp_trig_o(swp_trig),
+        .swp_running_i(swp_running), .swp_marker_i(swp_marker), .swp_ftw_i(ftw_swp),
         .dacph_o(dacph), .dacph_pos_i(dacph_pos), .dacph_locked_i(dacph_locked)
     );
 
@@ -120,9 +131,20 @@ module awg_top (
         .pos_o(dacph_pos), .locked_o(dacph_locked)
     );
 
+    // свип: подменяет FTW несущей (маркер/sync — на выводы в M3c)
+    sweep_gen u_swp (
+        .clk, .mode_i(swp_mode), .single_i(swp_single),
+        .start_i(swp_start), .stop_i(swp_stop),
+        .step_i(swp_step), .rstep_i(swp_rstep),
+        .hold_stop_i(swp_holde), .hold_start_i(swp_holds),
+        .mark_i(swp_mark), .trig_i(swp_trig), .ftw_i(ftw),
+        .ftw_o(ftw_swp), .running_o(swp_running), .marker_o(swp_marker),
+        .sync_o(swp_sync)
+    );
+
     dds_core u_dds (
         .clk, .enable_i(enable), .phase_rst_i(phase_rst),
-        .ftw_i(ftw), .poff_i(poff), .wave_i(wave), .duty_i(duty),
+        .ftw_i(ftw_swp), .poff_i(poff), .wave_i(wave), .duty_i(duty),
         .blep_i(blep), .inv_i(inv),
         .ampl_i(ampl), .offs_i(offs),
         .mod_type_i(mod_type), .mod_shape_i(mod_shape), .mod_ftw_i(mod_ftw),
