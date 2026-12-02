@@ -1,0 +1,21 @@
+# Автозапуск AWG при загрузке платы: битстрим + веб-интерфейс на :8080.
+#
+#   sudo cp enthru-awg.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now enthru-awg
+#
+# Вернуть другой битстрим (например HPSDR) до перезагрузки:
+#   sudo systemctl stop enthru-awg && sudo fpgautil -b <другой>.bit.bin
+# Отключить автозапуск совсем:  sudo systemctl disable enthru-awg
+[Unit]
+Description=enthru AWG (bitstream + web UI)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/opt/enthru_awg/start.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
