@@ -34,6 +34,12 @@ header h1 b { color: var(--accent); }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
+.card h3 { font-size: 13px; font-weight: 600; margin: 14px 0 6px; }
+.card h2 + h3 { margin-top: 0; }
+.opts { display: grid; gap: 4px; }
+.opts .toggle { margin-top: 6px; align-items: flex-start; }
+.opts .toggle input { margin-top: 1px; flex: none; }
+.opts .toggle span:not(.pill) { flex: 1; min-width: 0; }
 .card h2 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em;
            color: var(--muted); margin: 0 0 10px; }
 .full { grid-column: 1 / -1; }
@@ -117,7 +123,7 @@ section[data-tab] { display: none; }
 body[data-tab="signal"]  section[data-tab="signal"],
 body[data-tab="mod"]     section[data-tab="mod"],
 body[data-tab="sweep"]   section[data-tab="sweep"],
-body[data-tab="service"] section[data-tab="service"],
+body[data-tab="settings"] section[data-tab="settings"],
 body[data-tab="burst"]   section[data-tab="burst"] { display: block; }
 </style>
 </head>
@@ -138,7 +144,7 @@ body[data-tab="burst"]   section[data-tab="burst"] { display: block; }
     <button data-tab="mod">Модуляция<i></i></button>
     <button data-tab="sweep">Свип<i></i></button>
     <button data-tab="burst">Бурст<i></i></button>
-    <button data-tab="service">Сервис</button>
+    <button data-tab="settings">Настройки</button>
   </nav>
   <div class="err" id="err"></div>
 
@@ -146,11 +152,6 @@ body[data-tab="burst"]   section[data-tab="burst"] { display: block; }
     <section data-tab="signal" class="card full">
       <h2>Форма</h2>
       <div class="waves" id="waves"></div>
-      <label class="toggle" id="bl_row">
-        <input type="checkbox" id="bl">
-        <span>Сглаживание фронтов (BLEP) — без двоения фронтов и наложения спектра</span>
-        <span class="pill" id="bl_state"></span>
-      </label>
     </section>
 
     <section data-tab="signal" class="card" id="c_tt">
@@ -198,7 +199,6 @@ body[data-tab="burst"]   section[data-tab="burst"] { display: block; }
 
     <section data-tab="signal" class="card">
       <h2>Уровень</h2>
-      <label class="toggle" style="margin:0 0 4px"><input type="checkbox" id="level_auto"><span>Одним числом: ЦАП + аттенюатор</span></label>
       <div class="row" id="r_level">
         <label for="level">Уровень, dBFS</label>
         <input id="level_r" type="range" min="-100" max="0" step="0.1">
@@ -408,8 +408,24 @@ body[data-tab="burst"]   section[data-tab="burst"] { display: block; }
       </div>
     </section>
 
-    <section data-tab="service" class="card full">
-      <h2>Фаза такта ЦАП</h2>
+    <section data-tab="settings" class="card full">
+      <h2>Режимы</h2>
+      <div class="opts">
+        <label class="toggle">
+          <input type="checkbox" id="level_auto">
+          <span>Уровень одним числом — аттенюатор PE4302 и ЦАП вместе. В карточке «Уровень» вместо амплитуды и аттенюатора будет один ползунок в dBFS</span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="bl">
+          <span>Сглаживание фронтов меандра и пилы (BLEP) — без двоения фронтов и наложения спектра</span>
+          <span class="pill" id="bl_state"></span>
+        </label>
+      </div>
+    </section>
+
+    <section data-tab="settings" class="card full">
+      <h2>Сервис</h2>
+      <h3>Фаза такта ЦАП</h3>
       <div class="row" style="grid-template-columns: 86px 1fr 96px">
         <label for="dacph">Шаг</label>
         <input id="dacph_r" type="range" min="0" max="447" step="1">
@@ -423,7 +439,7 @@ body[data-tab="burst"]   section[data-tab="burst"] { display: block; }
         <button class="btn" id="dacph_p10">+10</button>
         <span class="pill" id="locked">MMCM</span>
       </div>
-      <h2 style="margin-top:18px">Такт PL</h2>
+      <h3>Такт PL</h3>
       <div class="status">
         <button class="btn" id="clockbtn">Замерить такт</button>
         <span class="pill" id="clock">—</span>
@@ -576,10 +592,10 @@ function render(s) {
   $("att_info").textContent = a > 0 && s.atten > 0 ?
     `PE4302: итого ${(20 * Math.log10(a) - s.atten).toFixed(2)} dB от полной шкалы ЦАП` : "PE4302, шаг 0.5 дБ";
   $("duty_row").classList.toggle("hidden", s.wave !== "square" || s.mod === "pwm");
-  const edgy = s.wave === "square" || s.wave === "saw";
-  $("bl_row").classList.toggle("hidden", !edgy);
   $("bl").checked = !!s.bandlimit;
-  $("bl_state").textContent = s.bandlimit_active ? "активно" : (s.bandlimit ? "неактивно: низкая частота" : "выкл");
+  const edgy = s.wave === "square" || s.wave === "saw";
+  $("bl_state").textContent = !s.bandlimit ? "выкл" : !edgy ? "для меандра и пилы" :
+    s.bandlimit_active ? "активно" : "неактивно: низкая частота или свип/ЧМ";
   renderMod(s);
   renderSweep(s);
   renderTT(s);
@@ -844,8 +860,9 @@ async function poll() {
   setTimeout(poll, 1500);
 }
 // ---------- вкладки ----------
-const TABS = ["signal", "mod", "sweep", "burst", "service"];
+const TABS = ["signal", "mod", "sweep", "burst", "settings"];
 function showTab(t) {
+  if (t === "service") t = "settings";      // старая ссылка
   if (!TABS.includes(t)) t = "signal";
   document.body.dataset.tab = t;
   for (const b of $("tabs").children) b.classList.toggle("sel", b.dataset.tab === t);
