@@ -1030,10 +1030,10 @@ $("freq").onchange = () => {
   const v = parseFloat($("freq").value) * +$("funit").value;
   if (!isNaN(v)) push({ freq: v });
 };
-$("funit").onchange = () => render(st);
+$("funit").onchange = () => $("freq").onchange();  // число остаётся, меняется частота
 for (const k of ["tt_center", "tt_spacing"]) {
   $(k).onchange = () => { const v = parseFloat($(k).value) * +$(k + "_u").value; if (!isNaN(v)) push({ [k]: v }); };
-  $(k + "_u").onchange = () => render(st);
+  $(k + "_u").onchange = () => $(k).onchange();
 }
 for (const k of ["tt_balance", "tt_phase"])
   $(k).onchange = () => { const v = parseFloat($(k).value); if (!isNaN(v)) push({ [k]: v }); };
@@ -1058,18 +1058,18 @@ $("clockbtn").onclick = async () => {
 for (const k of ["mod_freq", "fm_dev", "fsk_freq"]) {
   const send = () => { const v = parseFloat($(k).value) * +$(k + "_u").value; if (!isNaN(v)) push({ [k]: v }); };
   $(k).onchange = send;
-  $(k + "_u").onchange = () => render(st);
+  $(k + "_u").onchange = () => $(k).onchange();
 }
 for (const [k, scale] of [["am_depth", 100], ["pm_dev", 1], ["psk_phase", 1], ["pwm_min", 100], ["pwm_max", 100]])
   $(k).onchange = () => { const v = parseFloat($(k).value); if (!isNaN(v)) push({ [k]: v / scale }); };
 for (const k of SWP_KEYS) {
   $(k).onchange = () => { const v = parseFloat($(k).value) * +$(k + "_u").value; if (!isNaN(v)) push({ [k]: v }); };
-  $(k + "_u").onchange = () => render(st);
+  $(k + "_u").onchange = () => $(k).onchange();
 }
 $("bst_cycles").onchange = () => { const v = parseInt($("bst_cycles").value); if (v > 0) push({ bst_cycles: v }); };
 for (const k of ["trig_period", "trig_delay"]) {
   $(k).onchange = () => { const v = parseFloat($(k).value) * +$(k + "_u").value; if (!isNaN(v)) push({ [k]: v }); };
-  $(k + "_u").onchange = () => render(st);
+  $(k + "_u").onchange = () => $(k).onchange();
 }
 $("trig_edge").onchange = () => push({ trig_edge: $("trig_edge").value });
 $("sync_src").onchange = () => push({ sync_src: $("sync_src").value });
