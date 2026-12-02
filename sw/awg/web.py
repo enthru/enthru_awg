@@ -46,6 +46,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from awg import (ARB_DIR, MOD_DEFAULTS, SWEEP_DEFAULTS, TRIG_DEFAULTS, TT_DEFAULTS,  # noqa: E402
                  Awg, AwgError)
 import arbfile  # noqa: E402
+from i18n import tr  # noqa: E402
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 SET_KEYS = (("freq", "wave", "ampl", "offset", "duty", "phase", "bandlimit", "level", "level_auto")
@@ -153,7 +154,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _error(self, msg, code=400):
-        self._json({"error": msg}, code)
+        lang = (self.headers.get("X-Lang") or "ru").lower()[:2]
+        self._json({"error": tr(msg, lang)}, code)
 
     def do_GET(self):
         self.path = urllib.parse.urlsplit(self.path).path

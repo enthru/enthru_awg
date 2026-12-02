@@ -22,12 +22,52 @@ Arb (SigMF, WAV, raw .cu8/.cs8/.cs16/.cf32/.cfile, CSV, NPY — см. arbfile.py
                    [count=..] [periodic=1] [play=1] [mode=loop|single] [freq=Гц|center]
       play — запустить и выбрать форму Arb; freq — несущая I/Q (center — из файла)
   sudo ./awgctl.py arb start [loop|single] | arb stop
+
+Язык: AWG_LANG=ru|en (по умолчанию — из LANG).
 """
 import os
 import sys
 
+DOC_EN = """Command-line control of the AWG.
+
+  sudo ./awgctl.py                         state
+  sudo ./awgctl.py set freq=10e6 wave=sine ampl=0.5
+  sudo ./awgctl.py set mod=fm mod_shape=sine mod_freq=1e3 fm_dev=5e3
+  sudo ./awgctl.py set freq=1e3 mod=pwm pwm_min=0 pwm_max=1 mod_shape=triangle mod_freq=0.5
+  sudo ./awgctl.py set mod=fsk fsk_freq=10.001e6 mod_freq=100 key_src=prbs
+  sudo ./awgctl.py set sweep=log swp_start=100 swp_stop=10e6 swp_time=2
+  sudo ./awgctl.py set sweep=lin swp_single=1 ...; sudo ./awgctl.py trig
+  sudo ./awgctl.py set wave=twotone tt_center=7.1e6 tt_spacing=1e3 ampl=0.9
+  sudo ./awgctl.py set burst=ncyc bst_cycles=5 trig_src=timer trig_period=1e-3 sync_src=burst
+  sudo ./awgctl.py att 10.5                PE4302 attenuator, dB
+  sudo ./awgctl.py set level=-23.7         total level: attenuator + DAC
+  sudo ./awgctl.py on | off | reset | trig | burst | stop | clock
+      (trig — sweep start SWP_TRIG, burst — common trigger, stop — stop burst)
+
+Arb (SigMF, WAV, raw .cu8/.cs8/.cs16/.cf32/.cfile, CSV, NPY — see arbfile.py):
+  sudo ./awgctl.py arb                     state
+  sudo ./awgctl.py arb info FILE [fmt=ci16_le] [rate=2e6]
+  sudo ./awgctl.py arb load FILE [fmt=..] [rate=..] [gain=1] [norm=1] [start=0]
+                   [count=..] [periodic=1] [play=1] [mode=loop|single] [freq=Hz|center]
+      play — start and select the Arb waveform; freq — I/Q carrier (center — from the file)
+  sudo ./awgctl.py arb start [loop|single] | arb stop
+
+Language: AWG_LANG=ru|en (default — from LANG).
+"""
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from awg import Awg, AwgError  # noqa: E402
+from i18n import lang_from_env, tr  # noqa: E402
+
+LANG = lang_from_env()
+
+
+def usage():
+    sys.exit(__doc__ if LANG == "ru" else DOC_EN)
+
+
+def die(msg):
+    sys.exit(tr(msg, LANG))
 
 
 def show(st):
@@ -61,7 +101,7 @@ def show(st):
 
 def show_arb(st):
     if "arb_on" not in st:
-        print("Arb: нет в битстриме")
+        print(tr("Arb: нет в битстриме", LANG))
         return
     src = st.get("arb_src")
     print("%-14s %s" % ("arb_on", st["arb_on"]))
@@ -92,7 +132,7 @@ def arb_cmd(awg, args):
         show_arb(awg.state())
         return
     if sub not in ("info", "load") or len(args) < 2:
-        sys.exit(__doc__)
+        usage()
     path = args[1]
     kv = dict(x.split("=", 1) for x in args[2:])
     on = lambda k, d: kv.get(k, d) not in ("0", "false", "off", "no", False)  # noqa: E731
@@ -109,12 +149,12 @@ def arb_cmd(awg, args):
                              gain=float(kv.get("gain", 1.0)), start=int(kv.get("start", 0)),
                              count=int(kv["count"]) if "count" in kv else None,
                              periodic=on("periodic", True))
-    print("загружено %d отсчётов (%s, %.6g Hz, gain %.4g)" % (info["loaded"], info["fmt"],
-                                                           info["rate"], info["gain_eff"]))
+    print(tr("загружено %d отсчётов (%s, %.6g Hz, gain %.4g)" % (info["loaded"], info["fmt"],
+                                                              info["rate"], info["gain_eff"]), LANG))
     if "freq" in kv:
         f = info["center"] if kv["freq"] == "center" else float(kv["freq"])
         if f is None:
-            sys.exit("в файле нет несущей (center)")
+            die("в файле нет несущей (center)")
         awg.set(freq=f)
     if on("play", False):
         awg.arb_start(kv.get("mode", "loop"))
@@ -160,7 +200,7 @@ def main(argv):
         print("clk %.1f Hz (%+.2f ppm)" % (m["freq"], m["ppm"]))
         return
     elif cmd != "state":
-        sys.exit(__doc__)
+        usage()
     st = awg.state()
     show(st)
     if st["wave"] == "arb":
@@ -171,8 +211,8 @@ if __name__ == "__main__":
     try:
         main(sys.argv[1:])
     except AwgError as e:
-        sys.exit("AWG: %s" % e)
+        sys.exit("AWG: %s" % tr(e, LANG))
     except Exception as e:  # noqa: BLE001 — arbfile и пр.: сообщение вместо трассы
         if type(e).__name__ != "ArbFileError":
             raise
-        sys.exit("Arb: %s" % e)
+        sys.exit("Arb: %s" % tr(e, LANG))

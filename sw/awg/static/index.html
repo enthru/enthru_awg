@@ -153,6 +153,7 @@ body[data-tab="arb"]     section[data-tab="arb"] { display: block; }
     <span class="pill" id="conn">подключение…</span>
     <span class="pill" id="fsinfo"></span>
     <span class="spacer"></span>
+    <button class="pill" id="lang" title="Язык / Language" style="cursor:pointer;background:none">EN</button>
     <div class="out">
       <button class="outbtn" id="out">OUTPUT OFF</button>
     </div>
@@ -545,6 +546,146 @@ body[data-tab="arb"]     section[data-tab="arb"] { display: block; }
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
+// ---------- язык / language ----------
+const LANG = (() => {
+  try { const l = localStorage.getItem("awg_lang"); if (l === "ru" || l === "en") return l; } catch (e) {}
+  return (navigator.language || "").toLowerCase().startsWith("ru") ? "ru" : "en";
+})();
+const LOC = LANG === "en" ? "en-US" : "ru-RU";
+const EN = {
+  // шапка, вкладки
+  "подключение…": "connecting…", "подключено": "connected", "симуляция": "simulation", "нет связи": "no connection",
+  "Сигнал": "Signal", "Модуляция": "Modulation", "Свип": "Sweep", "Бурст": "Burst", "Настройки": "Settings",
+  // формы
+  "Форма": "Waveform", "Синус": "Sine", "Меандр": "Square", "Треуг.": "Triangle", "Пила": "Saw", "Шум": "Noise",
+  "Двухтон": "Two-tone",
+  // двухтон
+  "Центр": "Center", "Единицы": "Units", "центральная частота": "center frequency", "Разнос Δf": "Spacing Δf",
+  "Тон 2 / тон 1, дБ": "Tone 2 / tone 1, dB", "Фаза тона 2, °": "Tone 2 phase, °",
+  "Амплитуда (карточка «Уровень») — пиковая (PEP): при равных тонах каждый тон на 6 дБ ниже.":
+    "Amplitude (Level card) is peak (PEP): with equal tones each tone is 6 dB lower.",
+  "Тон 1 · тон 2": "Tone 1 · tone 2", "Уровень тона 1 · 2": "Tone 1 · 2 level", "Пик (PEP)": "Peak (PEP)",
+  // частота, уровень
+  "Частота": "Frequency", "Фаза, °": "Phase, °", "Сброс фазы": "Reset phase", "Уровень": "Level",
+  "Уровень, dBFS": "Level, dBFS", "Амплитуда, %": "Amplitude, %", "Смещение, %": "Offset, %",
+  "Аттен., дБ": "Atten., dB", "Скважн., %": "Duty, %",
+  "% от полной шкалы ЦАП. Калибровка в вольтах — позже.": "% of DAC full scale. Calibration in volts — later.",
+  "ЦАП {0} dBFS + аттенюатор {1} дБ": "DAC {0} dBFS + attenuator {1} dB",
+  "PE4302: итого {0} dB от полной шкалы ЦАП": "PE4302: total {0} dB re DAC full scale",
+  "PE4302, шаг 0.5 дБ": "PE4302, 0.5 dB step",
+  "Включён свип {0} → {1} — <a href=\"#sweep\">вкладка «Свип»</a>": "Sweep {0} → {1} is on — <a href=\"#sweep\">Sweep tab</a>",
+  // модуляция
+  "Выкл": "Off", "синус": "sine", "меандр": "square", "треугольник": "triangle", "пила ↑": "ramp ↑", "пила ↓": "ramp ↓",
+  "шум": "noise", "Манипуляция": "Keying", "чередование 0/1": "alternating 0/1", "Частота мод.": "Mod. frequency",
+  "Скорость, сим/с": "Rate, sym/s", "Частота изменения": "Sweep rate",
+  "Глубина, %": "Depth, %", "DSB-SC (подавленная несущая)": "DSB-SC (suppressed carrier)", "Девиация": "Deviation",
+  "Девиация, °": "Deviation, °", "Частота «1»": "Frequency “1”", "Фаза «1», °": "Phase “1”, °",
+  "Скважность от, %": "Duty from, %", "до, %": "to, %",
+  "Пик огибающей = заданная амплитуда: несущая 1/(1+m), при m > 100 % — перемодуляция.":
+    "Envelope peak = set amplitude: carrier 1/(1+m); m > 100 % is overmodulation.",
+  "Фазонепрерывная ЧМ: девиация прибавляется к частоте несущей.": "Phase-continuous FM: deviation adds to the carrier frequency.",
+  "Девиация до ±180°.": "Deviation up to ±180°.",
+  "Частота «0» — частота несущей. Скорость — символов в секунду.": "Frequency “0” is the carrier frequency. Rate is symbols per second.",
+  "Фаза «0» — фаза несущей; 180° — BPSK. Скорость — символов в секунду.": "Phase “0” is the carrier phase; 180° is BPSK. Rate is symbols per second.",
+  "Частота ШИМ — частота несущей. Скважность ходит между «от» и «до» с частотой изменения: треугольник — плавно туда и обратно, пила — в одну сторону и сброс, меандр — скачками.":
+    "PWM frequency is the carrier frequency. Duty moves between “from” and “to” at the sweep rate: triangle — smoothly back and forth, ramp — one way and reset, square — in steps.",
+  "Недоступно в режиме двухтона.": "Not available in two-tone mode.",
+  "ШИМ действует только на меандр.": "PWM applies to the square wave only.",
+  // свип
+  "Линейный": "Linear", "Логарифм.": "Log", "Старт": "Start", "Стоп": "Stop", "Маркер": "Marker",
+  "Время прохода": "Sweep time", "Возврат (0 — скачок)": "Return (0 — jump)", "Стоянка на стопе": "Hold at stop",
+  "Стоянка на старте": "Hold at start", "Одиночный (по запуску)": "Single (on trigger)", "Пуск": "Run",
+  "Перезапуск": "Restart", "идёт · {0}": "running · {0}", "ждёт запуска": "waiting for trigger",
+  "Частота несущей во время свипа не действует. Изменение параметров перезапускает свип.":
+    "The carrier frequency is ignored while sweeping. Changing parameters restarts the sweep.",
+  " Мин. время прохода для этого диапазона: {0}.": " Min. sweep time for this range: {0}.",
+  " Маркер: 1 от начала прохода до частоты маркера (выход — в M3c).": " Marker: 1 from sweep start to the marker frequency.",
+  // бурст, триггер, sync
+  "N периодов": "N cycles", "Бесконечно": "Infinite", "По уровню входа": "Gated by input",
+  "Ручной": "Manual", "Таймер": "Timer", "Внешний": "External",
+  "Периодов в пачке": "Cycles per burst", "Запуск": "Trigger", "Стоп пачки": "Stop burst",
+  "пачка идёт": "burst running", "пауза": "idle",
+  "Пачка начинается с фазы, заданной на вкладке «Сигнал», и кончается на целом периоде. Вне пачки на выходе — смещение.":
+    "A burst starts at the phase set on the Signal tab and ends on a whole cycle. Outside bursts the output is the offset.",
+  " Пачка идёт, пока вход J6.5 активен (полярность — в «Триггер»).": " The burst runs while input J6.5 is active (polarity — in Trigger).",
+  "Триггер": "Trigger", "Вход J6.5": "Input J6.5", "фронт ↑ / активная 1": "rising ↑ / active high",
+  "спад ↓ / активный 0": "falling ↓ / active low", "Период": "Period", "Задержка": "Delay",
+  "Триггер запускает пачку бурста и одиночный свип. Кнопка «Запуск» работает при любом источнике. Вход: только 0…3.3 В, лучше через резистор 100–330 Ом.":
+    "The trigger starts a burst and a single sweep. The Trigger button works with any source. Input: 0…3.3 V only, preferably through a 100–330 Ω resistor.",
+  "запусков: {0} · вход J6.5: {1}": "triggers: {0} · input J6.5: {1}",
+  "Выход sync · J6.15": "Sync output · J6.15", "выкл (0)": "off (0)", "меандр несущей": "carrier square",
+  "пачка бурста": "burst gate", "триггер (1 мкс)": "trigger (1 µs)", "маркер свипа": "sweep marker",
+  "начало прохода свипа (1 мкс)": "sweep start (1 µs)", "начало прохода Arb (1 мкс)": "Arb pass start (1 µs)",
+  "идёт проход Arb": "Arb pass active", "Инверсия": "Invert",
+  "3.3 В LVCMOS. Меандр несущей и пачка выровнены по выходу ЦАП (±1 такт).":
+    "3.3 V LVCMOS. Carrier square and burst gate are aligned to the DAC output (±1 clock).",
+  // Arb/IQ
+  "Файлы форм": "Waveform files", "Загрузить на плату": "Upload to board",
+  "SigMF (.sigmf-meta + .sigmf-data или архив .sigmf), WAV (1 канал — вещественный, 2 — I/Q, блок auxi — несущая), raw .cu8 .cs8 .cs16 .cf32 .cfile (частоту отсчётов — указать), CSV/TXT (1 или 2 столбца, «# rate=…»), NPY. Комплексная форма переносится на несущую (частота на вкладке «Сигнал»): y = I·cos − Q·sin.":
+    "SigMF (.sigmf-meta + .sigmf-data or a .sigmf archive), WAV (1 channel — real, 2 — I/Q, auxi chunk — center frequency), raw .cu8 .cs8 .cs16 .cf32 .cfile (set the sample rate), CSV/TXT (1 or 2 columns, “# rate=…”), NPY. A complex waveform is upconverted to the carrier (frequency on the Signal tab): y = I·cos − Q·sin.",
+  "Формат": "Format", "авто (по файлу)": "auto (from file)", "Частота отсчётов": "Sample rate", "из файла": "from file",
+  "Начало, отсчёт": "Start, sample", "Отсчётов": "Samples", "все": "all",
+  "Нормировать: пик → 95 % шкалы": "Normalize: peak → 95 % of full scale", "Усиление, дБ": "Gain, dB", "Режим": "Mode",
+  "Загрузить и играть": "Load and play", "Только загрузить": "Load only", "Воспроизведение": "Playback",
+  "Несущая из файла": "Carrier from file", "Несущая из файла: {0}": "Carrier from file: {0}",
+  "По кругу — без пауз; «по триггеру» — один проход на каждый запуск (источник — вкладка «Бурст» → «Триггер»), между проходами — смещение. Sync J6.15: «начало прохода Arb». Уровень, аттенюатор, AM — как у остальных форм; для I/Q — ещё свип, FM, PM несущей.":
+    "Loop plays without gaps; “on trigger” plays one pass per trigger (source — Burst tab → Trigger), the output is the offset between passes. Sync J6.15: “Arb pass start”. Level, attenuator and AM work as for other waveforms; for I/Q also carrier sweep, FM and PM.",
+  "По кругу": "Loop", "По триггеру": "On trigger", "по кругу": "loop", "по триггеру": "on trigger",
+  "файлов нет — загрузите": "no files — upload some", "Удалить": "Delete", "чтение…": "reading…",
+  "выберите файл": "select a file", "выберите файл(ы)": "select file(s)", "загрузка {0} не удалась": "upload of {0} failed",
+  "Тип": "Type", "I/Q (комплексный)": "I/Q (complex)", "вещественный": "real", "{0} из {1}": "{0} of {1}",
+  "Частота отсч.": "Sample rate", "не задана!": "not set!", "Длительность": "Duration", "Несущая в файле": "File center freq.",
+  "Усиление": "Gain", "Буфер": "Buffer", "помещается": "fits", "НЕ помещается — уменьшите «Отсчётов»": "does NOT fit — reduce Samples",
+  "Огибающая — выборочно (файл большой). ": "Envelope is sampled (large file). ",
+  "Спектр — первые 4M отсчётов, 0 дБ = полная шкала.": "Spectrum of the first 4M samples, 0 dB = full scale.",
+  " Частота отсчётов выше fs — не воспроизвести.": " Sample rate is above fs — cannot be played.",
+  "загрузка в буфер…": "loading buffer…", "Файл": "File", "— (массив из API или пусто)": "— (array from API or empty)",
+  "I/Q → несущая {0}": "I/Q → carrier {0}", " (без пересчёта)": " (no resampling)", "Длина": "Length",
+  "Форма Arb": "Arb waveform", "выбрана": "selected", "не выбрана (вкладка «Сигнал»)": "not selected (Signal tab)",
+  "стоп": "stopped", "играет": "playing", "ждёт триггер": "waiting for trigger", "готов": "ready", "заполнение…": "filling…",
+  " отсч.": " samples", "относительно несущей": "relative to carrier", "буфер Arb пуст — вкладка «Arb/IQ»": "Arb buffer is empty — Arb/IQ tab",
+  // превью, настройки
+  "Превью": "Preview", "Сбросить": "Clear", "Режимы": "Modes",
+  "Уровень одним числом — аттенюатор PE4302 и ЦАП вместе. В карточке «Уровень» вместо амплитуды и аттенюатора будет один ползунок в dBFS":
+    "Level as one number — PE4302 attenuator and DAC together. The Level card shows one dBFS slider instead of amplitude and attenuator",
+  "Сглаживание фронтов меандра и пилы (BLEP) — без двоения фронтов и наложения спектра":
+    "Band-limited square and saw edges (BLEP) — no edge jitter or aliasing",
+  "выкл": "off", "для меандра и пилы": "for square and saw", "активно": "active",
+  "неактивно: низкая частота или свип/ЧМ": "inactive: low frequency or sweep/FM",
+  "Сервис": "Service", "Фаза такта ЦАП": "DAC clock phase", "Шаг": "Step", "Такт PL": "PL clock",
+  "Замерить такт": "Measure clock", "замер…": "measuring…", "ошибка": "error",
+  "{0} пс · {1}° · текущее {2}": "{0} ps · {1}° · current {2}",
+  // единицы
+  " с": " s", " мс": " ms", " мкс": " µs", " дБ": " dB", " ГБ": " GB", " МБ": " MB", " КБ": " KB", " Б": " B",
+  "Язык / Language": "Language / Язык",
+};
+function t(s, ...a) {
+  const r = LANG === "en" && EN[s] !== undefined ? EN[s] : s;
+  return a.length ? r.replace(/\{(\d)\}/g, (_, i) => a[+i]) : r;
+}
+const tx = t;   // там, где имя t занято локальной переменной
+function translateDom() {
+  document.documentElement.lang = LANG;
+  const lb = document.getElementById("lang");
+  lb.textContent = LANG === "en" ? "RU" : "EN";
+  lb.onclick = () => { try { localStorage.setItem("awg_lang", LANG === "en" ? "ru" : "en"); } catch (e) {} location.reload(); };
+  if (LANG !== "en") return;
+  const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (w.nextNode()) nodes.push(w.currentNode);
+  for (const n of nodes) {
+    if (n.parentNode.closest("script, style")) continue;
+    const k = n.nodeValue.split(/\s+/).join(" ").trim();
+    if (k && EN[k] !== undefined) n.nodeValue = n.nodeValue.replace(/\S[\s\S]*\S|\S/, EN[k]);
+  }
+  for (const el of document.querySelectorAll("[placeholder], [title], [aria-label]"))
+    for (const at of ["placeholder", "title", "aria-label"]) {
+      const v = el.getAttribute(at);
+      if (v && EN[v] !== undefined) el.setAttribute(at, EN[v]);
+    }
+}
+translateDom();
+
 const WAVES = [
   ["sine", "Синус", "M1 9 C6 -3, 12 -3, 18 9 S30 21, 35 9"],
   ["square", "Меандр", "M1 15 H9 V3 H18 V15 H27 V3 H35"],
@@ -578,8 +719,8 @@ let timer = null;
 
 // ---------- API ----------
 async function api(path, body) {
-  const opt = body === undefined ? {} :
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const opt = body === undefined ? { headers: { "X-Lang": LANG } } :
+    { method: "POST", headers: { "Content-Type": "application/json", "X-Lang": LANG }, body: JSON.stringify(body) };
   const r = await fetch(path, opt);
   const j = await r.json();
   if (!r.ok) throw new Error(j.error || r.statusText);
@@ -605,26 +746,26 @@ function buildWaves() {
   for (const [id, name, path] of WAVES) {
     const b = document.createElement("button");
     b.dataset.wave = id;
-    b.innerHTML = `<svg viewBox="0 0 36 18"><path d="${path}"/></svg>${name}`;
+    b.innerHTML = `<svg viewBox="0 0 36 18"><path d="${path}"/></svg>${t(name)}`;
     b.onclick = () => push({ wave: id });
     $("waves").appendChild(b);
   }
   for (const [id, name] of MODS) {
     const b = document.createElement("button");
-    b.dataset.mod = id; b.textContent = name;
+    b.dataset.mod = id; b.textContent = t(name);
     b.onclick = () => push(id === "pwm" && st.mod !== "pwm" ? { mod: id, mod_shape: "triangle" } : { mod: id });
     $("mods").appendChild(b);
   }
   for (const [id, name] of SWEEPS) {
     const b = document.createElement("button");
-    b.dataset.sweep = id; b.textContent = name;
+    b.dataset.sweep = id; b.textContent = t(name);
     b.onclick = () => push({ sweep: id });
     $("sweeps").appendChild(b);
   }
   for (const [list, box, key] of [[BURSTS, "bursts", "burst"], [TSRCS, "tsrcs", "trig_src"]])
     for (const [id, name] of list) {
       const b = document.createElement("button");
-      b.dataset.v = id; b.textContent = name;
+      b.dataset.v = id; b.textContent = t(name);
       b.onclick = () => push({ [key]: id });
       $(box).appendChild(b);
     }
@@ -657,7 +798,7 @@ function setIfIdle(el, v) { if (document.activeElement !== el) el.value = v; }
 
 function render(s) {
   st = s;
-  $("conn").textContent = s.sim ? "симуляция" : "подключено";
+  $("conn").textContent = s.sim ? t("симуляция") : t("подключено");
   $("conn").classList.remove("bad");
   $("fsinfo").textContent = `fs ${(s.fs / 1e6).toFixed(2)} MHz · v${s.version}`;
   const out = $("out");
@@ -683,14 +824,14 @@ function render(s) {
   const lv = +s.level.toFixed(2);
   setIfIdle($("level"), lv); setIfIdle($("level_r"), lv);
   $("level_info").textContent = a > 0 ?
-    `ЦАП ${(20 * Math.log10(a)).toFixed(2)} dBFS + аттенюатор ${s.atten.toFixed(1)} дБ` : "";
+    t("ЦАП {0} dBFS + аттенюатор {1} дБ", (20 * Math.log10(a)).toFixed(2), s.atten.toFixed(1)) : "";
   $("att_info").textContent = a > 0 && s.atten > 0 ?
-    `PE4302: итого ${(20 * Math.log10(a) - s.atten).toFixed(2)} dB от полной шкалы ЦАП` : "PE4302, шаг 0.5 дБ";
+    t("PE4302: итого {0} dB от полной шкалы ЦАП", (20 * Math.log10(a) - s.atten).toFixed(2)) : t("PE4302, шаг 0.5 дБ");
   $("duty_row").classList.toggle("hidden", s.wave !== "square" || s.mod === "pwm");
   $("bl").checked = !!s.bandlimit;
   const edgy = s.wave === "square" || s.wave === "saw";
-  $("bl_state").textContent = !s.bandlimit ? "выкл" : !edgy ? "для меандра и пилы" :
-    s.bandlimit_active ? "активно" : "неактивно: низкая частота или свип/ЧМ";
+  $("bl_state").textContent = !s.bandlimit ? t("выкл") : !edgy ? t("для меандра и пилы") :
+    s.bandlimit_active ? t("активно") : t("неактивно: низкая частота или свип/ЧМ");
   renderMod(s);
   renderSweep(s);
   renderTT(s);
@@ -706,7 +847,7 @@ function render(s) {
     setIfIdle($("dacph"), s.dac_phase); setIfIdle($("dacph_r"), s.dac_phase);
     const ps = s.dac_phase * s.dac_phase_step_ps;
     $("dacph_info").textContent =
-      `${ps.toFixed(0)} пс · ${(s.dac_phase / s.dac_phase_steps * 360).toFixed(1)}° · текущее ${s.dac_phase_pos}`;
+      t("{0} пс · {1}° · текущее {2}", ps.toFixed(0), (s.dac_phase / s.dac_phase_steps * 360).toFixed(1), s.dac_phase_pos);
     $("locked").textContent = s.dac_locked ? "MMCM locked" : "MMCM NOT LOCKED";
     $("locked").classList.toggle("bad", !s.dac_locked);
   }
@@ -721,7 +862,7 @@ function renderMod(s) {
   $("mparams").classList.toggle("hidden", !on);
   $("r_shape").classList.toggle("hidden", keyed);
   $("r_key").classList.toggle("hidden", !keyed);
-  $("l_mod_freq").textContent = keyed ? "Скорость, сим/с" : s.mod === "pwm" ? "Частота изменения" : "Частота мод.";
+  $("l_mod_freq").textContent = keyed ? t("Скорость, сим/с") : s.mod === "pwm" ? t("Частота изменения") : t("Частота мод.");
   for (const rows of Object.values(MOD_ROWS))
     for (const r of rows) $(r).classList.add("hidden");
   for (const r of MOD_ROWS[s.mod] || []) $(r).classList.remove("hidden");
@@ -738,8 +879,8 @@ function renderMod(s) {
   setIfIdle($("pwm_max"), +(s.pwm_max * 100).toFixed(2));
   const tt = s.wave === "twotone";
   for (const b of $("mods").children) b.disabled = tt && b.dataset.mod !== "off";
-  let note = tt ? "Недоступно в режиме двухтона." : MOD_NOTES[s.mod] || "";
-  if (s.mod === "pwm" && s.wave !== "square") note = "ШИМ действует только на меандр.";
+  let note = tt ? t("Недоступно в режиме двухтона.") : t(MOD_NOTES[s.mod] || "");
+  if (s.mod === "pwm" && s.wave !== "square") note = t("ШИМ действует только на меандр.");
   $("mnote").textContent = note;
 }
 
@@ -752,21 +893,21 @@ function renderSweep(s) {
   for (const id of ["sparams", "srow"]) $(id).classList.toggle("hidden", !on);
   for (const k of SWP_KEYS) setIfIdle($(k), +(s[k] / +$(k + "_u").value).toPrecision(9));
   $("swp_single").checked = !!s.swp_single;
-  $("swp_trig").textContent = s.swp_single ? "Пуск" : "Перезапуск";
+  $("swp_trig").textContent = s.swp_single ? t("Пуск") : t("Перезапуск");
   $("swp_stat").textContent = !on ? "—" :
-    s.swp_running ? `идёт · ${fmtFreq(s.swp_freq)}` : "ждёт запуска";
+    s.swp_running ? t("идёт · {0}", fmtFreq(s.swp_freq)) : t("ждёт запуска");
   let note = "";
   if (on) {
-    note = "Частота несущей во время свипа не действует. Изменение параметров перезапускает свип.";
+    note = t("Частота несущей во время свипа не действует. Изменение параметров перезапускает свип.");
     if (s.swp_time_min > 0)
-      note += ` Мин. время прохода для этого диапазона: ${fmtTime(s.swp_time_min)}.`;
-    if (s.swp_marker > 0) note += " Маркер: 1 от начала прохода до частоты маркера (выход — в M3c).";
+      note += t(" Мин. время прохода для этого диапазона: {0}.", fmtTime(s.swp_time_min));
+    if (s.swp_marker > 0) note += t(" Маркер: 1 от начала прохода до частоты маркера (выход — в M3c).");
   }
-  if (s.wave === "twotone") note = "Недоступно в режиме двухтона.";
+  if (s.wave === "twotone") note = t("Недоступно в режиме двухтона.");
   $("snote").textContent = note;
   $("freq").disabled = on;
   for (const b of $("quick").children) b.disabled = on;
-  $("fnote").innerHTML = on ? `Включён свип ${fmtFreq(s.swp_start)} → ${fmtFreq(s.swp_stop)} — <a href="#sweep">вкладка «Свип»</a>` : "";
+  $("fnote").innerHTML = on ? t("Включён свип {0} → {1} — <a href=\"#sweep\">вкладка «Свип»</a>", fmtFreq(s.swp_start), fmtFreq(s.swp_stop)) : "";
 }
 function renderBurst(s) {
   for (const b of $("bursts").children) b.classList.toggle("sel", b.dataset.v === s.burst);
@@ -777,16 +918,15 @@ function renderBurst(s) {
   $("b_trig").classList.toggle("hidden", s.burst === "gated");
   $("b_stop").classList.toggle("hidden", s.burst === "ncyc" || s.burst === "gated");
   setIfIdle($("bst_cycles"), s.bst_cycles);
-  $("b_stat").textContent = s.bst_running ? "пачка идёт" : "пауза";
+  $("b_stat").textContent = s.bst_running ? t("пачка идёт") : t("пауза");
   $("bnote").textContent = !on ? "" :
-    "Пачка начинается с фазы, заданной на вкладке «Сигнал», и кончается на целом периоде. " +
-    "Вне пачки на выходе — смещение." +
-    (s.burst === "gated" ? " Пачка идёт, пока вход J6.5 активен (полярность — в «Триггер»)." : "");
+    t("Пачка начинается с фазы, заданной на вкладке «Сигнал», и кончается на целом периоде. Вне пачки на выходе — смещение.") +
+    (s.burst === "gated" ? t(" Пачка идёт, пока вход J6.5 активен (полярность — в «Триггер»).") : "");
   $("r_tedge").classList.toggle("hidden", s.trig_src !== "ext" && s.burst !== "gated");
   $("r_tper").classList.toggle("hidden", s.trig_src !== "timer");
   for (const k of ["trig_period", "trig_delay"])
     setIfIdle($(k), +(s[k] / +$(k + "_u").value).toPrecision(9));
-  $("t_stat").textContent = `запусков: ${s.trig_count} · вход J6.5: ${s.trig_ext_level ? 1 : 0}`;
+  $("t_stat").textContent = t("запусков: {0} · вход J6.5: {1}", s.trig_count, s.trig_ext_level ? 1 : 0);
   setIfIdle($("trig_edge"), s.trig_edge);
   setIfIdle($("sync_src"), s.sync_src);
   $("sync_inv").checked = !!s.sync_inv;
@@ -802,18 +942,18 @@ function renderTT(s) {
   setIfIdle($("tt_phase"), +s.tt_phase.toFixed(1));
   const F = (f) => fmtFreq(Math.round(f * 1000) / 1000), D = (x) => x.toFixed(2) + " dBFS";
   const rows = [
-    ["Тон 1 · тон 2", `${F(s.tt_f1)} · ${F(s.tt_f2)}`],
+    [t("Тон 1 · тон 2"), `${F(s.tt_f1)} · ${F(s.tt_f2)}`],
     ["IMD3 (2f₁−f₂ · 2f₂−f₁)", `${F(s.tt_imd3[0])} · ${F(s.tt_imd3[1])}`],
     ["IMD5 (3f₁−2f₂ · 3f₂−2f₁)", `${F(s.tt_imd5[0])} · ${F(s.tt_imd5[1])}`],
-    ["Уровень тона 1 · 2", `${D(s.tt_level1)} · ${D(s.tt_level2)}`],
-    ["Пик (PEP)", D(s.tt_pep)],
+    [t("Уровень тона 1 · 2"), `${D(s.tt_level1)} · ${D(s.tt_level2)}`],
+    [t("Пик (PEP)"), D(s.tt_pep)],
   ];
   $("ttinfo").innerHTML = rows.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join("");
 }
 function fmtTime(t) {
-  if (t >= 1) return +t.toPrecision(4) + " с";
-  if (t >= 1e-3) return +(t * 1e3).toPrecision(4) + " мс";
-  return +(t * 1e6).toPrecision(4) + " мкс";
+  if (t >= 1) return +t.toPrecision(4) + tx(" с");
+  if (t >= 1e-3) return +(t * 1e3).toPrecision(4) + tx(" мс");
+  return +(t * 1e6).toPrecision(4) + tx(" мкс");
 }
 
 // ---------- превью ----------
@@ -909,11 +1049,11 @@ bindPair("ampl", 100); bindPair("offset", 100); bindPair("duty", 100); bindPair(
 $("preset").onclick = async () => { try { render(await api("/api/phase_reset", {})); } catch (e) { setErr(e.message); } };
 $("clip").onclick = async () => { try { render(await api("/api/clear_clip", {})); } catch (e) { setErr(e.message); } };
 $("clockbtn").onclick = async () => {
-  $("clock").textContent = "замер…";
+  $("clock").textContent = t("замер…");
   try {
     const m = await api("/api/clock");
     $("clock").textContent = `${(m.freq / 1e6).toFixed(6)} MHz · ${m.ppm >= 0 ? "+" : ""}${m.ppm.toFixed(1)} ppm`;
-  } catch (e) { $("clock").textContent = "ошибка"; setErr(e.message); }
+  } catch (e) { $("clock").textContent = t("ошибка"); setErr(e.message); }
 };
 for (const k of ["mod_freq", "fm_dev", "fsk_freq"]) {
   const send = () => { const v = parseFloat($(k).value) * +$(k + "_u").value; if (!isNaN(v)) push({ [k]: v }); };
@@ -953,7 +1093,7 @@ for (const [id, d] of [["dacph_m", -1], ["dacph_p", 1], ["dacph_m10", -10], ["da
 async function poll() {
   if (!Object.keys(pending).length) {
     try { render(await api("/api/state")); }
-    catch (e) { $("conn").textContent = "нет связи"; $("conn").classList.add("bad"); }
+    catch (e) { $("conn").textContent = t("нет связи"); $("conn").classList.add("bad"); }
   }
   setTimeout(poll, 1500);
 }
@@ -962,8 +1102,8 @@ const A = { files: [], sel: null, pv: null, cur: null, curKey: null, mode: null,
             fmtsDone: false, init: false, busy: false, delArm: null, ptimer: null };
 const IQ_COLOR = "#38bdf8";
 function fmtSize(b) {
-  return b >= 1 << 30 ? (b / (1 << 30)).toFixed(2) + " ГБ" : b >= 1 << 20 ? (b / (1 << 20)).toFixed(1) + " МБ" :
-         b >= 1024 ? (b / 1024).toFixed(0) + " КБ" : b + " Б";
+  return b >= 1 << 30 ? (b / (1 << 30)).toFixed(2) + t(" ГБ") : b >= 1 << 20 ? (b / (1 << 20)).toFixed(1) + t(" МБ") :
+         b >= 1024 ? (b / 1024).toFixed(0) + t(" КБ") : b + t(" Б");
 }
 function fmtDur(t) {
   if (t == null) return "—";
@@ -1000,21 +1140,21 @@ async function arbFiles() {
         arbProbe();
       }
     }
-    A.init = true;
+    if (st) A.init = true;              // без состояния — повторим из renderArb
     renderFiles();
   } catch (e) { setErr(e.message); }
 }
 function renderFiles() {
   const t = $("a_files"); t.innerHTML = "";
   const cur = st && st.arb_src ? base(st.arb_src.path) : null;
-  if (!A.files.length) { t.innerHTML = '<tr class="empty"><td>файлов нет — загрузите</td></tr>'; return; }
+  if (!A.files.length) { t.innerHTML = '<tr class="empty"><td>' + tx("файлов нет — загрузите") + '</td></tr>'; return; }
   for (const f of A.files) {
     const tr = document.createElement("tr");
     tr.classList.toggle("sel", f.name === A.sel);
     tr.classList.toggle("cur", f.name === cur);
-    tr.innerHTML = `<td></td><td class="num">${fmtSize(f.size)}</td><td class="x" title="Удалить">${A.delArm === f.name ? "?" : "×"}</td>`;
+    tr.innerHTML = `<td></td><td class="num">${fmtSize(f.size)}</td><td class="x" title="${tx("Удалить")}">${A.delArm === f.name ? "?" : "×"}</td>`;
     tr.firstChild.textContent = f.name;
-    tr.onclick = () => { A.sel = f.name; $("a_count").value = ""; $("a_start").value = ""; renderFiles(); arbProbe(); };
+    tr.onclick = () => { if (A.sel !== f.name) arbSelect(f.name); renderFiles(); arbProbe(); };
     tr.lastChild.onclick = async (ev) => {
       ev.stopPropagation();
       if (A.delArm !== f.name) { A.delArm = f.name; renderFiles(); return; }
@@ -1026,11 +1166,16 @@ function renderFiles() {
     t.appendChild(tr);
   }
 }
+// новый файл — параметры по умолчанию (формат и частота — из файла)
+function arbSelect(name) {
+  A.sel = name;
+  for (const id of ["a_fmt", "a_rate", "a_start", "a_count"]) $(id).value = "";
+}
 function arbProbeSoon() { clearTimeout(A.ptimer); A.ptimer = setTimeout(arbProbe, 350); }
 async function arbProbe() {
   renderArbSel();
   if (!A.sel) return;
-  $("a_pvnote").textContent = "чтение…";
+  $("a_pvnote").textContent = t("чтение…");
   try { A.pv = await api("/api/arb/probe", arbParams()); setErr(""); }
   catch (e) { A.pv = null; $("a_pvnote").textContent = ""; setErr(e.message); }
   renderArbSel();
@@ -1045,24 +1190,24 @@ function kv(box, items) {
   }
 }
 function renderArbSel() {
-  $("a_name").textContent = A.sel ? "· " + A.sel : "· выберите файл";
+  $("a_name").textContent = A.sel ? "· " + A.sel : "· " + t("выберите файл");
   $("a_play").disabled = $("a_load").disabled = !A.sel || A.busy;
   const i = A.pv && A.pv.info;
   if (!i) { kv("a_info", []); drawArbPv(); return; }
-  kv("a_info", [["Формат", i.fmt], ["Тип", i.iq ? "I/Q (комплексный)" : "вещественный"],
-                ["Отсчётов", `${i.count.toLocaleString("ru")} из ${i.samples.toLocaleString("ru")}`],
-                ["Частота отсч.", i.rate ? fmtFreq(i.rate) : "не задана!"],
-                ["Длительность", i.rate ? fmtDur(i.count / i.rate) : "—"],
-                ["Несущая в файле", i.center ? fmtFreq(i.center) : "—"],
-                ["Усиление", (20 * Math.log10(i.gain_eff)).toFixed(1) + " дБ"],
-                ["Буфер", i.fits ? "помещается" : "НЕ помещается — уменьшите «Отсчётов»"]]);
-  $("a_pvnote").textContent = (A.pv.preview && A.pv.preview.sampled ? "Огибающая — выборочно (файл большой). " : "") +
-    "Спектр — первые 4M отсчётов, 0 дБ = полная шкала." + (i.rate && i.rate > st.fs ? " Частота отсчётов выше fs — не воспроизвести." : "");
+  kv("a_info", [[t("Формат"), i.fmt], [t("Тип"), i.iq ? t("I/Q (комплексный)") : t("вещественный")],
+                [t("Отсчётов"), t("{0} из {1}", i.count.toLocaleString(LOC), i.samples.toLocaleString(LOC))],
+                [t("Частота отсч."), i.rate ? fmtFreq(i.rate) : t("не задана!")],
+                [t("Длительность"), i.rate ? fmtDur(i.count / i.rate) : "—"],
+                [t("Несущая в файле"), i.center ? fmtFreq(i.center) : "—"],
+                [t("Усиление"), (20 * Math.log10(i.gain_eff)).toFixed(1) + t(" дБ")],
+                [t("Буфер"), i.fits ? t("помещается") : t("НЕ помещается — уменьшите «Отсчётов»")]]);
+  $("a_pvnote").textContent = (A.pv.preview && A.pv.preview.sampled ? t("Огибающая — выборочно (файл большой). ") : "") +
+    t("Спектр — первые 4M отсчётов, 0 дБ = полная шкала.") + (i.rate && i.rate > st.fs ? t(" Частота отсчётов выше fs — не воспроизвести.") : "");
   drawArbPv();
 }
 async function arbLoad(play) {
   A.busy = true; renderArbSel();
-  $("a_stat").textContent = "загрузка в буфер…";
+  $("a_stat").textContent = t("загрузка в буфер…");
   try {
     const r = await api("/api/arb/load", Object.assign(arbParams(), { play, mode: A.mode || "loop" }));
     render(r); setErr("");
@@ -1082,19 +1227,19 @@ function renderArb(s) {
   if (!A.mode) A.mode = s.arb_mode;
   for (const b of $("a_modes").children) b.classList.toggle("sel", b.dataset.v === A.mode);
   const src = s.arb_src, inf = src && src.info;
-  kv("a_buf", [["Файл", src ? base(src.path) : "— (массив из API или пусто)"],
-               ["Тип", s.arb_iq ? "I/Q → несущая " + fmtFreq(s.freq) : "вещественный"],
-               ["Частота отсч.", fmtFreq(s.arb_rate) + (Math.abs(s.arb_rate - s.fs) < 1 ? " (без пересчёта)" : "")],
-               ["Длина", s.arb_len.toLocaleString("ru") + " · " + fmtDur(s.arb_duration)],
-               ["Режим", s.arb_mode === "single" ? "по триггеру" : "по кругу"],
-               ["Форма Arb", s.wave === "arb" ? "выбрана" : "не выбрана (вкладка «Сигнал»)"]]);
-  $("a_stat").textContent = A.busy ? "загрузка в буфер…" : !s.arb_on ? "стоп" : s.arb_underrun ? "UNDERRUN" :
-    s.arb_playing ? "играет" : s.arb_ready ? (s.arb_mode === "single" ? "ждёт триггер" : "готов") : "заполнение…";
+  kv("a_buf", [[t("Файл"), src ? base(src.path) : t("— (массив из API или пусто)")],
+               [t("Тип"), s.arb_iq ? t("I/Q → несущая {0}", fmtFreq(s.freq)) : t("вещественный")],
+               [t("Частота отсч."), fmtFreq(s.arb_rate) + (Math.abs(s.arb_rate - s.fs) < 1 ? t(" (без пересчёта)") : "")],
+               [t("Длина"), s.arb_len.toLocaleString(LOC) + " · " + fmtDur(s.arb_duration)],
+               [t("Режим"), s.arb_mode === "single" ? t("по триггеру") : t("по кругу")],
+               [t("Форма Arb"), s.wave === "arb" ? t("выбрана") : t("не выбрана (вкладка «Сигнал»)")]]);
+  $("a_stat").textContent = A.busy ? t("загрузка в буфер…") : !s.arb_on ? t("стоп") : s.arb_underrun ? "UNDERRUN" :
+    s.arb_playing ? t("играет") : s.arb_ready ? (s.arb_mode === "single" ? t("ждёт триггер") : t("готов")) : t("заполнение…");
   $("a_stat").classList.toggle("bad", !!s.arb_underrun);
   const c = inf && inf.center;
   $("a_center").classList.toggle("hidden", !(s.arb_iq && c && c <= s.fs / 2));
-  if (c) $("a_center").textContent = "Несущая из файла: " + fmtFreq(c);
-  if (document.body.dataset.tab === "arb" && !A.files.length && !A.init) arbFiles();
+  if (c) $("a_center").textContent = t("Несущая из файла: {0}", fmtFreq(c));
+  if (document.body.dataset.tab === "arb" && !A.init) arbFiles();
   arbPreviewCur(s);
 }
 function prepCanvas(id) {
@@ -1128,7 +1273,7 @@ function drawArbPv() {
   if (!e || !f) return;
   for (const [g, W, H, css] of [e, f]) {
     g.fillStyle = css.getPropertyValue("--muted"); g.font = "12px system-ui";
-    if (!res || !res.preview || !res.preview.n) { g.fillText(A.sel ? "" : "выберите файл", 10, 20); }
+    if (!res || !res.preview || !res.preview.n) { g.fillText(A.sel ? "" : t("выберите файл"), 10, 20); }
   }
   if (!res || !res.preview || !res.preview.n) return;
   const pv = res.preview, info = res.info || {};
@@ -1145,7 +1290,7 @@ function drawArbPv() {
     if (pv.iq) { g.fillStyle = IQ_COLOR; g.fillText("Q", 6, h + 14); }
     g.fillStyle = css.getPropertyValue("--muted");
     const rate = info.rate;
-    g.fillText(rate ? fmtDur(pv.n / rate) : pv.n + " отсч.", W - 80, H - 6);
+    g.fillText(rate ? fmtDur(pv.n / rate) : pv.n + t(" отсч."), W - 80, H - 6);
   }
   if (pv.spec) { // спектр
     const [g, W, H, css] = f;
@@ -1153,7 +1298,7 @@ function drawArbPv() {
     const y = (d) => 14 + (top - Math.max(bot, Math.min(top, d))) / (top - bot) * (H - 32);
     g.strokeStyle = css.getPropertyValue("--grid"); g.lineWidth = 1;
     g.fillStyle = css.getPropertyValue("--muted"); g.font = "11px system-ui";
-    for (let d = 0; d >= bot; d -= 20) { g.beginPath(); g.moveTo(0, y(d)); g.lineTo(W, y(d)); g.stroke(); if (d > bot) g.fillText(d + " дБ", 4, y(d) - 2); }
+    for (let d = 0; d >= bot; d -= 20) { g.beginPath(); g.moveTo(0, y(d)); g.lineTo(W, y(d)); g.stroke(); if (d > bot) g.fillText(d + t(" дБ"), 4, y(d) - 2); }
     g.strokeStyle = css.getPropertyValue("--trace"); g.lineWidth = 1.2;
     g.beginPath();
     for (let i = 0; i < n; i++) { const x = i / (n - 1) * W; i ? g.lineTo(x, y(sp[i])) : g.moveTo(x, y(sp[i])); }
@@ -1167,7 +1312,7 @@ function drawArbPv() {
         const w = g.measureText(txt).width;
         g.fillText(txt, Math.min(W - w - 2, Math.max(2, k * W - w / 2)), H - 3);
       }
-      if (pv.iq) { const t = "относительно несущей"; g.fillText(t, W / 2 + 8, 16); }
+      if (pv.iq) { g.fillText(t("относительно несущей"), W / 2 + 8, 16); }
     }
   }
 }
@@ -1175,13 +1320,13 @@ function drawArbScope(g, W, y) {
   const pv = A.cur && A.cur.preview;
   if (!pv || !pv.n) {
     g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--muted");
-    g.font = "12px system-ui"; g.fillText("буфер Arb пуст — вкладка «Arb/IQ»", 10, 20); return;
+    g.font = "12px system-ui"; g.fillText(t("буфер Arb пуст — вкладка «Arb/IQ»"), 10, 20); return;
   }
   drawEnv(g, W, y, Object.assign({}, pv, { iq: false }), st.ampl, st.offset);   // I/Q — только I
 }
 for (const [id, name] of [["loop", "По кругу"], ["single", "По триггеру"]]) {
   const b = document.createElement("button");
-  b.dataset.v = id; b.textContent = name;
+  b.dataset.v = id; b.textContent = t(name);
   b.onclick = async () => {
     A.mode = id;
     if (st && st.arb_on) { try { render(await api("/api/arb/start", { mode: id })); } catch (e) { setErr(e.message); } }
@@ -1202,7 +1347,7 @@ $("a_trig").onclick = async () => { try { render(await api("/api/trigger", {}));
 $("a_center").onclick = () => { const c = st.arb_src && st.arb_src.info && st.arb_src.info.center; if (c) push({ freq: c }); };
 $("a_upl").onclick = async () => {
   const fl = [...$("a_file").files];
-  if (!fl.length) return setErr("выберите файл(ы)");
+  if (!fl.length) return setErr(t("выберите файл(ы)"));
   const prog = $("a_prog"); prog.hidden = false;
   let last = null;
   for (const f of fl) {
@@ -1210,18 +1355,18 @@ $("a_upl").onclick = async () => {
       const r = await new Promise((ok, bad) => {
         const x = new XMLHttpRequest();
         x.open("POST", "/api/arb/upload?name=" + encodeURIComponent(f.name));
+        x.setRequestHeader("X-Lang", LANG);
         x.upload.onprogress = (e) => { if (e.lengthComputable) prog.value = e.loaded / e.total; };
         x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch (_) {}
                            x.status === 200 ? ok(j) : bad(new Error(j.error || x.statusText)); };
-        x.onerror = () => bad(new Error("загрузка " + f.name + " не удалась"));
+        x.onerror = () => bad(new Error(t("загрузка {0} не удалась", f.name)));
         x.send(f);
       });
       A.files = r.files; last = r.name;
     } catch (e) { setErr(e.message); }
   }
   prog.hidden = true; $("a_file").value = "";
-  if (last && !/\.sigmf-data$/.test(last)) { A.sel = last; $("a_count").value = ""; $("a_start").value = ""; }
-  else if (last) { A.sel = last.replace(/data$/, "meta"); }
+  if (last) arbSelect(/\.sigmf-data$/.test(last) ? last.replace(/data$/, "meta") : last);
   renderFiles(); arbProbe();
 };
 window.addEventListener("resize", () => { if (document.body.dataset.tab === "arb") drawArbPv(); });
