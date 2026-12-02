@@ -80,6 +80,20 @@ canvas { width: 100%; height: 180px; display: block; border-radius: 8px; backgro
   border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; font-size: 13px; }
 .clip { color: var(--muted); }
 .clip.on { color: #fff; background: var(--warn); border-color: var(--warn); }
+.seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.seg button { appearance: none; cursor: pointer; background: var(--panel2); color: var(--text);
+  border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; font-size: 13px; font-weight: 600; }
+.seg button.sel { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.seg button:disabled { opacity: .4; cursor: default; }
+.mgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; margin-top: 6px; }
+@media (max-width: 720px) { .mgrid { grid-template-columns: 1fr; } }
+.frow { display: grid; grid-template-columns: 120px 1fr 74px; align-items: center; gap: 8px; margin: 10px 0; }
+.frow label { color: var(--muted); font-size: 13px; }
+.frow input, .frow select { padding: 6px 8px; min-width: 0; width: 100%; }
+.frow input[type=number] { text-align: right; }
+.frow .span2 { grid-column: 2 / -1; }
+.frow.hidden, .mgrid.hidden { display: none; }
+.note { font-size: 12px; color: var(--muted); margin-top: 4px; }
 .err { color: var(--warn); font-size: 13px; min-height: 1.2em; margin-top: 8px; }
 </style>
 </head>
@@ -145,6 +159,66 @@ canvas { width: 100%; height: 180px; display: block; border-radius: 8px; backgro
     </section>
 
     <section class="card full">
+      <h2>Модуляция</h2>
+      <div class="seg" id="mods"></div>
+      <div class="mgrid" id="mparams">
+        <div>
+          <div class="frow" id="r_shape">
+            <label for="mod_shape">Форма</label>
+            <select id="mod_shape" class="span2">
+              <option value="sine">синус</option><option value="square">меандр</option>
+              <option value="triangle">треугольник</option><option value="ramp_up">пила ↑</option>
+              <option value="ramp_down">пила ↓</option><option value="noise">шум</option>
+            </select>
+          </div>
+          <div class="frow" id="r_key">
+            <label for="key_src">Манипуляция</label>
+            <select id="key_src" class="span2">
+              <option value="rate">чередование 0/1</option><option value="prbs">PRBS-15</option>
+            </select>
+          </div>
+          <div class="frow">
+            <label for="mod_freq" id="l_mod_freq">Частота мод.</label>
+            <input id="mod_freq" type="number" min="0" step="any">
+            <select id="mod_freq_u"><option value="1" selected>Hz</option><option value="1e3">kHz</option><option value="1e6">MHz</option></select>
+          </div>
+        </div>
+        <div>
+          <div class="frow" id="r_am_depth">
+            <label for="am_depth">Глубина, %</label>
+            <input id="am_depth" type="number" min="0" max="120" step="1" class="span2">
+          </div>
+          <label class="toggle" id="r_am_dsbsc">
+            <input type="checkbox" id="am_dsbsc"><span>DSB-SC (подавленная несущая)</span>
+          </label>
+          <div class="frow" id="r_fm_dev">
+            <label for="fm_dev">Девиация</label>
+            <input id="fm_dev" type="number" min="0" step="any">
+            <select id="fm_dev_u"><option value="1">Hz</option><option value="1e3" selected>kHz</option><option value="1e6">MHz</option></select>
+          </div>
+          <div class="frow" id="r_pm_dev">
+            <label for="pm_dev">Девиация, °</label>
+            <input id="pm_dev" type="number" min="0" max="180" step="0.1" class="span2">
+          </div>
+          <div class="frow" id="r_fsk_freq">
+            <label for="fsk_freq">Частота «1»</label>
+            <input id="fsk_freq" type="number" min="0" step="any">
+            <select id="fsk_freq_u"><option value="1">Hz</option><option value="1e3">kHz</option><option value="1e6" selected>MHz</option></select>
+          </div>
+          <div class="frow" id="r_psk_phase">
+            <label for="psk_phase">Фаза «1», °</label>
+            <input id="psk_phase" type="number" min="0" max="360" step="0.1" class="span2">
+          </div>
+          <div class="frow" id="r_pwm_dev">
+            <label for="pwm_dev">Девиация, %</label>
+            <input id="pwm_dev" type="number" min="0" max="50" step="0.1" class="span2">
+          </div>
+        </div>
+      </div>
+      <div class="note" id="mnote"></div>
+    </section>
+
+    <section class="card full">
       <h2>Превью</h2>
       <canvas id="scope" width="880" height="180"></canvas>
       <div class="status">
@@ -185,6 +259,18 @@ const WAVES = [
   ["noise", "Шум", "M1 9 L4 4 L7 13 L10 6 L13 15 L16 3 L19 11 L22 5 L25 14 L28 7 L31 12 L35 8"],
   ["dc", "DC", "M1 6 H35"],
 ];
+const MODS = [["off", "Выкл"], ["am", "AM"], ["fm", "FM"], ["pm", "PM"],
+              ["fsk", "FSK"], ["psk", "PSK"], ["pwm", "PWM"]];
+const MOD_ROWS = { am: ["r_am_depth", "r_am_dsbsc"], fm: ["r_fm_dev"], pm: ["r_pm_dev"],
+                   fsk: ["r_fsk_freq"], psk: ["r_psk_phase"], pwm: ["r_pwm_dev"] };
+const MOD_NOTES = {
+  am: "Пик огибающей = заданная амплитуда: несущая 1/(1+m), при m > 100 % — перемодуляция.",
+  fm: "Фазонепрерывная ЧМ: девиация прибавляется к частоте несущей.",
+  pm: "Девиация до ±180°.",
+  fsk: "Частота «0» — частота несущей. Скорость — символов в секунду.",
+  psk: "Фаза «0» — фаза несущей; 180° — BPSK. Скорость — символов в секунду.",
+  pwm: "ШИМ меандра: скважность ± девиация.",
+};
 let st = null;            // последнее состояние с сервера
 let pending = {};         // несохранённые изменения
 let timer = null;
@@ -221,6 +307,12 @@ function buildWaves() {
     b.innerHTML = `<svg viewBox="0 0 36 18"><path d="${path}"/></svg>${name}`;
     b.onclick = () => push({ wave: id });
     $("waves").appendChild(b);
+  }
+  for (const [id, name] of MODS) {
+    const b = document.createElement("button");
+    b.dataset.mod = id; b.textContent = name;
+    b.onclick = () => push({ mod: id });
+    $("mods").appendChild(b);
   }
   for (const f of [1e3, 1e4, 1e5, 1e6, 5e6, 10e6, 25e6]) {
     const b = document.createElement("button");
@@ -267,6 +359,7 @@ function render(s) {
   $("bl_row").classList.toggle("hidden", !edgy);
   $("bl").checked = !!s.bandlimit;
   $("bl_state").textContent = s.bandlimit_active ? "активно" : (s.bandlimit ? "неактивно: низкая частота" : "выкл");
+  renderMod(s);
   $("clip").classList.toggle("on", s.clip);
   if (s.dac_phase_steps !== undefined) {
     setIfIdle($("dacph"), s.dac_phase); setIfIdle($("dacph_r"), s.dac_phase);
@@ -277,6 +370,34 @@ function render(s) {
     $("locked").classList.toggle("bad", !s.dac_locked);
   }
   draw();
+}
+
+function renderMod(s) {
+  for (const b of $("mods").children) {
+    b.classList.toggle("sel", b.dataset.mod === s.mod);
+    b.disabled = b.dataset.mod === "pwm" && s.wave !== "square" && s.mod !== "pwm";
+  }
+  const on = s.mod !== "off", keyed = s.mod === "fsk" || s.mod === "psk";
+  $("mparams").classList.toggle("hidden", !on);
+  $("r_shape").classList.toggle("hidden", keyed);
+  $("r_key").classList.toggle("hidden", !keyed);
+  $("l_mod_freq").textContent = keyed ? "Скорость, сим/с" : "Частота мод.";
+  for (const rows of Object.values(MOD_ROWS))
+    for (const r of rows) $(r).classList.add("hidden");
+  for (const r of MOD_ROWS[s.mod] || []) $(r).classList.remove("hidden");
+  setIfIdle($("mod_shape"), s.mod_shape);
+  setIfIdle($("key_src"), s.key_src);
+  for (const k of ["mod_freq", "fm_dev", "fsk_freq"])
+    setIfIdle($(k), +(s[k] / +$(k + "_u").value).toPrecision(9));
+  setIfIdle($("am_depth"), +(s.am_depth * 100).toFixed(1));
+  $("am_dsbsc").checked = !!s.am_dsbsc;
+  $("r_am_depth").classList.toggle("hidden", s.mod !== "am" || s.am_dsbsc);
+  setIfIdle($("pm_dev"), +s.pm_dev.toFixed(2));
+  setIfIdle($("psk_phase"), +s.psk_phase.toFixed(2));
+  setIfIdle($("pwm_dev"), +(s.pwm_dev * 100).toFixed(2));
+  let note = MOD_NOTES[s.mod] || "";
+  if (s.mod === "pwm" && s.wave !== "square") note = "ШИМ действует только на меандр.";
+  $("mnote").textContent = note;
 }
 
 // ---------- превью ----------
@@ -336,6 +457,16 @@ $("clockbtn").onclick = async () => {
     $("clock").textContent = `${(m.freq / 1e6).toFixed(6)} MHz · ${m.ppm >= 0 ? "+" : ""}${m.ppm.toFixed(1)} ppm`;
   } catch (e) { $("clock").textContent = "ошибка"; setErr(e.message); }
 };
+for (const k of ["mod_freq", "fm_dev", "fsk_freq"]) {
+  const send = () => { const v = parseFloat($(k).value) * +$(k + "_u").value; if (!isNaN(v)) push({ [k]: v }); };
+  $(k).onchange = send;
+  $(k + "_u").onchange = () => render(st);
+}
+for (const [k, scale] of [["am_depth", 100], ["pm_dev", 1], ["psk_phase", 1], ["pwm_dev", 100]])
+  $(k).onchange = () => { const v = parseFloat($(k).value); if (!isNaN(v)) push({ [k]: v / scale }); };
+$("mod_shape").onchange = () => push({ mod_shape: $("mod_shape").value });
+$("key_src").onchange = () => push({ key_src: $("key_src").value });
+$("am_dsbsc").onchange = () => push({ am_dsbsc: $("am_dsbsc").checked });
 window.addEventListener("resize", draw);
 $("bl").onchange = () => push({ bandlimit: $("bl").checked });
 const N_PH = 448;

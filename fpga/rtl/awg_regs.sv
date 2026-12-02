@@ -5,7 +5,7 @@
 // атомарно записью в APPLY: частота, фаза, форма и амплитуда меняются
 // в одном такте.
 module awg_regs #(
-    parameter logic [31:0] VERSION = 32'h0002_0002,
+    parameter logic [31:0] VERSION = 32'h0003_0000,
     parameter logic [31:0] FS_HZ   = 32'd122_880_000
 ) (
     input  logic        clk,
@@ -41,6 +41,11 @@ module awg_regs #(
     output logic [31:0]        duty_o,
     output logic signed [15:0] ampl_o,
     output logic signed [15:0] offs_o,
+    output logic [2:0]         mod_type_o,
+    output logic [2:0]         mod_shape_o,
+    output logic [31:0]        mod_ftw_o,
+    output logic signed [31:0] mod_dev_o,
+    output logic signed [15:0] mod_amc_o,
     input  logic               clip_i,
 
     // фаза такта ЦАП (MMCM)
@@ -68,6 +73,10 @@ module awg_regs #(
     localparam logic [7:0] A_FS      = 8'h34;
     localparam logic [7:0] A_DACPH   = 8'h38;
     localparam logic [7:0] A_INV     = 8'h3C;
+    localparam logic [7:0] A_MOD     = 8'h40;
+    localparam logic [7:0] A_MOD_FTW = 8'h44;
+    localparam logic [7:0] A_MOD_DEV = 8'h48;
+    localparam logic [7:0] A_MOD_AMC = 8'h4C;
 
     // теневые
     logic [47:0]        sh_ftw;
@@ -76,6 +85,10 @@ module awg_regs #(
     logic               sh_blep;
     logic [31:0]        sh_inv;
     logic signed [15:0] sh_ampl, sh_offs;
+    logic [2:0]         sh_mod_type, sh_mod_shape;
+    logic [31:0]        sh_mod_ftw;
+    logic signed [31:0] sh_mod_dev;
+    logic signed [15:0] sh_mod_amc;
 
     logic        clip_sticky;
     logic [31:0] clk_cnt;
@@ -101,6 +114,11 @@ module awg_regs #(
             sh_duty <= 32'h8000_0000; duty_o <= 32'h8000_0000;
             sh_ampl <= 16'sh7FFF;     ampl_o <= 16'sh7FFF;
             sh_offs <= '0;            offs_o <= '0;
+            sh_mod_type  <= '0;       mod_type_o  <= '0;
+            sh_mod_shape <= '0;       mod_shape_o <= '0;
+            sh_mod_ftw   <= '0;       mod_ftw_o   <= '0;
+            sh_mod_dev   <= '0;       mod_dev_o   <= '0;
+            sh_mod_amc   <= 16'sh7FFF; mod_amc_o  <= 16'sh7FFF;
             clip_sticky <= 1'b0;
             dacph_o     <= '0;
         end else begin
@@ -127,6 +145,9 @@ module awg_regs #(
                         wave_o <= sh_wave;  duty_o <= sh_duty;
                         blep_o <= sh_blep;  inv_o  <= sh_inv;
                         ampl_o <= sh_ampl;  offs_o <= sh_offs;
+                        mod_type_o <= sh_mod_type;  mod_shape_o <= sh_mod_shape;
+                        mod_ftw_o  <= sh_mod_ftw;   mod_dev_o   <= sh_mod_dev;
+                        mod_amc_o  <= sh_mod_amc;
                     end
                     A_FTW_LO: sh_ftw[31:0]  <= s_wdata;
                     A_FTW_HI: sh_ftw[47:32] <= s_wdata[15:0];
@@ -139,6 +160,13 @@ module awg_regs #(
                     A_DUTY:   sh_duty <= s_wdata;
                     A_AMPL:   sh_ampl <= s_wdata[15:0];
                     A_OFFS:   sh_offs <= s_wdata[15:0];
+                    A_MOD: begin
+                        sh_mod_type  <= s_wdata[2:0];
+                        sh_mod_shape <= s_wdata[10:8];
+                    end
+                    A_MOD_FTW: sh_mod_ftw <= s_wdata;
+                    A_MOD_DEV: sh_mod_dev <= s_wdata;
+                    A_MOD_AMC: sh_mod_amc <= s_wdata[15:0];
                     A_STATUS: if (s_wdata[0]) clip_sticky <= 1'b0;  // W1C
                     A_DACPH:  dacph_o <= s_wdata[8:0];
                     default: ;
@@ -166,6 +194,10 @@ module awg_regs #(
                     A_DUTY:    s_rdata <= sh_duty;
                     A_AMPL:    s_rdata <= {{16{sh_ampl[15]}}, sh_ampl};
                     A_OFFS:    s_rdata <= {{16{sh_offs[15]}}, sh_offs};
+                    A_MOD:     s_rdata <= {21'd0, sh_mod_shape, 5'd0, sh_mod_type};
+                    A_MOD_FTW: s_rdata <= sh_mod_ftw;
+                    A_MOD_DEV: s_rdata <= sh_mod_dev;
+                    A_MOD_AMC: s_rdata <= {{16{sh_mod_amc[15]}}, sh_mod_amc};
                     A_STATUS:  s_rdata <= {31'd0, clip_sticky};
                     A_CLKCNT:  s_rdata <= clk_cnt;
                     A_FS:      s_rdata <= FS_HZ;

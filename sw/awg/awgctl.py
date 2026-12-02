@@ -3,6 +3,8 @@
 
   sudo ./awgctl.py                         состояние
   sudo ./awgctl.py set freq=10e6 wave=sine ampl=0.5
+  sudo ./awgctl.py set mod=fm mod_shape=sine mod_freq=1e3 fm_dev=5e3
+  sudo ./awgctl.py set mod=fsk fsk_freq=10.001e6 mod_freq=100 key_src=prbs
   sudo ./awgctl.py on | off | reset | clock
 """
 import os
@@ -16,6 +18,23 @@ def show(st):
     for k in ("enabled", "wave", "freq", "ampl", "offset", "duty", "phase", "clip",
               "fs", "version"):
         print("%-8s %s" % (k, st[k]))
+    keys = {"am": ("am_depth", "am_dsbsc"), "fm": ("fm_dev",), "pm": ("pm_dev",),
+            "fsk": ("fsk_freq", "key_src"), "psk": ("psk_phase", "key_src"),
+            "pwm": ("pwm_dev",)}.get(st["mod"])
+    if keys:
+        shape = () if st["mod"] in ("fsk", "psk") else ("mod_shape",)
+        for k in ("mod",) + shape + ("mod_freq",) + keys:
+            print("%-8s %s" % (k, st[k]))
+    else:
+        print("%-8s off" % "mod")
+
+
+def conv(k, v):
+    if k in ("wave", "mod", "mod_shape", "key_src"):
+        return v
+    if k in ("am_dsbsc", "bandlimit"):
+        return v.lower() in ("1", "true", "on", "yes")
+    return float(v)
 
 
 def main(argv):
@@ -25,7 +44,7 @@ def main(argv):
     cmd = argv[0] if argv else "state"
     if cmd == "set":
         kv = dict(x.split("=", 1) for x in argv[1:])
-        awg.set(**{k: (v if k == "wave" else float(v)) for k, v in kv.items()})
+        awg.set(**{k: conv(k, v) for k, v in kv.items()})
     elif cmd in ("on", "off"):
         awg.enable(cmd == "on")
     elif cmd == "reset":

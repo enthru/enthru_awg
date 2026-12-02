@@ -7,14 +7,17 @@ work=$root/build/sim
 mkdir -p "$work" && cd "$work"
 cp "$root"/fpga/rtl/*.mem .
 
-rtl="$root/fpga/rtl/sine_taylor.sv $root/fpga/rtl/wave_blep.sv $root/fpga/rtl/dds_core.sv $root/fpga/rtl/awg_regs.sv"
+rtl="$root/fpga/rtl/sine_taylor.sv $root/fpga/rtl/wave_blep.sv $root/fpga/rtl/mod_src.sv $root/fpga/rtl/dds_core.sv $root/fpga/rtl/awg_regs.sv"
 fail=0
-for tb in tb_sine_taylor tb_awg_regs tb_wave_blep; do
+for tb in tb_sine_taylor tb_awg_regs tb_wave_blep tb_mod; do
     xvlog -sv $rtl "$root/fpga/sim/$tb.sv" > "$tb.xvlog.log"
     xelab -debug off --timescale 1ns/1ps "$tb" -s "$tb" > "$tb.xelab.log"
     xsim "$tb" -R > "$tb.log"
     if [[ $tb == tb_wave_blep ]]; then
         res=$(python3 "$root/fpga/sim/analyze_blep.py" | tee "$tb.analysis" | tail -1)
+        grep -v -E "^(PASS|FAIL)" "$tb.analysis"
+    elif [[ $tb == tb_mod ]]; then
+        res=$(python3 "$root/fpga/sim/analyze_mod.py" | tee "$tb.analysis" | tail -1)
         grep -v -E "^(PASS|FAIL)" "$tb.analysis"
     else
         res=$(grep -E "^(PASS|FAIL)" "$tb.log" || echo "FAIL (no result)")

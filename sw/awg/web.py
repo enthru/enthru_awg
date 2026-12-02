@@ -7,7 +7,8 @@ API (JSON):
   GET  /api/state            текущее состояние
   POST /api/state            {"freq":..,"wave":..,"ampl":..,"offset":..,
                               "duty":..,"phase":..,"enabled":..,
-                              "dac_phase":..} — любые поля
+                              "dac_phase":.., "mod":.., ...} — любые поля
+                             (модуляция — см. Awg.set)
   POST /api/phase_reset
   POST /api/clear_clip
   GET  /api/clock            замер частоты такта PL (~1 с)
@@ -19,10 +20,10 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from awg import Awg, AwgError  # noqa: E402
+from awg import MOD_DEFAULTS, Awg, AwgError  # noqa: E402
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-SET_KEYS = ("freq", "wave", "ampl", "offset", "duty", "phase", "bandlimit")
+SET_KEYS = ("freq", "wave", "ampl", "offset", "duty", "phase", "bandlimit") + tuple(MOD_DEFAULTS)
 
 
 class Handler(BaseHTTPRequestHandler):

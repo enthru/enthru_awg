@@ -1,0 +1,77 @@
+// dds_core с модуляцией: запись отсчётов для fpga/sim/analyze_mod.py.
+// Для каждого случая — файл mod_<name>.txt, по отсчёту в строке.
+`timescale 1ns/1ps
+module tb_mod;
+
+    localparam real FS = 122.88e6;
+    localparam real P2 = 4294967296.0;
+
+    logic clk = 0;
+    always #4.069 clk = ~clk;
+
+    logic               phase_rst = 0;
+    logic [47:0]        ftw = 0;
+    logic [2:0]         wave = 0, mtype = 0, mshape = 0;
+    logic [31:0]        duty = 32'h8000_0000, mftw = 0;
+    logic signed [31:0] mdev = 0;
+    logic signed [15:0] amc = 16'sh7FFF;
+    logic signed [13:0] y;
+
+    dds_core dut (
+        .clk, .enable_i(1'b1), .phase_rst_i(phase_rst),
+        .ftw_i(ftw), .poff_i(32'd0), .wave_i(wave), .duty_i(duty),
+        .blep_i(1'b0), .inv_i(32'd0),
+        .ampl_i(16'sh7FFF), .offs_i(16'sd0),
+        .mod_type_i(mtype), .mod_shape_i(mshape), .mod_ftw_i(mftw),
+        .mod_dev_i(mdev), .mod_amc_i(amc),
+        .sample_o(y), .clip_o()
+    );
+
+    function automatic logic [47:0] f48(input real f);
+        return 48'(longint'(f / FS * 2.0**48));
+    endfunction
+    function automatic logic [31:0] f32(input real f);
+        return 32'(longint'(f / FS * P2));
+    endfunction
+
+    task automatic run(input string name, input int n, input real fc,
+                       input logic [2:0] w, input logic [2:0] t, input logic [2:0] sh,
+                       input real fm, input longint dev, input int c, input real d);
+        int fd;
+        ftw = f48(fc); wave = w; mtype = t; mshape = sh; mftw = f32(fm);
+        mdev = 32'(dev); amc = 16'(c); duty = 32'(longint'(d * 4294967295.0));
+        @(negedge clk) phase_rst = 1;
+        @(negedge clk) phase_rst = 0;
+        repeat (64) @(negedge clk);   // установка конвейера
+        fd = $fopen({"mod_", name, ".txt"}, "w");
+        for (int i = 0; i < n; i++) begin
+            @(negedge clk);
+            $fdisplay(fd, "%0d", y);
+        end
+        $fclose(fd);
+        $display("%s written", name);
+    endtask
+
+    localparam real BETA = 2.404826;   // первый ноль J0
+    localparam real FM   = FS / 1024;  // 120 кГц
+
+    initial begin
+        repeat (100) @(negedge clk);  // заполнить конвейеры (иначе X копится в фазе)
+        // FM: синус, девиация β·fm -> несущая пропадает
+        run("fm",  65536, 10e6, 3'd0, 3'd2, 3'd0, FM, longint'(BETA * FM / FS * P2), 0, 0.5);
+        // PM: β рад
+        run("pm",  65536, 10e6, 3'd0, 3'd3, 3'd0, FM, longint'(BETA / (2 * 3.141592653589793) * P2), 0, 0.5);
+        // AM 50 %: C = 1/1.5, K = 0.5/1.5 -> боковые −12.04 дБн
+        run("am",  65536, 10e6, 3'd0, 3'd1, 3'd0, FM, longint'(32767.0 * 0.5 / 1.5),
+            int'(32767.0 / 1.5), 0.5);
+        // FSK 5 / 7 МГц, униполярный меандр 120 кГц
+        run("fsk", 65536, 5e6,  3'd0, 3'd2, 3'd6, FM, longint'(2e6 / FS * P2), 0, 0.5);
+        // BPSK: PRBS-15, 960 кс/с, несущая 7.68 МГц, 180° (DEV = -2^31)
+        run("psk", 128 * 600, FS / 16, 3'd0, 3'd3, 3'd7, FS / 128, -64'sd2147483648, 0, 0.5);
+        // PWM: меандр 960 кГц, скважность 50 ± 25 %, синус fs/8192
+        run("pwm", 8192 * 2, FS / 128, 3'd1, 3'd4, 3'd0, FS / 8192, 64'sd1073741824, 0, 0.5);
+        $display("DONE");
+        $finish;
+    end
+
+endmodule

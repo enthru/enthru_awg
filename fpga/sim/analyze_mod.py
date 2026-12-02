@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Проверка модуляций по отсчётам tb_mod (файлы mod_<name>.txt).
+
+  fm, pm — синусоидальная модуляция с β = 2.4048 (ноль J0): несущая
+           должна пропасть (<= -40 дБ от наибольшей составляющей),
+           первые боковые J1(β) = 0.519.
+  am     — глубина 50 %: боковые −12.04 дБн (±0.2 дБ).
+  fsk    — два пика на 5 и 7 МГц примерно равной мощности.
+  psk    — демодуляция по символам: фазы 0/180° (±5°), последовательность
+           бит удовлетворяет рекуррентности PRBS-15.
+  pwm    — скважность по периодам в диапазоне 25..75 % (±1 отсчёт).
+"""
+import sys
+
+import numpy as np
+
+FS = 122.88e6
+FM = FS / 1024
+fail = False
+
+
+def load(n):
+    return np.loadtxt("mod_%s.txt" % n)
+
+
+def spectrum(y):
+    w = np.blackman(len(y))
+    Y = np.abs(np.fft.rfft((y - y.mean()) * w))
+    return Y, np.fft.rfftfreq(len(y), 1 / FS)
+
+
+def peak(Y, f, f0, tol=3):
+    k = int(round(f0 / (f[1] - f[0])))
+    return Y[max(0, k - tol):k + tol + 1].max()
+
+
+def db(x):
+    return 20 * np.log10(x)
+
+
+def report(name, ok, msg):
+    global fail
+    fail |= not ok
+    print("%-4s %s  %s" % (name, msg, "ok" if ok else "FAIL"))
+
+
+for n in ("fm", "pm"):
+    Y, f = spectrum(load(n))
+    fc = 10e6
+    ref = Y.max()
+    car = db(peak(Y, f, fc) / ref)
+    j1 = db((peak(Y, f, fc + FM) + peak(Y, f, fc - FM)) / 2 / ref)
+    # при β = 2.4048 наибольшая составляющая — J1 = 0.519
+    report(n, car <= -40 and abs(j1) < 0.3,
+           "carrier %6.1f dB, J1 %5.2f dB (rel. max)" % (car, j1))
+
+Y, f = spectrum(load("am"))
+c = peak(Y, f, 10e6)
+sb = db((peak(Y, f, 10e6 + FM) + peak(Y, f, 10e6 - FM)) / 2 / c)
+report("am", abs(sb - db(0.25)) < 0.2, "sidebands %6.2f dBc (exp %.2f)" % (sb, db(0.25)))
+
+Y, f = spectrum(load("fsk"))
+p5, p7, ref = peak(Y, f, 5e6, 40), peak(Y, f, 7e6, 40), Y.max()
+report("fsk", max(p5, p7) == ref and abs(db(p5 / p7)) < 1.0,
+       "5 MHz %5.1f dB, 7 MHz %5.1f dB (rel. max)" % (db(p5 / ref), db(p7 / ref)))
+
+# BPSK: символ = 128 отсчётов, несущая fs/16
+y = load("psk")
+L = 128
+best = None
+for off in range(L):
+    nsym = (len(y) - off) // L
+    s = y[off:off + nsym * L].reshape(nsym, L)
+    t = np.arange(L)
+    z = s @ np.exp(-2j * np.pi * t / 16)
+    q = np.abs(z).min()
+    if best is None or q > best[0]:
+        best = (q, off, z)
+_, off, z = best
+ph = np.angle(z * np.exp(-1j * np.angle(z[0])), deg=True)
+bits = (np.abs(ph) > 90).astype(int)
+err = np.minimum(np.abs(ph), 180 - np.abs(ph)).max()
+b = bits[1:-1]
+rec = [b[i + 15] == (b[i] ^ b[i + 1]) for i in range(len(b) - 15)]
+rec_inv = [(1 - b[i + 15]) == ((1 - b[i]) ^ (1 - b[i + 1])) for i in range(len(b) - 15)]
+okrec = all(rec) or all(rec_inv)
+report("psk", err < 5 and okrec and 0 < b.sum() < len(b),
+       "phase err %.2f°, %d symbols, PRBS-15 recurrence %s"
+       % (err, len(b), "ok" if okrec else "broken"))
+
+# PWM: период несущей 128 отсчётов
+y = load("pwm")
+L = 128
+pos = y > 0
+start = np.argmax(pos[1:] & ~pos[:-1]) + 1   # первый подъём
+nper = (len(y) - start) // L
+d = pos[start:start + nper * L].reshape(nper, L).sum(1) / L
+report("pwm", abs(d.min() - 0.25) <= 1.5 / L and abs(d.max() - 0.75) <= 1.5 / L,
+       "duty %.3f .. %.3f over %d periods" % (d.min(), d.max(), nper))
+
+print("FAIL" if fail else "PASS")
+sys.exit(1 if fail else 0)

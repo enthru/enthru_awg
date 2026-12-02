@@ -1,4 +1,4 @@
-// M2: AWG с управлением из Linux.
+// M2/M3: AWG с управлением из Linux (DDS, формы, модуляции).
 //
 //   CVHD-950 -> K17 -> BUFG -> clk (122.88 МГц): DDS, регистры, AXI GP0
 //   PS M_AXI_GP0 -> AXI4-Lite -> awg_regs -> dds_core -> dac904_if -> ЦАП
@@ -90,6 +90,10 @@ module awg_top (
     logic [31:0]        inv;
     logic signed [15:0] ampl, offs;
     logic signed [13:0] sample;
+    logic [2:0]         mod_type, mod_shape;
+    logic [31:0]        mod_ftw;
+    logic signed [31:0] mod_dev;
+    logic signed [15:0] mod_amc;
 
     logic [8:0] dacph, dacph_pos;
     logic       dacph_locked, clk_dac;
@@ -105,6 +109,8 @@ module awg_top (
         .ftw_o(ftw), .poff_o(poff), .wave_o(wave), .duty_o(duty),
         .blep_o(blep), .inv_o(inv),
         .ampl_o(ampl), .offs_o(offs), .clip_i(clip),
+        .mod_type_o(mod_type), .mod_shape_o(mod_shape), .mod_ftw_o(mod_ftw),
+        .mod_dev_o(mod_dev), .mod_amc_o(mod_amc),
         .dacph_o(dacph), .dacph_pos_i(dacph_pos), .dacph_locked_i(dacph_locked)
     );
 
@@ -119,6 +125,8 @@ module awg_top (
         .ftw_i(ftw), .poff_i(poff), .wave_i(wave), .duty_i(duty),
         .blep_i(blep), .inv_i(inv),
         .ampl_i(ampl), .offs_i(offs),
+        .mod_type_i(mod_type), .mod_shape_i(mod_shape), .mod_ftw_i(mod_ftw),
+        .mod_dev_i(mod_dev), .mod_amc_i(mod_amc),
         .sample_o(sample), .clip_o(clip)
     );
 

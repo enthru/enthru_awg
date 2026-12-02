@@ -1,4 +1,11 @@
-// DDS-ядро: 48-битная фаза, стандартные формы, амплитуда, смещение.
+// DDS-ядро: 48-битная фаза, стандартные формы, модуляция, амплитуда, смещение.
+//
+// Модуляция: источник m (mod_src, 17 бит) умножается на DEV, mt = m·DEV >> 15:
+//   FM  — mt прибавляется к FTW[47:16]           (DEV: 2^32 = fs)
+//   PM  — mt прибавляется к фазе                  (DEV: 2^32 = 360°)
+//   PWM — mt прибавляется к скважности, с насыщением (DEV: 2^32 = 100 %)
+//   AM  — форма умножается на g = AMC + mt        (DEV = K, Q1.15)
+// FSK/PSK — те же FM/PM с униполярным источником (0 / +1).
 //
 // Внутренний формат отсчёта — знаковые 16 бит (±32767 = полная шкала).
 // На выходе — 14 бит в доп. коде для dac904_if.
@@ -14,6 +21,11 @@ module dds_core (
     input  logic [31:0]        duty_i,       // меандр: доля периода в "1", 2^32 = 100 %
     input  logic signed [15:0] ampl_i,       // Q1.15, 0x7FFF ≈ 1.0, знак инвертирует
     input  logic signed [15:0] offs_i,       // в единицах 16-битной шкалы
+    input  logic [2:0]         mod_type_i,   // см. MOD_*
+    input  logic [2:0]         mod_shape_i,  // форма источника, см. mod_src
+    input  logic [31:0]        mod_ftw_i,    // частота источника, 2^32 = fs
+    input  logic signed [31:0] mod_dev_i,
+    input  logic signed [15:0] mod_amc_i,    // AM: несущая, Q1.15
     output logic signed [13:0] sample_o,
     output logic               clip_o        // импульс: было насыщение
 );
@@ -25,15 +37,48 @@ module dds_core (
     localparam logic [2:0] WAVE_NOISE  = 3'd4;
     localparam logic [2:0] WAVE_DC     = 3'd5;
 
+    localparam logic [2:0] MOD_OFF = 3'd0;
+    localparam logic [2:0] MOD_AM  = 3'd1;
+    localparam logic [2:0] MOD_FM  = 3'd2;
+    localparam logic [2:0] MOD_PM  = 3'd3;
+    localparam logic [2:0] MOD_PWM = 3'd4;
+
     localparam int SIN_LAT = 7;   // = sine_taylor.LATENCY
     localparam int LAT     = 10;  // = wave_blep.LATENCY, общая латентность форм
+
+    // --- модуляция: mt = m · DEV >> 15 ----------------------------------------
+    logic signed [16:0] m;
+    mod_src u_mod (.clk, .phase_rst_i, .ftw_i(mod_ftw_i), .shape_i(mod_shape_i), .m_o(m));
+
+    logic signed [48:0] mp1 = '0, mp2 = '0;
+    logic signed [33:0] mt  = '0;
+    always_ff @(posedge clk) begin
+        mp1 <= m * mod_dev_i;
+        mp2 <= mp1;
+        mt  <= 34'(mp2 >>> 15);
+    end
+
+    // FM: частота, PM: фаза, PWM: скважность (с насыщением 0..2^32-1)
+    logic [47:0]        ftw_m  = '0;
+    logic [31:0]        pm_t   = '0;
+    logic [31:0]        duty_m = 32'h8000_0000;
+    logic signed [35:0] duty_s;
+    assign duty_s = 36'(signed'({1'b0, duty_i})) + 36'(mt);
+    always_ff @(posedge clk) begin
+        ftw_m  <= ftw_i + ((mod_type_i == MOD_FM) ? {mt[31:0], 16'd0} : 48'd0);
+        pm_t   <= (mod_type_i == MOD_PM) ? mt[31:0] : 32'd0;
+        if (mod_type_i != MOD_PWM) duty_m <= duty_i;
+        else if (duty_s < 0)       duty_m <= 32'd0;
+        else if (duty_s[35:32] != 0) duty_m <= 32'hFFFF_FFFF;
+        else                       duty_m <= duty_s[31:0];
+    end
 
     // --- фаза ---------------------------------------------------------------
     logic [47:0] acc = '0;
     logic [31:0] ph  = '0;
     always_ff @(posedge clk) begin
-        acc <= phase_rst_i ? 48'd0 : acc + ftw_i;
-        ph  <= acc[47:16] + poff_i;
+        acc <= phase_rst_i ? 48'd0 : acc + ftw_m;
+        ph  <= acc[47:16] + poff_i + pm_t;
     end
 
     // --- синус (+ выравнивание до LAT) ---------------------------------------
@@ -49,7 +94,7 @@ module dds_core (
     // --- меандр / пила с BLEP --------------------------------------------------
     logic signed [15:0] bl;
     wave_blep u_bl (
-        .clk, .phase_i(ph), .duty_i, .inv_i,
+        .clk, .phase_i(ph), .duty_i(duty_m), .inv_i,
         .saw_i(wave_i == WAVE_SAW), .blep_i,
         .sample_o(bl)
     );
@@ -91,13 +136,30 @@ module dds_core (
             default:              sel <= misc_d[LAT-2];
         endcase
 
+    // --- AM: y = sel · (AMC + mt) >> 15 -------------------------------------
+    logic signed [17:0] g = '0;
+    logic signed [33:0] pa;
+    logic signed [15:0] sel_d;
+    logic               am_on = 1'b0;
+    logic signed [15:0] y_am;
+    always_ff @(posedge clk) begin
+        g     <= 18'(mod_amc_i) + 18'(mt);
+        am_on <= (mod_type_i == MOD_AM);
+        pa    <= sel * g;
+        sel_d <= sel;
+        if (!am_on)                   y_am <= sel_d;
+        else if (pa >  34'sd1073709056) y_am <=  16'sd32767;   // 32767 << 15
+        else if (pa < -34'sd1073709056) y_am <= -16'sd32767;
+        else                          y_am <= 16'(pa >>> 15);
+    end
+
     // --- амплитуда, смещение, насыщение -------------------------------------
     logic signed [31:0] prod;
     logic signed [17:0] s;
     logic signed [15:0] sat;
     logic               clip;
     always_ff @(posedge clk) begin
-        prod <= sel * ampl_i;
+        prod <= y_am * ampl_i;
         s    <= 18'(prod >>> 15) + 18'(offs_i);
         if (s > 18'sd32767) begin
             sat <= 16'sd32767;  clip <= 1'b1;

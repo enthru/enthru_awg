@@ -22,6 +22,10 @@ module tb_awg_regs;
     logic [31:0]        inv;
     logic signed [15:0] ampl, offs;
     logic signed [13:0] sample;
+    logic [2:0]         mod_type, mod_shape;
+    logic [31:0]        mod_ftw;
+    logic signed [31:0] mod_dev;
+    logic signed [15:0] mod_amc;
 
     awg_regs dut (
         .clk, .rstn,
@@ -34,6 +38,8 @@ module tb_awg_regs;
         .ftw_o(ftw), .poff_o(poff), .wave_o(wave), .duty_o(duty),
         .blep_o(blep), .inv_o(inv),
         .ampl_o(ampl), .offs_o(offs), .clip_i(clip),
+        .mod_type_o(mod_type), .mod_shape_o(mod_shape), .mod_ftw_o(mod_ftw),
+        .mod_dev_o(mod_dev), .mod_amc_o(mod_amc),
         .dacph_o(), .dacph_pos_i(9'd0), .dacph_locked_i(1'b1)
     );
 
@@ -41,7 +47,10 @@ module tb_awg_regs;
         .clk, .enable_i(enable), .phase_rst_i(phase_rst),
         .ftw_i(ftw), .poff_i(poff), .wave_i(wave), .duty_i(duty),
         .blep_i(blep), .inv_i(inv),
-        .ampl_i(ampl), .offs_i(offs), .sample_o(sample), .clip_o(clip)
+        .ampl_i(ampl), .offs_i(offs),
+        .mod_type_i(mod_type), .mod_shape_i(mod_shape), .mod_ftw_i(mod_ftw),
+        .mod_dev_i(mod_dev), .mod_amc_i(mod_amc),
+        .sample_o(sample), .clip_o(clip)
     );
 
     int errors = 0;
@@ -130,6 +139,24 @@ module tb_awg_regs;
         repeat (20) @(posedge clk);
         axi_write(16'h2C, 32'd1);          // W1C
         axi_read (16'h2C, r);  check("STATUS cleared", r, 32'd0);
+
+        // регистры модуляции: тень, APPLY
+        axi_write(16'h40, 32'h0000_0602);  // FM, униполярный меандр
+        axi_write(16'h44, 32'h1234_5678);
+        axi_write(16'h48, 32'hF000_0001);
+        axi_write(16'h4C, 32'h0000_8001);
+        axi_read (16'h40, r);  check("MOD shadow", r, 32'h0000_0602);
+        axi_read (16'h4C, r);  check("MOD_AMC sext", r, 32'hFFFF_8001);
+        check("mod_type before apply", {29'd0, mod_type}, 32'd0);
+        axi_write(16'h0C, 32'd1);
+        @(posedge clk);
+        check("mod_type", {29'd0, mod_type}, 32'd2);
+        check("mod_shape", {29'd0, mod_shape}, 32'd6);
+        check("mod_ftw", mod_ftw, 32'h1234_5678);
+        check("mod_dev", mod_dev, 32'hF000_0001);
+        axi_write(16'h40, 32'h0);
+        axi_write(16'h0C, 32'd1);
+        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_0000);
 
         axi_read (16'h30, r);
         begin

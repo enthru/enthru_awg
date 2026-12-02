@@ -33,10 +33,11 @@ module wave_blep #(
     initial $readmemh(TABLE_FILE, tbl);
 
     // ---- c1: фаза и расстояния до разрывов по фазе ----
-    logic [31:0] p1, q1, inv1;
+    logic [31:0] p1, q1, d1, inv1;
     logic        saw1, en1;
     always_ff @(posedge clk) begin
         p1   <= phase_i;
+        d1   <= duty_i;
         q1   <= phase_i - duty_i;
         inv1 <= inv_i;
         saw1 <= saw_i;
@@ -87,7 +88,7 @@ module wave_blep #(
             naive2 <= en1 ? 16'(($signed({1'b0, p1[31:16]}) * A_BL >>> 15) - A_BL)
                           : signed'(p1[31:16] ^ 16'h8000);
         else
-            naive2 <= (p1 < duty_i) ? (en1 ?  16'(A_BL) :  16'(A_RAW))
+            naive2 <= (p1 < d1) ? (en1 ?  16'(A_BL) :  16'(A_RAW))
                                     : (en1 ? -16'(A_BL) : -16'(A_RAW));
     end
 

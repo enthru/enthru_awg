@@ -15,6 +15,7 @@ R_ID, R_VERSION, R_CTRL, R_APPLY = 0x00, 0x04, 0x08, 0x0C
 R_FTW_LO, R_FTW_HI, R_POFF, R_WAVE = 0x10, 0x14, 0x18, 0x1C
 R_DUTY, R_AMPL, R_OFFS, R_STATUS = 0x20, 0x24, 0x28, 0x2C
 R_CLKCNT, R_FS, R_DACPH, R_INV = 0x30, 0x34, 0x38, 0x3C
+R_MOD, R_MOD_FTW, R_MOD_DEV, R_MOD_AMC = 0x40, 0x44, 0x48, 0x4C
 
 WAVE_BLEP = 1 << 8   # бит WAVE: фронты с ограниченной полосой
 BLEP_MIN_F32 = 1 << 14  # ниже — INV не помещается в 32 бита, BLEP не нужен
@@ -25,6 +26,22 @@ ID_AWG1 = 0x4157_4731
 
 WAVES = ["sine", "square", "triangle", "saw", "noise", "dc"]
 
+# Модуляция. В PL: тип (MOD[2:0]) и форма источника (MOD[10:8]).
+MOD_TYPES = ["off", "am", "fm", "pm", "fsk", "psk", "pwm"]
+_MT_OFF, _MT_AM, _MT_FM, _MT_PM, _MT_PWM = 0, 1, 2, 3, 4
+MOD_SHAPES = ["sine", "square", "triangle", "ramp_up", "ramp_down", "noise"]
+_SH_USQ, _SH_PRBS = 6, 7          # униполярные источники для FSK/PSK
+KEY_SOURCES = ["rate", "prbs"]    # FSK/PSK: чередование с частотой mod_freq / PRBS-15
+BLEP_FM_MAX_RATIO = 1.05          # BLEP при FM/FSK — только при малой девиации
+
+MOD_DEFAULTS = {
+    "mod": "off", "mod_shape": "sine", "mod_freq": 1e3,
+    "am_depth": 0.5, "am_dsbsc": False,
+    "fm_dev": 10e3, "pm_dev": 90.0,
+    "fsk_freq": 2e6, "psk_phase": 180.0, "key_src": "rate",
+    "pwm_dev": 0.2,
+}
+
 
 class AwgError(Exception):
     pass
@@ -34,7 +51,8 @@ class _SimRegs:
     """Модель регистров для отладки без платы (поведение как у awg_regs)."""
 
     def __init__(self):
-        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0002_0000, R_CTRL: 0,
+        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_0000, R_CTRL: 0,
+                  R_MOD: 0, R_MOD_FTW: 0, R_MOD_DEV: 0, R_MOD_AMC: 0x7FFF,
                   R_FTW_LO: 0, R_FTW_HI: 0, R_POFF: 0, R_WAVE: 0,
                   R_DUTY: 0x8000_0000, R_AMPL: 0x7FFF, R_OFFS: 0,
                   R_STATUS: 0, R_FS: 122_880_000, R_DACPH: 0, R_INV: 0}
@@ -47,7 +65,7 @@ class _SimRegs:
         if off == R_CLKCNT:
             return int((time.monotonic() - self.t0) * 122_880_000) & 0xFFFF_FFFF
         v = self.r.get(off, 0xDEAD_BEEF)
-        if off in (R_AMPL, R_OFFS) and v & 0x8000:
+        if off in (R_AMPL, R_OFFS, R_MOD_AMC) and v & 0x8000:
             v |= 0xFFFF_0000
         return v
 
@@ -59,7 +77,9 @@ class _SimRegs:
                 self.r[R_STATUS] = 0
         elif off == R_APPLY:
             pass
-        elif off in (R_FTW_HI, R_AMPL, R_OFFS):
+        elif off == R_MOD:
+            self.r[off] = val & 0x707
+        elif off in (R_FTW_HI, R_AMPL, R_OFFS, R_MOD_AMC):
             self.r[off] = val & 0xFFFF
         elif off == R_WAVE:
             self.r[off] = val & 0x107
@@ -93,6 +113,11 @@ def _s16(v):
     return v - 0x1_0000 if v & 0x8000 else v
 
 
+def _s32(v):
+    v &= 0xFFFF_FFFF
+    return v - 0x1_0000_0000 if v & 0x8000_0000 else v
+
+
 def _clamp(x, lo, hi):
     return lo if x < lo else hi if x > hi else x
 
@@ -113,6 +138,49 @@ class Awg:
         self.version = self.regs.read(R_VERSION)
         self.fs = self.regs.read(R_FS)
         self.bandlimit = True   # желание пользователя; в железе — только если f достаточна
+        if self.version >> 16 < 3:
+            raise AwgError("битстрим v%d.%d без модуляций — нужен v3+"
+                           % (self.version >> 16, self.version & 0xFFFF))
+        self.mod = dict(MOD_DEFAULTS)
+        self._load_mod()
+
+    def _load_mod(self):
+        """Восстановить параметры модуляции из регистров (после перезапуска)."""
+        rd, m = self.regs.read, self.mod
+        v = rd(R_MOD)
+        t, sh = v & 7, v >> 8 & 7
+        dev = _s32(rd(R_MOD_DEV))
+        amc = _s16(rd(R_MOD_AMC))
+        if t == _MT_OFF:     # остальные регистры могут быть нулевыми — оставить прежние
+            m["mod"] = "off"
+            return
+        m["mod_freq"] = rd(R_MOD_FTW) * self.fs / 2**32
+        keyed = sh in (_SH_USQ, _SH_PRBS)
+        if keyed:
+            m["key_src"] = "prbs" if sh == _SH_PRBS else "rate"
+        elif sh < len(MOD_SHAPES):
+            m["mod_shape"] = MOD_SHAPES[sh]
+        if t == _MT_AM:
+            m["mod"] = "am"
+            m["am_dsbsc"] = amc == 0
+            if amc > 0:
+                m["am_depth"] = dev / amc
+        elif t == _MT_FM:
+            ftw = rd(R_FTW_LO) | (rd(R_FTW_HI) & 0xFFFF) << 32
+            if keyed:
+                m["mod"] = "fsk"
+                m["fsk_freq"] = ftw * self.fs / 2**48 + dev * self.fs / 2**32
+            else:
+                m["mod"], m["fm_dev"] = "fm", abs(dev) * self.fs / 2**32
+        elif t == _MT_PM:
+            if keyed:
+                m["mod"], m["psk_phase"] = "psk", (dev * 360.0 / 2**32) % 360.0
+            else:
+                m["mod"], m["pm_dev"] = "pm", abs(dev) * 360.0 / 2**32
+        elif t == _MT_PWM:
+            m["mod"], m["pwm_dev"] = "pwm", abs(dev) / 2**32
+        else:
+            m["mod"] = "off"
 
     # ---- чтение -----------------------------------------------------------
     def state(self):
@@ -135,6 +203,8 @@ class Awg:
             ph = rd(R_DACPH)
             st.update(dac_phase=ph >> 16 & 0x1FF, dac_phase_pos=ph & 0x1FF,
                       dac_locked=bool(ph >> 31))
+            self._load_mod()   # регистры могли поменять из другого процесса (awgctl)
+            st.update(self.mod)
         st.update(dac_phase_steps=DACPH_STEPS,
                   dac_phase_step_ps=1e12 / (self.fs * DACPH_STEPS))
         st.update(fs=self.fs, version="%d.%d" % (self.version >> 16, self.version & 0xFFFF),
@@ -143,12 +213,22 @@ class Awg:
 
     # ---- запись -----------------------------------------------------------
     def set(self, freq=None, wave=None, ampl=None, offset=None, duty=None, phase=None,
-            bandlimit=None):
+            bandlimit=None, **mod):
         """Пишет указанные параметры в теневые регистры и применяет их
         атомарно (одним APPLY). bandlimit — фронты меандра/пилы с
-        ограниченной полосой (BLEP)."""
+        ограниченной полосой (BLEP).
+
+        Модуляция (ключи MOD_DEFAULTS): mod — off/am/fm/pm/fsk/psk/pwm;
+        mod_shape, mod_freq [Гц] — форма и частота модулирующего сигнала
+        (для FSK/PSK mod_freq — скорость символов, key_src — rate/prbs);
+        am_depth (0..1.2), am_dsbsc; fm_dev [Гц]; pm_dev [°]; fsk_freq [Гц] —
+        вторая частота; psk_phase [°]; pwm_dev — доля периода."""
+        bad = set(mod) - set(MOD_DEFAULTS)
+        if bad:
+            raise AwgError("неизвестные параметры: %s" % ", ".join(sorted(bad)))
         wr, rd = self.regs.write, self.regs.read
         with self.lock:
+            m = self._check_mod(dict(self.mod, **mod))
             if freq is not None:
                 ftw = int(round(_clamp(float(freq), 0.0, self.fs / 2) * 2**48 / self.fs))
                 wr(R_FTW_LO, ftw & 0xFFFF_FFFF)
@@ -163,9 +243,13 @@ class Awg:
                 w = rd(R_WAVE) & 7
             if bandlimit is not None:
                 self.bandlimit = bool(bandlimit)
+            mreg = self._mod_regs(m, ftw)
+            for off, val in mreg.items():
+                wr(off, val)
+            self.mod = m
             # BLEP: INV = 2^46 / f32 (расстояние до фронта в отсчётах без деления в PL)
             f32 = ftw >> 16
-            bl = self.bandlimit and f32 >= BLEP_MIN_F32
+            bl = self.bandlimit and f32 >= BLEP_MIN_F32 and self._blep_ok(m, ftw)
             wr(R_INV, min((1 << 46) // f32, 0xFFFF_FFFF) if bl else 0)
             wr(R_WAVE, w | (WAVE_BLEP if bl else 0))
             if ampl is not None:
@@ -177,6 +261,70 @@ class Awg:
             if phase is not None:
                 wr(R_POFF, int(round((float(phase) % 360.0) / 360.0 * 2**32)) & 0xFFFF_FFFF)
             wr(R_APPLY, 1)
+
+    def _check_mod(self, m):
+        if m["mod"] not in MOD_TYPES:
+            raise AwgError("неизвестная модуляция: %r" % (m["mod"],))
+        if m["mod_shape"] not in MOD_SHAPES:
+            raise AwgError("неизвестная форма модуляции: %r" % (m["mod_shape"],))
+        if m["key_src"] not in KEY_SOURCES:
+            raise AwgError("неизвестный источник FSK/PSK: %r" % (m["key_src"],))
+        half = self.fs / 2
+        m["mod_freq"] = _clamp(float(m["mod_freq"]), 0.0, half)
+        m["am_depth"] = _clamp(float(m["am_depth"]), 0.0, 1.2)
+        m["am_dsbsc"] = bool(m["am_dsbsc"])
+        m["fm_dev"] = _clamp(float(m["fm_dev"]), 0.0, half)
+        m["pm_dev"] = _clamp(float(m["pm_dev"]), 0.0, 180.0)
+        m["fsk_freq"] = _clamp(float(m["fsk_freq"]), 0.0, half)
+        m["psk_phase"] = float(m["psk_phase"]) % 360.0
+        m["pwm_dev"] = _clamp(float(m["pwm_dev"]), 0.0, 0.5)
+        return m
+
+    def _mod_regs(self, m, ftw):
+        """Параметры модуляции -> значения регистров MOD*."""
+        kind = m["mod"]
+        sh = MOD_SHAPES.index(m["mod_shape"])
+        key = _SH_PRBS if m["key_src"] == "prbs" else _SH_USQ
+        u32 = lambda x: int(round(x * 2**32))  # noqa: E731  доля полного оборота/шкалы
+        dev, amc = 0, 0x7FFF
+        if kind == "am":
+            if m["am_dsbsc"]:
+                amc, dev = 0, 0x7FFF
+            else:   # пик огибающей = 1: несущая 1/(1+d), боковые d/(1+d)
+                d = m["am_depth"]
+                amc, dev = int(round(32767 / (1 + d))), int(round(32767 * d / (1 + d)))
+            t = _MT_AM
+        elif kind == "fm":
+            t, dev = _MT_FM, u32(m["fm_dev"] / self.fs)
+        elif kind == "pm":
+            t, dev = _MT_PM, u32(m["pm_dev"] / 360.0)
+        elif kind == "fsk":
+            t, sh = _MT_FM, key
+            dev = int(round(m["fsk_freq"] * 2**32 / self.fs)) - (ftw >> 16)
+        elif kind == "psk":
+            t, sh = _MT_PM, key
+            dev = u32(m["psk_phase"] / 360.0)
+        elif kind == "pwm":
+            t, dev = _MT_PWM, u32(m["pwm_dev"])
+        else:
+            t = _MT_OFF
+        dev = _clamp(_s32(dev) if kind == "psk" else dev, -2**31, 2**31 - 1)
+        return {R_MOD: t | sh << 8,
+                R_MOD_FTW: min(u32(m["mod_freq"] / self.fs), 0xFFFF_FFFF),
+                R_MOD_DEV: dev & 0xFFFF_FFFF,
+                R_MOD_AMC: amc & 0xFFFF}
+
+    def _blep_ok(self, m, ftw):
+        """BLEP считает положение фронта по частоте несущей: при FM/FSK с
+        заметной девиацией он бы ошибался."""
+        f = ftw * self.fs / 2**48
+        if m["mod"] == "fm":
+            lo, hi = f - m["fm_dev"], f + m["fm_dev"]
+        elif m["mod"] == "fsk":
+            lo, hi = min(f, m["fsk_freq"]), max(f, m["fsk_freq"])
+        else:
+            return True
+        return lo > 0 and hi / lo <= BLEP_FM_MAX_RATIO
 
     def set_dac_phase(self, steps):
         """Фаза такта ЦАП относительно данных, 0..DACPH_STEPS-1 шагов
