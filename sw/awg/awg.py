@@ -80,7 +80,11 @@ _TICKS_MAX = 2**32 - 1
 
 R_ATT = 0xC0          # PE4302: [5:0] код, 0.5 дБ/LSB; [31] идёт передача
 ATT_MAX_DB = 31.5
-LEVEL_MIN_DB = -100.0  # ниже амплитуда ЦАП — единицы LSB, уровень неточен
+LEVEL_MIN_DB = -100.0
+# Верх частоты выходного сигнала: выше 0.4·fs (49.15 МГц) зеркало fs − f слишком
+# близко и плохо давится ФНЧ платы ЦАП — на выходе биения с частотой fs − 2f.
+# Частота модуляции и девиация FM не ограничиваются (до fs/2).
+FREQ_MAX_REL = 0.4  # ниже амплитуда ЦАП — единицы LSB, уровень неточен
 
 TT_DEFAULTS = {"tt_center": 10e6, "tt_spacing": 10e3, "tt_balance": 0.0, "tt_phase": 0.0}
 
@@ -355,6 +359,7 @@ class Awg:
                            % (ident, ID_AWG1))
         self.version = self.regs.read(R_VERSION)
         self.fs = self.regs.read(R_FS)
+        self.fmax = FREQ_MAX_REL * self.fs
         self.bandlimit = True   # желание пользователя; в железе — только если f достаточна
         self.level_auto = False # UI: уровень одним числом (ЦАП + аттенюатор)
         if self.version < 0x0003_0006:
@@ -739,7 +744,7 @@ class Awg:
             self.tt["tt_balance"] = 20 * math.log10(a2 / a1)
 
     def _check_tt(self, t):
-        half = self.fs / 2
+        half = self.fmax
         t["tt_spacing"] = _clamp(float(t["tt_spacing"]), 0.0, half)
         t["tt_center"] = _clamp(float(t["tt_center"]), t["tt_spacing"] / 2,
                                 half - t["tt_spacing"] / 2)
@@ -799,7 +804,7 @@ class Awg:
     def _check_mt(self, m, comb=None):
         """Проверить параметры мультитона. comb — гребёнка {start, step, n,
         level, phases}: заменяет первые n тонов (остальные выключаются)."""
-        half = self.fs / 2
+        half = self.fmax
         if m["mt_norm"] not in MT_NORMS:
             raise AwgError("mt_norm: неизвестное значение %r" % (m["mt_norm"],))
         cur = self.mt["mt_tones"]
@@ -964,7 +969,7 @@ class Awg:
             raise AwgError("неизвестный свип: %r" % (w["sweep"],))
         lo = SWP_LOG_FMIN if w["sweep"] == "log" else 0.0
         for k in ("swp_start", "swp_stop", "swp_marker"):
-            w[k] = _clamp(float(w[k]), 0.0 if k == "swp_marker" else lo, self.fs / 2)
+            w[k] = _clamp(float(w[k]), 0.0 if k == "swp_marker" else lo, self.fmax)
         for k in ("swp_time", "swp_return"):
             w[k] = _clamp(float(w[k]), 0.0, SWP_TIME_MAX)
         for k in ("swp_hold_stop", "swp_hold_start"):
@@ -1084,7 +1089,7 @@ class Awg:
         st.update(dac_phase_steps=DACPH_STEPS,
                   dac_phase_step_ps=1e12 / (self.fs * DACPH_STEPS))
         st.update(fs=self.fs, version="%d.%d" % (self.version >> 16, self.version & 0xFFFF),
-                  sim=self.sim, freq_max=self.fs / 2)
+                  sim=self.sim, freq_max=self.fmax)
         return st
 
     # ---- запись -----------------------------------------------------------
@@ -1189,7 +1194,7 @@ class Awg:
             mod = {k: v for k, v in kw.items() if k in MOD_DEFAULTS}
             m = self._check_mod(dict(self.mod, **mod))
             if freq is not None:
-                ftw = int(round(_clamp(float(freq), 0.0, self.fs / 2) * 2**48 / self.fs))
+                ftw = int(round(_clamp(float(freq), 0.0, self.fmax) * 2**48 / self.fs))
                 wr(R_FTW_LO, ftw & 0xFFFF_FFFF)
                 wr(R_FTW_HI, ftw >> 32)
             elif two:
@@ -1338,7 +1343,7 @@ class Awg:
         m["am_dsbsc"] = bool(m["am_dsbsc"])
         m["fm_dev"] = _clamp(float(m["fm_dev"]), 0.0, half)
         m["pm_dev"] = _clamp(float(m["pm_dev"]), 0.0, 180.0)
-        m["fsk_freq"] = _clamp(float(m["fsk_freq"]), 0.0, half)
+        m["fsk_freq"] = _clamp(float(m["fsk_freq"]), 0.0, self.fmax)
         m["psk_phase"] = float(m["psk_phase"]) % 360.0
         lo = _clamp(float(m["pwm_min"]), 0.0, 1.0)
         hi = _clamp(float(m["pwm_max"]), 0.0, 1.0)

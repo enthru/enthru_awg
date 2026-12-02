@@ -64,7 +64,8 @@ waveform to the carrier) was done as part of Arb.
 
 - **Crystek CVHD-950-122.880** — a low phase noise VCXO, 3.3 V HCMOS output,
   Vc control input → the frequency can be trimmed (see 3.3).
-- fs = 122.88 MSPS, Nyquist 61.44 MHz.
+- fs = 122.88 MSPS, Nyquist 61.44 MHz. The signal frequency is limited to 0.4·fs = 49.152 MHz:
+  above it the fs − f image is too close and poorly suppressed by the DAC board filter (fs − 2f beats).
 - The frequency is a multiple of standard SDR rates (48 kHz × 2560), handy for
   amateur radio work and compatibility with the HPSDR ecosystem.
 
@@ -342,7 +343,7 @@ Next: calibration in volts (Vpp / dBm into 50 Ω), profiles, authentication
 | Parameter | Target |
 |---|---|
 | Sample rate | 122.88 MSPS, 14 bits |
-| Sine | 1 µHz – 50 MHz |
+| Sine | 1 µHz – 49.152 MHz (0.4·fs) |
 | Square / pulse | up to ~15 MHz (band-limited edges) |
 | Frequency step | 1 µHz (0.44 µHz internally) |
 | Arb | up to 256M samples (I/Q — 128M) in DDR, any sample rate up to 122.88 MSa/s |

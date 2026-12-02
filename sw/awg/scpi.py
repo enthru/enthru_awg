@@ -516,7 +516,7 @@ def setting(pattern, key, parse, fmt=nr, conv=None):
 
 
 def hz(s, p):
-    return number(p, "HZ", 0.0, s.a.fs / 2, 0.0, s.a.fs / 2)
+    return number(p, "HZ", 0.0, s.a.fmax, 0.0, s.a.fmax)   # 0.4·fs: выше — зеркало
 
 
 def sec(lo, hi):

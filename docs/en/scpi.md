@@ -78,7 +78,7 @@ pyvisa: resource `TCPIP::192.168.100.21::5025::SOCKET`,
 | Command | Values | |
 |---|---|---|
 | `[SOURce:]FUNCtion[:SHAPe]` | `SINusoid SQUare TRIangle RAMP NOISe DC TWOTone ARBitrary MTONe` | |
-| `[SOURce:]FREQuency[:CW\|:FIXed]` | 0…61.44 MHz | center in two-tone mode; in multitone mode — center, setting it shifts all tones |
+| `[SOURce:]FREQuency[:CW\|:FIXed]` | 0…49.152 MHz (0.4·fs) | center in two-tone mode; in multitone mode — center, setting it shifts all tones |
 | `[SOURce:]FUNCtion:SQUare:DCYCle` | 0…100 % | duty cycle |
 | `[SOURce:]FUNCtion:BLIMit` | ON/OFF | band-limited square and saw edges (BLEP) |
 | `[SOURce:]PHASe[:ADJust]` | −360…360° | phase |

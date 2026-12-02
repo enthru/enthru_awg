@@ -77,7 +77,7 @@ pyvisa: ресурс `TCPIP::192.168.100.21::5025::SOCKET`,
 | Команда | Значения | |
 |---|---|---|
 | `[SOURce:]FUNCtion[:SHAPe]` | `SINusoid SQUare TRIangle RAMP NOISe DC TWOTone ARBitrary MTONe` | |
-| `[SOURce:]FREQuency[:CW\|:FIXed]` | 0…61.44 МГц | в двухтоне — центр; в мультитоне — центр, установка сдвигает все тоны |
+| `[SOURce:]FREQuency[:CW\|:FIXed]` | 0…49.152 МГц (0.4·fs) | в двухтоне — центр; в мультитоне — центр, установка сдвигает все тоны |
 | `[SOURce:]FUNCtion:SQUare:DCYCle` | 0…100 % | скважность |
 | `[SOURce:]FUNCtion:BLIMit` | ON/OFF | фронты меандра и пилы с ограниченной полосой (BLEP) |
 | `[SOURce:]PHASe[:ADJust]` | −360…360° | фаза |
