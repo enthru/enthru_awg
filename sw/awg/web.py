@@ -15,11 +15,17 @@ API (JSON):
   POST /api/burst_stop       остановить пачку
   POST /api/clear_clip
   GET  /api/clock            замер частоты такта PL (~1 с)
+
+Настройки сохраняются в --state (по умолчанию /var/lib/enthru_awg/state.json,
+в --sim не сохраняются) не чаще раза в 3 с и восстанавливаются при запуске —
+вместе с включённым выходом.
 """
 import argparse
 import json
 import os
 import sys
+import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -95,16 +101,54 @@ class Handler(BaseHTTPRequestHandler):
             self._error(str(e))
 
 
+STATE_FILE = "/var/lib/enthru_awg/state.json"
+
+
+def restore_state(awg, path):
+    try:
+        with open(path) as f:
+            awg.restore(json.load(f))
+        print("настройки восстановлены из %s" % path, flush=True)
+    except FileNotFoundError:
+        pass
+    except (ValueError, TypeError, AwgError) as e:
+        print("не удалось восстановить %s: %s" % (path, e), flush=True)
+
+
+def save_loop(awg, path, period=3.0):
+    """Сохраняет снимок, если он изменился (в т.ч. после awgctl)."""
+    last = None
+    while True:
+        time.sleep(period)
+        try:
+            snap = awg.snapshot()
+            if snap != last:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                tmp = path + ".tmp"
+                with open(tmp, "w") as f:
+                    json.dump(snap, f, indent=1)
+                os.replace(tmp, path)
+                last = snap
+        except Exception as e:  # noqa: BLE001 — сохранение не должно ронять сервер
+            print("сохранение настроек: %s" % e, flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description="AWG web UI")
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--bind", default="0.0.0.0")
     ap.add_argument("--sim", action="store_true", help="без железа")
+    ap.add_argument("--state", default=None,
+                    help="файл настроек (по умолчанию %s, в --sim — нет)" % STATE_FILE)
     a = ap.parse_args()
     try:
         Handler.awg = Awg(sim=a.sim)
     except AwgError as e:
         sys.exit("AWG: %s" % e)
+    path = a.state or (None if a.sim else STATE_FILE)
+    if path:
+        restore_state(Handler.awg, path)
+        threading.Thread(target=save_loop, args=(Handler.awg, path), daemon=True).start()
     srv = ThreadingHTTPServer((a.bind, a.port), Handler)
     print("AWG web UI: http://%s:%d/%s" % (a.bind, a.port, " (sim)" if a.sim else ""))
     try:

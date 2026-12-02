@@ -293,6 +293,34 @@ class Awg:
             R_SYNC_CTRL: SYNC_SOURCES.index(t["sync_src"]) | (0x100 if t["sync_inv"] else 0),
         }
 
+    # ---- сохранение / восстановление настроек ----------------------------
+    _SNAP_KEYS = (("wave", "ampl", "offset", "duty", "phase", "bandlimit")
+                  + tuple(MOD_DEFAULTS) + tuple(SWEEP_DEFAULTS) + tuple(TT_DEFAULTS)
+                  + tuple(TRIG_DEFAULTS))
+
+    def snapshot(self):
+        """Все настройки, которые задаёт пользователь (для restore())."""
+        st = self.state()
+        d = {k: st[k] for k in self._SNAP_KEYS}
+        if st["wave"] != "twotone":      # в двухтоне частоты — tt_center/tt_spacing
+            d["freq"] = st["freq"]
+        d.update(enabled=st["enabled"], atten=st["atten"], dac_phase=st["dac_phase"])
+        return d
+
+    def restore(self, d):
+        """Применить снимок snapshot(); неизвестные ключи игнорируются."""
+        d = dict(d)
+        en, att, ph = d.pop("enabled", False), d.pop("atten", None), d.pop("dac_phase", None)
+        params = {k: v for k, v in d.items() if k in self._SNAP_KEYS or k == "freq"}
+        if params.get("wave") == "twotone":   # сначала выйти из модуляции/свипа
+            params["mod"], params["sweep"] = "off", "off"
+        self.set(**params)
+        if att is not None:
+            self.set_atten(att)
+        if ph is not None:
+            self.set_dac_phase(ph)
+        self.enable(bool(en))
+
     def set_atten(self, db):
         """Аттенюатор PE4302, 0..31.5 дБ, округление до 0.5 дБ. Сразу."""
         code = int(math.floor(_clamp(float(db), 0.0, ATT_MAX_DB) * 2 + 0.5))
