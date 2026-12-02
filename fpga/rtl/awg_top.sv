@@ -40,6 +40,13 @@ module awg_top (
     output logic        att_clk_o,     // PE4302: J5.5 CLK
     output logic        att_le_o,      //         J5.15 LE
     output logic        att_data_o,    //         J5.11 DATA
+    output logic        lcd_sck_o,     // ILI9341: J7.5  SCK  (PS SPI0 EMIO)
+    output logic        lcd_mosi_o,    //          J7.11 SDI
+    output logic        lcd_cs_o,      //          J7.15 CS
+    output logic        lcd_dc_o,      //          J7.12 DC
+    output logic        lcd_rst_o,     //          J8.5  RESET
+    output logic        lcd_bl_o,      //          J8.11 LED (подсветка)
+    input  logic        lcd_miso_i,    //          J8.12 SDO
     output logic [13:0] dac_dat_o,
     output logic        dac_clk_o,
     output logic [3:0]  led_n_o
@@ -83,7 +90,9 @@ module awg_top (
         .M_AXI_araddr  (araddr),  .M_AXI_arprot (arprot),
         .M_AXI_arvalid (arvalid), .M_AXI_arready(arready),
         .M_AXI_rdata   (rdata),   .M_AXI_rresp  (rresp),
-        .M_AXI_rvalid  (rvalid),  .M_AXI_rready (rready)
+        .M_AXI_rvalid  (rvalid),  .M_AXI_rready (rready),
+        .SPI0_SCLK_O   (lcd_sck_o), .SPI0_MOSI_O (lcd_mosi_o),
+        .SPI0_MISO_I   (lcd_miso_i), .SPI0_SS_O  (lcd_cs_o)
     );
 
     // --- регистры и DDS ------------------------------------------------------
@@ -116,6 +125,7 @@ module awg_top (
     logic               sync_inv, ph_msb, cyc;
     logic [5:0]         att_code;
     logic               att_load, att_busy;
+    logic [2:0]         lcd_ctl;
 
     logic [8:0] dacph, dacph_pos;
     logic       dacph_locked, clk_dac;
@@ -147,6 +157,7 @@ module awg_top (
         .sync_src_o(sync_src), .sync_inv_o(sync_inv),
         .trg_ext_i(trg_ext), .bst_run_i(bst_run), .trg_count_i(trg_count),
         .att_code_o(att_code), .att_load_o(att_load), .att_busy_i(att_busy),
+        .lcd_ctl_o(lcd_ctl),
         .dacph_o(dacph), .dacph_pos_i(dacph_pos), .dacph_locked_i(dacph_locked)
     );
 
@@ -216,6 +227,9 @@ module awg_top (
         .clk, .rstn, .code_i(att_code), .load_i(att_load), .busy_o(att_busy),
         .sclk_o(att_clk_o), .sdata_o(att_data_o), .le_o(att_le_o)
     );
+
+    // дисплей: DC/RST/подсветка из регистра LCD
+    assign {lcd_bl_o, lcd_rst_o, lcd_dc_o} = lcd_ctl;
 
     dac904_if u_dac (
         .clk, .clk_dac, .sample_i(sample), .dac_dat_o, .dac_clk_o

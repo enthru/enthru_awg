@@ -49,5 +49,23 @@ if {$ps7_gp0} {
         [get_bd_addr_segs M_AXI/Reg] -force
 }
 
+# Если задано `set ps7_spi0 1`, SPI0 (контроллер Cadence) выводится через
+# EMIO: порты SPI0_SCLK_O, SPI0_MOSI_O, SPI0_MISO_I, SPI0_SS_O (CS0).
+# Такт и включение контроллера делает Linux (оверлей + драйвер spi-cadence).
+if {![info exists ps7_spi0]} { set ps7_spi0 0 }
+if {$ps7_spi0} {
+    set_property -dict [list \
+        CONFIG.PCW_SPI0_PERIPHERAL_ENABLE 1 \
+        CONFIG.PCW_SPI0_SPI0_IO EMIO \
+    ] $ps
+    foreach {pin dir} {SPI0_SCLK_O O SPI0_MOSI_O O SPI0_MISO_I I SPI0_SS_O O} {
+        create_bd_port -dir $dir $pin
+        connect_bd_net [get_bd_pins ps7/$pin] [get_bd_ports $pin]
+    }
+    # входы, которые в режиме мастера не нужны: SS_I = 1 (нет mode fault)
+    set one [create_bd_cell -type ip -vlnv xilinx.com:ip:xlconstant one]
+    connect_bd_net [get_bd_pins one/dout] [get_bd_pins ps7/SPI0_SS_I]
+}
+
 validate_bd_design
 save_bd_design

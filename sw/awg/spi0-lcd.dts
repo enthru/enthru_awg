@@ -1,0 +1,33 @@
+// Оверлей: включить PS SPI0 (Cadence, выведен через EMIO на J7) и spidev на CS0.
+//   dtc -@ -I dts -O dtb -o spi0-lcd.dtbo spi0-lcd.dts
+//   mkdir /sys/kernel/config/device-tree/overlays/spi0-lcd
+//   cat spi0-lcd.dtbo > /sys/kernel/config/device-tree/overlays/spi0-lcd/dtbo
+//
+// В базовом DT платы нет __symbols__, поэтому узел задан путём, а clkc —
+// числом: phandle 1 (как в clocks = <1 25>, <1 34> у spi@e0006000).
+// Такт ref SPI0 (clkc 25) = 200 МГц от IO PLL 1000 МГц: SCLK = 200/2^n,
+// через EMIO не больше 25 МГц.
+// compatible "rohm,dh2228fv" — одна из строк, которые spidev принимает из DT.
+/dts-v1/;
+/plugin/;
+
+/ {
+	fragment@0 {
+		target-path = "/axi/spi@e0006000";
+		__overlay__ {
+			status = "okay";
+			num-cs = <1>;
+			is-decoded-cs = <0>;
+			assigned-clocks = <1 25>;
+			assigned-clock-rates = <200000000>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			lcd@0 {
+				compatible = "rohm,dh2228fv";
+				reg = <0>;
+				spi-max-frequency = <25000000>;
+			};
+		};
+	};
+};

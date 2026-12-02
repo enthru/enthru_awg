@@ -11,6 +11,7 @@ file mkdir $outdir
 
 create_project -force awg $outdir/prj -part $part
 set ps7_gp0 1
+set ps7_spi0 1
 source $root/fpga/scripts/ps7_bd.tcl
 add_files -norecurse [make_wrapper -files [get_files ps.bd] -top]
 

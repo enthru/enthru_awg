@@ -64,6 +64,23 @@ set_property DRIVE 4 [get_ports {att_clk_o att_le_o att_data_o}]
 set_property SLEW SLOW [get_ports {att_clk_o att_le_o att_data_o}]
 
 # ---------------------------------------------------------------------------
+# Дисплей ILI9341: SPI от PS SPI0 через EMIO (до 25 МГц), DC/RST/LED — регистр LCD
+# ---------------------------------------------------------------------------
+set_property PACKAGE_PIN T20 [get_ports lcd_sck_o]    ;# PLUG7  J7.5   IO_L15P_T2_DQS_34
+set_property PACKAGE_PIN V20 [get_ports lcd_mosi_o]   ;# TXD7   J7.11  IO_L16P_T2_34
+set_property PACKAGE_PIN U20 [get_ports lcd_cs_o]     ;# RST7   J7.15  IO_L15N_T2_DQS_34
+set_property PACKAGE_PIN W20 [get_ports lcd_dc_o]     ;# RXD7   J7.12  IO_L16N_T2_34
+set_property PACKAGE_PIN Y18 [get_ports lcd_rst_o]    ;# PLUG8  J8.5   IO_L17P_T2_34
+set_property PACKAGE_PIN V16 [get_ports lcd_bl_o]     ;# TXD8   J8.11  IO_L18P_T2_34
+set_property PACKAGE_PIN W16 [get_ports lcd_miso_i]   ;# RXD8   J8.12  IO_L18N_T2_34
+set_property IOSTANDARD LVCMOS33 [get_ports {lcd_*}]
+set_property DRIVE 8 [get_ports {lcd_sck_o lcd_mosi_o lcd_cs_o lcd_dc_o lcd_rst_o lcd_bl_o}]
+set_property PULLTYPE PULLUP [get_ports lcd_miso_i]
+# пути PS SPI0 (EMIO) <-> выводы: асинхронны к PL, не анализируются
+set_false_path -to   [get_ports {lcd_*_o}]
+set_false_path -from [get_ports lcd_miso_i]
+
+# ---------------------------------------------------------------------------
 # Предложения, пока не подключено
 # ---------------------------------------------------------------------------
 # DAC PD:          Y17 = IO_L7N_T1_34 = RST4  = J4.15

@@ -36,6 +36,7 @@ module tb_awg_regs;
     logic signed [15:0] tt_a1, tt_a2;
     logic [5:0]         att_code;
     logic               att_load, att_busy, att_clk, att_le, att_data;
+    logic [2:0]         lcd_ctl;
 
     awg_regs dut (
         .clk, .rstn,
@@ -59,6 +60,7 @@ module tb_awg_regs;
         .tt_ftw_o(tt_ftw), .tt_poff_o(tt_poff), .tt_a1_o(tt_a1), .tt_a2_o(tt_a2),
         .trg_ext_i(1'b0), .bst_run_i(1'b0), .trg_count_i(16'd0),
         .att_code_o(att_code), .att_load_o(att_load), .att_busy_i(att_busy),
+        .lcd_ctl_o(lcd_ctl),
         .dacph_o(), .dacph_pos_i(9'd0), .dacph_locked_i(1'b1)
     );
 
@@ -191,7 +193,7 @@ module tb_awg_regs;
         check("mod_dev", mod_dev, 32'hF000_0001);
         axi_write(16'h40, 32'h0);
         axi_write(16'h0C, 32'd1);
-        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_0006);
+        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_0007);
 
         // PE4302: после сброса передан 0; запись 0x2D (22.5 дБ), две подряд — передаётся последняя
         wait (!att_busy);
@@ -205,6 +207,12 @@ module tb_awg_regs;
         wait (!att_busy);
         check("PE4302 last code", {26'd0, pe_q}, 32'h3E);
         axi_read (16'hC0, r);  check("ATT idle", r, 32'h3E);
+
+        // дисплей: DC/RST/BL, после сброса 0
+        check("LCD after reset", {29'd0, lcd_ctl}, 32'd0);
+        axi_write(16'hC4, 32'hFFFF_FFF5);
+        axi_read (16'hC4, r);  check("LCD reg", r, 32'h5);
+        check("LCD pins", {29'd0, lcd_ctl}, 32'h5);
 
         // бурст/триггер: тень, CMD-импульсы, STAT
         axi_write(16'hA0, 32'd3);
