@@ -18,6 +18,8 @@ module tb_awg_regs;
     logic [47:0]        ftw;
     logic [31:0]        poff, duty;
     logic [2:0]         wave;
+    logic               blep;
+    logic [31:0]        inv;
     logic signed [15:0] ampl, offs;
     logic signed [13:0] sample;
 
@@ -30,6 +32,7 @@ module tb_awg_regs;
         .s_rdata(rdata), .s_rresp(rresp), .s_rvalid(rvalid), .s_rready(rready),
         .enable_o(enable), .phase_rst_o(phase_rst),
         .ftw_o(ftw), .poff_o(poff), .wave_o(wave), .duty_o(duty),
+        .blep_o(blep), .inv_o(inv),
         .ampl_o(ampl), .offs_o(offs), .clip_i(clip),
         .dacph_o(), .dacph_pos_i(9'd0), .dacph_locked_i(1'b1)
     );
@@ -37,6 +40,7 @@ module tb_awg_regs;
     dds_core u_dds (
         .clk, .enable_i(enable), .phase_rst_i(phase_rst),
         .ftw_i(ftw), .poff_i(poff), .wave_i(wave), .duty_i(duty),
+        .blep_i(blep), .inv_i(inv),
         .ampl_i(ampl), .offs_i(offs), .sample_o(sample), .clip_o(clip)
     );
 

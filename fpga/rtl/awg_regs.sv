@@ -5,7 +5,7 @@
 // атомарно записью в APPLY: частота, фаза, форма и амплитуда меняются
 // в одном такте.
 module awg_regs #(
-    parameter logic [31:0] VERSION = 32'h0002_0001,
+    parameter logic [31:0] VERSION = 32'h0002_0002,
     parameter logic [31:0] FS_HZ   = 32'd122_880_000
 ) (
     input  logic        clk,
@@ -36,6 +36,8 @@ module awg_regs #(
     output logic [47:0]        ftw_o,
     output logic [31:0]        poff_o,
     output logic [2:0]         wave_o,
+    output logic               blep_o,
+    output logic [31:0]        inv_o,
     output logic [31:0]        duty_o,
     output logic signed [15:0] ampl_o,
     output logic signed [15:0] offs_o,
@@ -65,11 +67,14 @@ module awg_regs #(
     localparam logic [7:0] A_CLKCNT  = 8'h30;
     localparam logic [7:0] A_FS      = 8'h34;
     localparam logic [7:0] A_DACPH   = 8'h38;
+    localparam logic [7:0] A_INV     = 8'h3C;
 
     // теневые
     logic [47:0]        sh_ftw;
     logic [31:0]        sh_poff, sh_duty;
     logic [2:0]         sh_wave;
+    logic               sh_blep;
+    logic [31:0]        sh_inv;
     logic signed [15:0] sh_ampl, sh_offs;
 
     logic        clip_sticky;
@@ -91,6 +96,8 @@ module awg_regs #(
             sh_ftw  <= '0;            ftw_o  <= '0;
             sh_poff <= '0;            poff_o <= '0;
             sh_wave <= '0;            wave_o <= '0;
+            sh_blep <= 1'b0;          blep_o <= 1'b0;
+            sh_inv  <= '0;            inv_o  <= '0;
             sh_duty <= 32'h8000_0000; duty_o <= 32'h8000_0000;
             sh_ampl <= 16'sh7FFF;     ampl_o <= 16'sh7FFF;
             sh_offs <= '0;            offs_o <= '0;
@@ -118,12 +125,17 @@ module awg_regs #(
                     A_APPLY: if (s_wdata[0]) begin
                         ftw_o  <= sh_ftw;   poff_o <= sh_poff;
                         wave_o <= sh_wave;  duty_o <= sh_duty;
+                        blep_o <= sh_blep;  inv_o  <= sh_inv;
                         ampl_o <= sh_ampl;  offs_o <= sh_offs;
                     end
                     A_FTW_LO: sh_ftw[31:0]  <= s_wdata;
                     A_FTW_HI: sh_ftw[47:32] <= s_wdata[15:0];
                     A_POFF:   sh_poff <= s_wdata;
-                    A_WAVE:   sh_wave <= s_wdata[2:0];
+                    A_WAVE: begin
+                        sh_wave <= s_wdata[2:0];
+                        sh_blep <= s_wdata[8];
+                    end
+                    A_INV:    sh_inv  <= s_wdata;
                     A_DUTY:   sh_duty <= s_wdata;
                     A_AMPL:   sh_ampl <= s_wdata[15:0];
                     A_OFFS:   sh_offs <= s_wdata[15:0];
@@ -149,7 +161,8 @@ module awg_regs #(
                     A_FTW_LO:  s_rdata <= sh_ftw[31:0];
                     A_FTW_HI:  s_rdata <= {16'd0, sh_ftw[47:32]};
                     A_POFF:    s_rdata <= sh_poff;
-                    A_WAVE:    s_rdata <= {29'd0, sh_wave};
+                    A_WAVE:    s_rdata <= {23'd0, sh_blep, 5'd0, sh_wave};
+                    A_INV:     s_rdata <= sh_inv;
                     A_DUTY:    s_rdata <= sh_duty;
                     A_AMPL:    s_rdata <= {{16{sh_ampl[15]}}, sh_ampl};
                     A_OFFS:    s_rdata <= {{16{sh_offs[15]}}, sh_offs};

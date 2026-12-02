@@ -69,7 +69,10 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 0;
 .row input[type=number] { padding: 6px 8px; text-align: right; width: 100%; }
 .row .hint { grid-column: 2 / -1; font-size: 12px; color: var(--muted); margin-top: -6px; }
 input[type=range] { width: 100%; accent-color: var(--accent); background: transparent; border: 0; }
-.row.hidden { display: none; }
+.row.hidden, .toggle.hidden { display: none; }
+.toggle { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 13px;
+  color: var(--muted); cursor: pointer; flex-wrap: wrap; }
+.toggle input { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
 
 canvas { width: 100%; height: 180px; display: block; border-radius: 8px; background: var(--panel2); }
 .status { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
@@ -96,6 +99,11 @@ canvas { width: 100%; height: 180px; display: block; border-radius: 8px; backgro
     <section class="card full">
       <h2>Форма</h2>
       <div class="waves" id="waves"></div>
+      <label class="toggle" id="bl_row">
+        <input type="checkbox" id="bl">
+        <span>Сглаживание фронтов (BLEP) — без двоения фронтов и наложения спектра</span>
+        <span class="pill" id="bl_state"></span>
+      </label>
     </section>
 
     <section class="card">
@@ -255,6 +263,10 @@ function render(s) {
   const a = Math.abs(s.ampl);
   $("dbfs").textContent = a > 0 ? `${(20 * Math.log10(a)).toFixed(2)} dBFS` : "−∞ dBFS";
   $("duty_row").classList.toggle("hidden", s.wave !== "square");
+  const edgy = s.wave === "square" || s.wave === "saw";
+  $("bl_row").classList.toggle("hidden", !edgy);
+  $("bl").checked = !!s.bandlimit;
+  $("bl_state").textContent = s.bandlimit_active ? "активно" : (s.bandlimit ? "неактивно: низкая частота" : "выкл");
   $("clip").classList.toggle("on", s.clip);
   if (s.dac_phase_steps !== undefined) {
     setIfIdle($("dacph"), s.dac_phase); setIfIdle($("dacph_r"), s.dac_phase);
@@ -325,6 +337,7 @@ $("clockbtn").onclick = async () => {
   } catch (e) { $("clock").textContent = "ошибка"; setErr(e.message); }
 };
 window.addEventListener("resize", draw);
+$("bl").onchange = () => push({ bandlimit: $("bl").checked });
 const N_PH = 448;
 const setPh = (v) => push({ dac_phase: ((Math.round(v) % N_PH) + N_PH) % N_PH });
 $("dacph_r").oninput = () => { $("dacph").value = $("dacph_r").value; setPh(+$("dacph_r").value); };

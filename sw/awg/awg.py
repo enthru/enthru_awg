@@ -14,7 +14,10 @@ SIZE = 0x1_0000
 R_ID, R_VERSION, R_CTRL, R_APPLY = 0x00, 0x04, 0x08, 0x0C
 R_FTW_LO, R_FTW_HI, R_POFF, R_WAVE = 0x10, 0x14, 0x18, 0x1C
 R_DUTY, R_AMPL, R_OFFS, R_STATUS = 0x20, 0x24, 0x28, 0x2C
-R_CLKCNT, R_FS, R_DACPH = 0x30, 0x34, 0x38
+R_CLKCNT, R_FS, R_DACPH, R_INV = 0x30, 0x34, 0x38, 0x3C
+
+WAVE_BLEP = 1 << 8   # бит WAVE: фронты с ограниченной полосой
+BLEP_MIN_F32 = 1 << 14  # ниже — INV не помещается в 32 бита, BLEP не нужен
 
 DACPH_STEPS = 448   # шагов MMCM на период такта (8 * 56)
 
@@ -34,7 +37,7 @@ class _SimRegs:
         self.r = {R_ID: ID_AWG1, R_VERSION: 0x0002_0000, R_CTRL: 0,
                   R_FTW_LO: 0, R_FTW_HI: 0, R_POFF: 0, R_WAVE: 0,
                   R_DUTY: 0x8000_0000, R_AMPL: 0x7FFF, R_OFFS: 0,
-                  R_STATUS: 0, R_FS: 122_880_000, R_DACPH: 0}
+                  R_STATUS: 0, R_FS: 122_880_000, R_DACPH: 0, R_INV: 0}
         self.t0 = time.monotonic()
 
     def read(self, off):
@@ -59,7 +62,7 @@ class _SimRegs:
         elif off in (R_FTW_HI, R_AMPL, R_OFFS):
             self.r[off] = val & 0xFFFF
         elif off == R_WAVE:
-            self.r[off] = val & 7
+            self.r[off] = val & 0x107
         elif off == R_DACPH:
             self.r[off] = val & 0x1FF
         else:
@@ -109,6 +112,7 @@ class Awg:
                            % (ident, ID_AWG1))
         self.version = self.regs.read(R_VERSION)
         self.fs = self.regs.read(R_FS)
+        self.bandlimit = True   # желание пользователя; в железе — только если f достаточна
 
     # ---- чтение -----------------------------------------------------------
     def state(self):
@@ -125,6 +129,8 @@ class Awg:
                 "duty": rd(R_DUTY) / 2**32,
                 "phase": rd(R_POFF) * 360.0 / 2**32,
                 "clip": bool(rd(R_STATUS) & 1),
+                "bandlimit": self.bandlimit,
+                "bandlimit_active": bool(rd(R_WAVE) & WAVE_BLEP),
             }
             ph = rd(R_DACPH)
             st.update(dac_phase=ph >> 16 & 0x1FF, dac_phase_pos=ph & 0x1FF,
@@ -136,19 +142,32 @@ class Awg:
         return st
 
     # ---- запись -----------------------------------------------------------
-    def set(self, freq=None, wave=None, ampl=None, offset=None, duty=None, phase=None):
+    def set(self, freq=None, wave=None, ampl=None, offset=None, duty=None, phase=None,
+            bandlimit=None):
         """Пишет указанные параметры в теневые регистры и применяет их
-        атомарно (одним APPLY)."""
-        wr = self.regs.write
+        атомарно (одним APPLY). bandlimit — фронты меандра/пилы с
+        ограниченной полосой (BLEP)."""
+        wr, rd = self.regs.write, self.regs.read
         with self.lock:
             if freq is not None:
                 ftw = int(round(_clamp(float(freq), 0.0, self.fs / 2) * 2**48 / self.fs))
                 wr(R_FTW_LO, ftw & 0xFFFF_FFFF)
                 wr(R_FTW_HI, ftw >> 32)
+            else:
+                ftw = rd(R_FTW_LO) | (rd(R_FTW_HI) & 0xFFFF) << 32
             if wave is not None:
                 if wave not in WAVES:
                     raise AwgError("неизвестная форма: %r" % (wave,))
-                wr(R_WAVE, WAVES.index(wave))
+                w = WAVES.index(wave)
+            else:
+                w = rd(R_WAVE) & 7
+            if bandlimit is not None:
+                self.bandlimit = bool(bandlimit)
+            # BLEP: INV = 2^46 / f32 (расстояние до фронта в отсчётах без деления в PL)
+            f32 = ftw >> 16
+            bl = self.bandlimit and f32 >= BLEP_MIN_F32
+            wr(R_INV, min((1 << 46) // f32, 0xFFFF_FFFF) if bl else 0)
+            wr(R_WAVE, w | (WAVE_BLEP if bl else 0))
             if ampl is not None:
                 wr(R_AMPL, int(round(_clamp(float(ampl), -1.0, 1.0) * 32767)) & 0xFFFF)
             if offset is not None:

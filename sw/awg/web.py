@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from awg import Awg, AwgError  # noqa: E402
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-SET_KEYS = ("freq", "wave", "ampl", "offset", "duty", "phase")
+SET_KEYS = ("freq", "wave", "ampl", "offset", "duty", "phase", "bandlimit")
 
 
 class Handler(BaseHTTPRequestHandler):
