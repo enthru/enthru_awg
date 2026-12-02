@@ -1,0 +1,1007 @@
+#!/usr/bin/env python3
+"""SCPI-сервер AWG: raw TCP (порт 5025), IEEE 488.2 + дерево команд в стиле
+привычных функциональных генераторов. Список команд — docs/scpi.md.
+
+Обычно запускается из web.py (--scpi-port, тот же объект Awg, общие
+сохранение настроек и каталог Arb). Отдельно:
+  sudo python3 scpi.py [--port 5025] [--sim]
+
+Только stdlib (Python 3.8+). Сообщения об ошибках — по-английски (так принято
+в SCPI); тексты AwgError переводятся через i18n.
+"""
+import argparse
+import collections
+import itertools
+import math
+import os
+import re
+import socket
+import socketserver
+import sys
+import threading
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from awg import (ARB_DIR, MOD_DEFAULTS, SWEEP_DEFAULTS, TRIG_DEFAULTS,  # noqa: E402
+                 TT_DEFAULTS, Awg, AwgError)
+from i18n import tr  # noqa: E402
+
+PORT = 5025
+ERRQ_MAX = 20
+MSG_MAX = 1 << 16          # длина сообщения без блоков данных
+NCYC_MAX = 2**32 - 1
+INF_NR = "9.9E+37"         # SCPI: «бесконечность» в ответах
+
+ERRORS = {
+    -100: "Command error", -102: "Syntax error", -104: "Data type error",
+    -108: "Parameter not allowed", -109: "Missing parameter", -113: "Undefined header",
+    -131: "Invalid suffix", -151: "Invalid string data", -200: "Execution error",
+    -221: "Settings conflict", -222: "Data out of range", -224: "Illegal parameter value",
+    -250: "Mass storage error", -256: "File name not found", -257: "File name error",
+    -350: "Queue overflow", -363: "Input buffer overrun",
+}
+
+
+class ScpiError(Exception):
+    def __init__(self, code, info=None):
+        super().__init__(code, info)
+        self.code, self.info = code, info
+
+    def text(self):
+        s = ERRORS.get(self.code, "Error")
+        if self.info:
+            s += "; " + str(self.info)
+        return '%d,"%s"' % (self.code, s.replace('"', "'"))
+
+
+# ---- мнемоники и дерево команд ---------------------------------------------
+_SUFFIX = re.compile(r"^([A-Z_]+?)(\d+)$")
+
+
+class Mn:
+    """Мнемоника: короткая форма — заглавные буквы (FREQuency -> FREQ)."""
+    __slots__ = ("short", "long", "opt")
+
+    def __init__(self, m, opt=False):
+        self.short = "".join(c for c in m if not c.islower())
+        self.long, self.opt = m.upper(), opt
+
+    def match(self, tok):
+        if tok in (self.short, self.long):
+            return True
+        m = _SUFFIX.match(tok)       # SOUR1, OUTP1 — канал один
+        return bool(m) and m.group(2) == "1" and m.group(1) in (self.short, self.long)
+
+
+def _pattern(p):
+    return [Mn(n.strip("[]"), n.startswith("[")) for n in p.split(":")]
+
+
+def _match(pat, toks, i=0, j=0):
+    if j == len(toks):
+        return all(n.opt for n in pat[i:])
+    if i == len(pat):
+        return False
+    n = pat[i]
+    return ((n.match(toks[j]) and _match(pat, toks, i + 1, j + 1))
+            or (n.opt and _match(pat, toks, i + 1, j)))
+
+
+CMDS = []      # (узлы, установка, запрос)
+COMMON = {}    # "*IDN?" -> fn
+
+
+def cmd(pattern, set=None, query=None):   # noqa: A002
+    CMDS.append((_pattern(pattern), set, query))
+
+
+def common(name):
+    def deco(fn):
+        COMMON[name] = fn
+        return fn
+    return deco
+
+
+def _lookup(toks, q):
+    for pat, s, g in CMDS:
+        fn = g if q else s
+        if fn and _match(pat, toks):
+            return fn
+    return None
+
+
+# ---- разбор параметров -------------------------------------------------------
+def _split(s, sep):
+    """Деление по sep вне кавычек."""
+    out, cur, q = [], [], None
+    for c in s:
+        if q:
+            if c == q:
+                q = None
+        elif c in "\"'":
+            q = c
+        elif c == sep:
+            out.append("".join(cur))
+            cur = []
+            continue
+        cur.append(c)
+    if q:
+        raise ScpiError(-151, "unterminated string")
+    out.append("".join(cur))
+    return out
+
+
+class Block:
+    """Блок данных #<n><len><данные>; данные — во временном файле."""
+
+    def __init__(self, path, size):
+        self.path, self.size, self.used = path, size, False
+
+    def drop(self):
+        if not self.used:
+            try:
+                os.remove(self.path)
+            except OSError:
+                pass
+
+
+_NUM = re.compile(r"^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*([A-Za-z%]*)$")
+_PRE = {"": 1.0, "G": 1e9, "MA": 1e6, "K": 1e3, "M": 1e-3, "U": 1e-6, "N": 1e-9, "P": 1e-12}
+
+
+def _text(p):
+    if isinstance(p, Block):
+        raise ScpiError(-104, "block data not allowed")
+    return p
+
+
+def number(p, unit=None, lo=None, hi=None, mn=None, mx=None, dflt=None):
+    """Число с единицей (unit — базовая: HZ, S, PCT, DEG, DB…, кортеж — варианты)
+    и словами MIN/MAX/DEF. Вне [lo, hi] — ошибка -222."""
+    s = _text(p).strip()
+    u = s.upper()
+    for kws, val in ((("MIN", "MINIMUM"), mn), (("MAX", "MAXIMUM"), mx), (("DEF", "DEFAULT"), dflt)):
+        if u in kws:
+            if val is None:
+                raise ScpiError(-224, s)
+            return float(val)
+    m = _NUM.match(s)
+    if not m:
+        raise ScpiError(-104, s)
+    x, sfx = float(m.group(1)), m.group(2).upper()
+    if sfx:
+        k = None
+        for base in ((unit,) if isinstance(unit, str) else unit or ()):
+            if sfx.endswith(base):
+                pre = sfx[:-len(base)]
+                k = 1e6 if base == "HZ" and pre == "M" else _PRE.get(pre)   # MHZ — мега
+                if k is not None:
+                    break
+        if k is None:
+            raise ScpiError(-131, sfx)
+        x *= k
+    if (lo is not None and x < lo) or (hi is not None and x > hi):
+        raise ScpiError(-222, s)
+    return x
+
+
+def integer(p, lo, hi, special=None):
+    u = _text(p).strip().upper()
+    if special and u in special:
+        return special[u]
+    x = number(p, lo=lo, hi=hi, mn=lo, mx=hi)
+    return int(round(x))
+
+
+def boolean(p):
+    u = _text(p).strip().upper()
+    if u == "ON":
+        return True
+    if u == "OFF":
+        return False
+    return number(p) != 0
+
+
+def choice(p, table):
+    u = _text(p).strip().upper()
+    for mnem, val in table:
+        if Mn(mnem).match(u):
+            return val
+    raise ScpiError(-224, p.strip())
+
+
+def short(table, val):
+    for mnem, v in table:
+        if v == val:
+            return Mn(mnem).short
+    return str(val).upper()
+
+
+def string(p):
+    s = _text(p).strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in "\"'":
+        return s[1:-1].replace(s[0] * 2, s[0])
+    if s and not any(c in s for c in "\"'"):
+        return s
+    raise ScpiError(-151, s)
+
+
+def nr(x):
+    return "%.12G" % x
+
+
+def nb(x):
+    return "1" if x else "0"
+
+
+def qs(s):
+    return '"%s"' % str(s).replace('"', '""')
+
+
+def _one(args):
+    if not args:
+        raise ScpiError(-109)
+    if len(args) > 1:
+        raise ScpiError(-108)
+    return args[0]
+
+
+def _none(args):
+    if args:
+        raise ScpiError(-108)
+
+
+# ---- состояние прибора и сеанс ----------------------------------------------
+MEM_DEFAULTS = {
+    "spacing": "lin", "bmode": "trig", "binf": False,
+    "arb_fmt": None, "arb_rate": None, "arb_gain": 1.0, "arb_norm": True,
+    "arb_start": 0, "arb_count": None, "arb_mode": "loop",
+}
+
+
+class Device:
+    """Общее для всех подключений: Awg, каталог Arb и настройки SCPI, которых
+    нет в Awg (вид свипа и режим бурста, пока они выключены; параметры ARB:LOAD)."""
+
+    def __init__(self, awg, arb_dir):
+        self.awg, self.arb_dir = awg, arb_dir
+        self.mem = dict(MEM_DEFAULTS)
+        self.last = {}       # заданные значения: запрос вернёт их, а не квант регистра
+        self._n = itertools.count()
+
+    def shown(self, key, v):
+        """Значение для ответа: заданное, если прибор держит его с точностью до
+        шага регистра (VOLT 0.5 -> 0.5, а не 0.500015); иначе — фактическое."""
+        lv = self.last.get(key)
+        if isinstance(v, float) and isinstance(lv, (int, float)) and not isinstance(lv, bool):
+            if abs(v - lv) <= max(1e-4 * abs(lv), 1.0 / 32767):
+                return float(lv)
+        return v
+
+    def spill(self):
+        os.makedirs(self.arb_dir, exist_ok=True)
+        return os.path.join(self.arb_dir, ".scpi-%d-%d.part" % (os.getpid(), next(self._n)))
+
+    def path(self, name):
+        name = re.sub(r"[^\w.+-]", "_", os.path.basename(str(name)))
+        if not name or name.startswith(".") or name.endswith(".part"):
+            raise ScpiError(-257, name)
+        return os.path.join(self.arb_dir, name)
+
+
+class Session:
+    """Подключение: очередь ошибок, регистры состояния 488.2, текущий путь."""
+
+    def __init__(self, dev):
+        self.dev, self.a = dev, dev.awg
+        self.err = collections.deque()
+        self.esr = self.ese = self.sre = 0
+        self.path = []
+        self.dl_name = None
+
+    def push(self, e):
+        if len(self.err) >= ERRQ_MAX:
+            self.err[-1] = ScpiError(-350)
+        else:
+            self.err.append(e)
+        c = -e.code
+        self.esr |= (0x20 if 100 <= c < 200 else 0x10 if 200 <= c < 300
+                     else 0x08 if 300 <= c < 400 else 0x04 if 400 <= c < 500 else 0)
+
+    def stb(self):
+        s = (4 if self.err else 0) | (0x20 if self.esr & self.ese else 0)
+        return s | (0x40 if s & self.sre else 0)
+
+    def execute(self, text, blocks=()):
+        """Одно сообщение (единицы через ';') -> список ответов на запросы.
+        Ошибочная единица пропускается (ошибка — в очередь), остальные выполняются."""
+        out = []
+        try:
+            units = _split(text, ";")
+        except ScpiError as e:
+            self.push(e)
+            return out
+        for unit in units:
+            unit = unit.strip()
+            if not unit:
+                continue
+            try:
+                r = self._unit(unit, blocks)
+            except ScpiError as e:
+                self.push(e)
+                continue
+            except AwgError as e:
+                self.push(ScpiError(-200, tr(str(e), "en")))
+                continue
+            except OSError as e:
+                self.push(ScpiError(-250, e.strerror or str(e)))
+                continue
+            except (ValueError, TypeError) as e:
+                self.push(ScpiError(-224, str(e)))
+                continue
+            except Exception as e:  # noqa: BLE001 — соединение не должно падать
+                self.push(ScpiError(-200, "%s: %s" % (type(e).__name__, e)))
+                continue
+            if r is not None:
+                out.append(r)
+        return out
+
+    def _unit(self, unit, blocks):
+        m = re.match(r"(\S+)\s*(.*)$", unit, re.S)
+        hdr, rest = m.group(1), m.group(2).strip()
+        q = hdr.endswith("?")
+        h = hdr[:-1] if q else hdr
+        if "?" in h or not h:
+            raise ScpiError(-102, hdr)
+        args = []
+        if rest:
+            for x in _split(rest, ","):
+                x = x.strip()
+                if not x:
+                    raise ScpiError(-109)
+                b = re.match(r"^\x01(\d+)\x01$", x)
+                args.append(blocks[int(b.group(1))] if b else x)
+        if h.startswith("*"):
+            fn = COMMON.get(h.upper() + ("?" if q else ""))
+            if not fn:
+                raise ScpiError(-113, hdr)
+            r = fn(self, args)
+            return r if q else None
+        toks = h.lstrip(":").upper().split(":")
+        if "" in toks:
+            raise ScpiError(-102, hdr)
+        cands = [toks] if h.startswith(":") or not self.path else [self.path + toks, toks]
+        for t in cands:
+            fn = _lookup(t, q)
+            if fn:
+                self.path = t[:-1]
+                r = fn(self, args)
+                return r if q else None
+        raise ScpiError(-113, hdr)
+
+    # помощники
+    def st(self):
+        return self.a.state()
+
+    def set(self, **kw):
+        self.a.set(**kw)
+
+
+# ---- общие команды IEEE 488.2 ------------------------------------------------
+@common("*IDN?")
+def _idn(s, a):
+    _none(a)
+    return "enthru,AWG1,0,%s" % s.st()["version"]
+
+
+@common("*RST")
+def _rst(s, a):
+    _none(a)
+    reset(s.dev)
+
+
+def reset(dev):
+    """Исходное состояние: выход выключен, синус 1 МГц, 0 dBFS, всё остальное выключено."""
+    aw = dev.awg
+    if aw.version >= 0x0003_0008:
+        aw.arb_stop()
+    kw = dict(MOD_DEFAULTS, **SWEEP_DEFAULTS)
+    kw.update(TRIG_DEFAULTS)
+    kw.update(TT_DEFAULTS)
+    aw.enable(False)
+    aw.set(wave="sine", freq=1e6, ampl=1.0, offset=0.0, duty=0.5, phase=0.0,
+           bandlimit=True, **kw)
+    aw.set_atten(0.0)
+    dev.mem = dict(MEM_DEFAULTS)
+    dev.last = {}
+
+
+@common("*CLS")
+def _cls(s, a):
+    _none(a)
+    s.err.clear()
+    s.esr = 0
+
+
+@common("*ESE")
+def _ese(s, a):
+    s.ese = integer(_one(a), 0, 255)
+
+
+@common("*ESE?")
+def _ese_q(s, a):
+    _none(a)
+    return str(s.ese)
+
+
+@common("*ESR?")
+def _esr_q(s, a):
+    _none(a)
+    v, s.esr = s.esr, 0
+    return str(v)
+
+
+@common("*OPC")
+def _opc(s, a):          # всё выполняется сразу
+    _none(a)
+    s.esr |= 1
+
+
+@common("*OPC?")
+def _opc_q(s, a):
+    _none(a)
+    return "1"
+
+
+@common("*SRE")
+def _sre(s, a):
+    s.sre = integer(_one(a), 0, 255) & ~0x40
+
+
+@common("*SRE?")
+def _sre_q(s, a):
+    _none(a)
+    return str(s.sre)
+
+
+@common("*STB?")
+def _stb_q(s, a):
+    _none(a)
+    return str(s.stb())
+
+
+@common("*TST?")
+def _tst_q(s, a):
+    _none(a)
+    return "0"
+
+
+@common("*WAI")
+def _wai(s, a):
+    _none(a)
+
+
+@common("*TRG")
+def _trg(s, a):
+    _none(a)
+    s.a.trigger()
+
+
+# ---- SYSTem / STATus ---------------------------------------------------------
+def _err_next(s, a):
+    _none(a)
+    return s.err.popleft().text() if s.err else '0,"No error"'
+
+
+cmd("SYSTem:ERRor:[NEXT]", query=_err_next)
+cmd("SYSTem:ERRor:COUNt", query=lambda s, a: (_none(a), str(len(s.err)))[1])
+cmd("SYSTem:VERSion", query=lambda s, a: (_none(a), "1999.0")[1])
+cmd("STATus:PRESet", set=lambda s, a: _none(a))
+
+
+# ---- универсальные настройки ------------------------------------------------
+def setting(pattern, key, parse, fmt=nr, conv=None):
+    """Команда/запрос для одного ключа Awg.set/state. parse(s, p) -> значение,
+    conv — обратное преобразование для ответа."""
+    def _set(s, a):
+        v = parse(s, _one(a))
+        s.set(**{key: v})
+        s.dev.last[key] = v
+
+    def _q(s, a):
+        _none(a)
+        v = s.dev.shown(key, s.st()[key])
+        return fmt(conv(v) if conv else v)
+    cmd(pattern, set=_set, query=_q)
+
+
+def hz(s, p):
+    return number(p, "HZ", 0.0, s.a.fs / 2, 0.0, s.a.fs / 2)
+
+
+def sec(lo, hi):
+    return lambda s, p: number(p, "S", lo, hi, lo, hi)
+
+
+def pct(lo, hi):
+    return lambda s, p: number(p, "PCT", lo, hi, lo, hi) / 100
+
+
+def deg(lo, hi):
+    return lambda s, p: number(p, "DEG", lo, hi, lo, hi)
+
+
+def kw(table):
+    return lambda s, p: choice(p, table)
+
+
+def kwr(table):
+    return lambda v: short(table, v)
+
+
+# ---- выход -------------------------------------------------------------------
+def _outp(s, a):
+    s.a.enable(boolean(_one(a)))
+
+
+cmd("OUTPut:[STATe]", set=_outp, query=lambda s, a: (_none(a), nb(s.st()["enabled"]))[1])
+cmd("OUTPut:ATTenuation", set=lambda s, a: s.a.set_atten(number(_one(a), "DB", 0, 31.5, 0, 31.5)),
+    query=lambda s, a: (_none(a), nr(s.st()["atten"]))[1])
+cmd("OUTPut:CLIP", query=lambda s, a: (_none(a), nb(s.st()["clip"]))[1])
+cmd("OUTPut:CLIP:CLEar", set=lambda s, a: (_none(a), s.a.clear_clip())[1])
+SYNC_T = [("OFF", "off"), ("CARRier", "carrier"), ("BURSt", "burst"), ("TRIGger", "trigger"),
+          ("MARKer", "marker"), ("SWEep", "sweep"), ("ASTart", "arb_start"), ("APLay", "arb_play")]
+POL_T = [("NORMal", False), ("INVerted", True)]
+setting("OUTPut:SYNC:SOURce", "sync_src", kw(SYNC_T), kwr(SYNC_T))
+setting("OUTPut:SYNC:POLarity", "sync_inv", kw(POL_T), kwr(POL_T))
+
+# ---- форма, частота, уровень --------------------------------------------------
+WAVE_T = [("SINusoid", "sine"), ("SQUare", "square"), ("TRIangle", "triangle"), ("RAMP", "saw"),
+          ("NOISe", "noise"), ("DC", "dc"), ("TWOTone", "twotone"), ("ARBitrary", "arb")]
+
+
+def _func(s, a):
+    w = choice(_one(a), WAVE_T)
+    st = s.st()
+    if w == "twotone" and st["wave"] != "twotone":
+        s.set(wave=w, freq=st["freq"])     # FREQ — центр двухтона
+    else:
+        s.set(wave=w)
+
+
+cmd("[SOURce]:FUNCtion:[SHAPe]", set=_func, query=lambda s, a: (_none(a), short(WAVE_T, s.st()["wave"]))[1])
+setting("[SOURce]:FUNCtion:SQUare:DCYCle", "duty", pct(0, 100), conv=lambda v: v * 100)
+setting("[SOURce]:FUNCtion:BLIMit", "bandlimit", lambda s, p: boolean(p), nb)
+
+
+def _freq_q(s, a):
+    _none(a)
+    st = s.st()
+    return nr(st["tt_center"] if st["wave"] == "twotone" else st["freq"])
+
+
+cmd("[SOURce]:FREQuency:[CW]", set=lambda s, a: s.set(freq=hz(s, _one(a))), query=_freq_q)
+cmd("[SOURce]:FREQuency:FIXed", set=lambda s, a: s.set(freq=hz(s, _one(a))), query=_freq_q)
+setting("[SOURce]:VOLTage:[LEVel]:[IMMediate]:[AMPLitude]", "ampl",
+        lambda s, p: number(p, "FS", -1, 1, 0, 1, 1))
+setting("[SOURce]:VOLTage:[LEVel]:[IMMediate]:OFFSet", "offset",
+        lambda s, p: number(p, "FS", -1, 1, -1, 1, 0))
+setting("[SOURce]:POWer:[LEVel]:[IMMediate]:[AMPLitude]", "level",
+        lambda s, p: number(p, ("DBFS", "DB"), -100, 0, -100, 0, 0))
+setting("[SOURce]:PHASe:[ADJust]", "phase", deg(-360, 360))
+cmd("[SOURce]:PHASe:SYNChronize", set=lambda s, a: (_none(a), s.a.phase_reset())[1])
+
+# ---- модуляции ----------------------------------------------------------------
+MSHAPE_T = [("SINusoid", "sine"), ("SQUare", "square"), ("TRIangle", "triangle"),
+            ("RAMP", "ramp_up"), ("NRAMp", "ramp_down"), ("NOISe", "noise")]
+KEY_T = [("INTernal", "rate"), ("PRBS", "prbs")]
+
+
+def mod_state(name):
+    def _set(s, a):
+        if boolean(_one(a)):
+            s.set(mod=name)
+        elif s.st()["mod"] == name:
+            s.set(mod="off")
+    return _set
+
+
+for _mn, _name in (("AM", "am"), ("FM", "fm"), ("PM", "pm"), ("FSKey", "fsk"),
+                   ("PSK", "psk"), ("PWM", "pwm")):
+    cmd("[SOURce]:%s:STATe" % _mn, set=mod_state(_name),
+        query=(lambda n: lambda s, a: (_none(a), nb(s.st()["mod"] == n))[1])(_name))
+    if _name in ("fsk", "psk"):
+        setting("[SOURce]:%s:INTernal:RATE" % _mn, "mod_freq", hz)
+        setting("[SOURce]:%s:SOURce" % _mn, "key_src", kw(KEY_T), kwr(KEY_T))
+    else:
+        setting("[SOURce]:%s:INTernal:FREQuency" % _mn, "mod_freq", hz)
+        setting("[SOURce]:%s:INTernal:FUNCtion" % _mn, "mod_shape", kw(MSHAPE_T), kwr(MSHAPE_T))
+
+setting("[SOURce]:AM:[DEPTh]", "am_depth", pct(0, 120), conv=lambda v: v * 100)
+setting("[SOURce]:AM:DSSC", "am_dsbsc", lambda s, p: boolean(p), nb)
+setting("[SOURce]:FM:[DEViation]", "fm_dev", hz)
+setting("[SOURce]:PM:[DEViation]", "pm_dev", deg(0, 180))
+setting("[SOURce]:FSKey:[FREQuency]", "fsk_freq", hz)
+setting("[SOURce]:PSK:[PHASe]", "psk_phase", deg(0, 360))
+setting("[SOURce]:PWM:DCYCle:MINimum", "pwm_min", pct(0, 100), conv=lambda v: v * 100)
+setting("[SOURce]:PWM:DCYCle:MAXimum", "pwm_max", pct(0, 100), conv=lambda v: v * 100)
+
+# ---- свип -----------------------------------------------------------------------
+SPACE_T = [("LINear", "lin"), ("LOGarithmic", "log")]
+FMODE_T = [("CW", False), ("FIXed", False), ("SWEep", True)]
+
+
+def _sweep_on(s, on):
+    if on:
+        s.set(sweep=s.dev.mem["spacing"])
+    elif s.st()["sweep"] != "off":
+        s.set(sweep="off")
+
+
+def _spacing(s, a):
+    v = choice(_one(a), SPACE_T)
+    s.dev.mem["spacing"] = v
+    if s.st()["sweep"] != "off":
+        s.set(sweep=v)
+
+
+def _spacing_q(s, a):
+    _none(a)
+    w = s.st()["sweep"]
+    return short(SPACE_T, w if w != "off" else s.dev.mem["spacing"])
+
+
+cmd("[SOURce]:SWEep:STATe", set=lambda s, a: _sweep_on(s, boolean(_one(a))),
+    query=lambda s, a: (_none(a), nb(s.st()["sweep"] != "off"))[1])
+cmd("[SOURce]:FREQuency:MODE", set=lambda s, a: _sweep_on(s, choice(_one(a), FMODE_T)),
+    query=lambda s, a: (_none(a), "SWE" if s.st()["sweep"] != "off" else "CW")[1])
+cmd("[SOURce]:SWEep:SPACing", set=_spacing, query=_spacing_q)
+setting("[SOURce]:FREQuency:STARt", "swp_start", hz)
+setting("[SOURce]:FREQuency:STOP", "swp_stop", hz)
+setting("[SOURce]:SWEep:TIME", "swp_time", sec(0, 10000))
+setting("[SOURce]:SWEep:RTIMe", "swp_return", sec(0, 10000))
+setting("[SOURce]:SWEep:HTIMe:[STOP]", "swp_hold_stop", sec(0, 34.9))
+setting("[SOURce]:SWEep:HTIMe:STARt", "swp_hold_start", sec(0, 34.9))
+SMODE_T = [("CONTinuous", False), ("SINGle", True)]
+setting("[SOURce]:SWEep:MODE", "swp_single", kw(SMODE_T), kwr(SMODE_T))
+setting("[SOURce]:MARKer:FREQuency", "swp_marker", hz)
+
+# ---- бурст и триггер ------------------------------------------------------------
+BMODE_T = [("TRIGgered", "trig"), ("GATed", "gat")]
+
+
+def _bsync(s):
+    """Режим бурста из прибора (его могли сменить из веба), пока бурст включён."""
+    b = s.st()["burst"]
+    if b != "off":
+        s.dev.mem.update(bmode="gat" if b == "gated" else "trig", binf=b == "inf")
+    return b != "off"
+
+
+def _bapply(s, on, **extra):
+    m = s.dev.mem
+    b = "off" if not on else "gated" if m["bmode"] == "gat" else "inf" if m["binf"] else "ncyc"
+    s.set(burst=b, **extra)
+
+
+def _bstate(s, a):
+    on = boolean(_one(a))
+    _bsync(s)
+    _bapply(s, on)
+
+
+def _bmode(s, a):
+    on = _bsync(s)
+    s.dev.mem["bmode"] = choice(_one(a), BMODE_T)
+    if on:
+        _bapply(s, True)
+
+
+def _bncyc(s, a):
+    on = _bsync(s)
+    n = integer(_one(a), 1, NCYC_MAX, {"INF": None, "INFINITY": None})
+    s.dev.mem["binf"] = n is None
+    if on:
+        _bapply(s, True, **({} if n is None else {"bst_cycles": n}))
+    elif n is not None:
+        s.set(bst_cycles=n)
+
+
+def _bncyc_q(s, a):
+    _none(a)
+    _bsync(s)
+    return INF_NR if s.dev.mem["binf"] else str(s.st()["bst_cycles"])
+
+
+cmd("[SOURce]:BURSt:STATe", set=_bstate, query=lambda s, a: (_none(a), nb(_bsync(s)))[1])
+cmd("[SOURce]:BURSt:MODE", set=_bmode,
+    query=lambda s, a: (_none(a), _bsync(s), short(BMODE_T, s.dev.mem["bmode"]))[2])
+cmd("[SOURce]:BURSt:NCYCles", set=_bncyc, query=_bncyc_q)
+setting("[SOURce]:BURSt:PHASe", "phase", deg(-360, 360))
+EDGE_T = [("POSitive", "rise"), ("NEGative", "fall")]
+GPOL_T = [("NORMal", "rise"), ("INVerted", "fall")]
+setting("[SOURce]:BURSt:GATE:POLarity", "trig_edge", kw(GPOL_T), kwr(GPOL_T))
+
+TSRC_T = [("BUS", "manual"), ("EXTernal", "ext"), ("TIMer", "timer")]
+setting("TRIGger:SOURce", "trig_src", kw(TSRC_T), kwr(TSRC_T))
+setting("TRIGger:SLOPe", "trig_edge", kw(EDGE_T), kwr(EDGE_T))
+setting("TRIGger:DELay", "trig_delay", sec(0, 34.9))
+setting("TRIGger:TIMer", "trig_period",
+        lambda s, p: number(p, "S", 2 / s.a.fs, 34.9, 2 / s.a.fs, 34.9))
+cmd("TRIGger:[IMMediate]", set=lambda s, a: (_none(a), s.a.trigger())[1])
+cmd("ABORt", set=lambda s, a: (_none(a), s.a.burst_stop())[1])
+
+# ---- двухтон ---------------------------------------------------------------------
+setting("[SOURce]:TWOTone:SPACing", "tt_spacing", hz)
+setting("[SOURce]:TWOTone:BALance", "tt_balance", lambda s, p: number(p, "DB", -60, 60, -60, 60, 0))
+setting("[SOURce]:TWOTone:PHASe", "tt_phase", deg(-360, 360))
+
+# ---- Arb ---------------------------------------------------------------------------
+AMODE_T = [("LOOP", "loop"), ("SINGle", "single")]
+
+
+def _mem(key, parse, fmt):
+    def _set(s, a):
+        s.dev.mem[key] = parse(_one(a))
+
+    def _q(s, a):
+        _none(a)
+        return fmt(s.dev.mem[key])
+    return _set, _q
+
+
+def _auto(conv):
+    return lambda p: None if _text(p).strip().upper() in ("AUTO", "DEF", "DEFAULT") else conv(p)
+
+
+cmd("[SOURce]:ARB:FORMat", *_mem("arb_fmt", _auto(lambda p: string(p).lower()),
+                                 lambda v: qs(v) if v else "AUTO"))
+cmd("[SOURce]:ARB:GAIN", *_mem("arb_gain", lambda p: number(p, None, 0, 100), nr))
+cmd("[SOURce]:ARB:NORMalize", *_mem("arb_norm", boolean, nb))
+
+
+def _srate(s, a):
+    s.dev.mem["arb_rate"] = _auto(lambda p: number(p, "HZ", 1e-3, s.a.fs, 1e-3, s.a.fs))(_one(a))
+
+
+def _arb_st(s):
+    st = s.st()
+    if "arb_on" not in st:
+        raise ScpiError(-200, "Arb: bitstream v3.8+ required")
+    return st
+
+
+cmd("[SOURce]:ARB:SRATe", set=_srate, query=lambda s, a: (_none(a), nr(_arb_st(s)["arb_rate"]))[1])
+
+
+def _range(s, a):
+    if len(a) != 2:
+        raise ScpiError(-109 if len(a) < 2 else -108)
+    start = integer(a[0], 0, 2**40)
+    count = integer(a[1], 1, 2**40, {"ALL": None})
+    s.dev.mem.update(arb_start=start, arb_count=count)
+
+
+cmd("[SOURce]:ARB:RANGe", set=_range, query=lambda s, a: (_none(a), "%d,%s" % (
+    s.dev.mem["arb_start"], "ALL" if s.dev.mem["arb_count"] is None else s.dev.mem["arb_count"]))[1])
+
+
+def _load(s, a):
+    path = s.dev.path(string(_one(a)))
+    if not os.path.isfile(path):
+        raise ScpiError(-256, os.path.basename(path))
+    m = s.dev.mem
+    s.a.arb_load_file(path, m["arb_fmt"], m["arb_rate"], m["arb_norm"], m["arb_gain"],
+                      m["arb_start"], m["arb_count"], True)
+
+
+def _load_q(s, a):
+    _none(a)
+    src = s.a.arb_source()
+    return qs(os.path.basename(src["path"]) if src and src.get("path") else "")
+
+
+def _amode(s, a):
+    v = choice(_one(a), AMODE_T)
+    s.dev.mem["arb_mode"] = v
+    if _arb_st(s)["arb_on"]:
+        s.a.arb_start(v)
+
+
+def _center_q(s, a):
+    _none(a)
+    src = s.a.arb_source() or {}
+    return nr((src.get("info") or {}).get("center") or 0)
+
+
+cmd("[SOURce]:ARB:LOAD", set=_load, query=_load_q)
+cmd("[SOURce]:ARB:MODE", set=_amode,
+    query=lambda s, a: (_none(a), short(AMODE_T, _arb_st(s)["arb_mode"]))[1])
+cmd("[SOURce]:ARB:RUN", set=lambda s, a: (_none(a), s.a.arb_start(s.dev.mem["arb_mode"]))[1],
+    query=lambda s, a: (_none(a), nb(_arb_st(s)["arb_on"]))[1])
+cmd("[SOURce]:ARB:STOP", set=lambda s, a: (_none(a), s.a.arb_stop())[1])
+cmd("[SOURce]:ARB:POINts", query=lambda s, a: (_none(a), str(_arb_st(s)["arb_len"]))[1])
+cmd("[SOURce]:ARB:DURation", query=lambda s, a: (_none(a), nr(_arb_st(s)["arb_duration"]))[1])
+cmd("[SOURce]:ARB:IQ", query=lambda s, a: (_none(a), nb(_arb_st(s)["arb_iq"]))[1])
+cmd("[SOURce]:ARB:UNDerrun", query=lambda s, a: (_none(a), nb(_arb_st(s)["arb_underrun"]))[1])
+cmd("[SOURce]:ARB:CENTer", query=_center_q)
+
+# ---- MMEMory: файлы форм в каталоге Arb ----------------------------------------------
+
+
+def _files(d):
+    if not os.path.isdir(d):
+        return []
+    return sorted((n for n in os.listdir(d) if not n.startswith(".") and not n.endswith(".part")
+                   and os.path.isfile(os.path.join(d, n))), key=str.lower)
+
+
+def _cat(s, a):
+    _none(a)
+    d = s.dev.arb_dir
+    files = [(n, os.path.getsize(os.path.join(d, n))) for n in _files(d)]
+    try:
+        v = os.statvfs(d if os.path.isdir(d) else os.path.dirname(d) or ".")
+        free = v.f_bavail * v.f_frsize
+    except OSError:
+        free = 0
+    return ",".join(["%d" % sum(sz for _, sz in files), "%d" % free]
+                    + [qs("%s,BIN,%d" % f) for f in files])
+
+
+def _delete(s, a):
+    path = s.dev.path(string(_one(a)))
+    if not os.path.isfile(path):
+        raise ScpiError(-256, os.path.basename(path))
+    os.remove(path)
+
+
+def _fnam(s, a):
+    s.dl_name = s.dev.path(string(_one(a)))
+
+
+def _ddata(s, a):
+    b = _one(a)
+    if not isinstance(b, Block):
+        raise ScpiError(-104, "block data expected")
+    if not s.dl_name:
+        raise ScpiError(-221, "MMEM:DOWN:FNAM not set")
+    os.replace(b.path, s.dl_name)
+    b.used = True
+
+
+cmd("MMEMory:CATalog", query=_cat)
+cmd("MMEMory:DELete", set=_delete)
+cmd("MMEMory:DOWNload:FNAMe", set=_fnam,
+    query=lambda s, a: (_none(a), qs(os.path.basename(s.dl_name or "")))[1])
+cmd("MMEMory:DOWNload:DATA", set=_ddata)
+
+
+# ---- транспорт: raw TCP ------------------------------------------------------------
+def read_message(rf, spill):
+    """Одно сообщение до '\\n' (вне кавычек и блоков). Блоки #<n><len> пишутся
+    во временные файлы, в тексте вместо них — метка \\x01<i>\\x01.
+    -> (текст, блоки, переполнение) или None при закрытии соединения."""
+    buf, blocks, q, over = bytearray(), [], None, False
+    while True:
+        c = rf.read(1)
+        if not c:
+            if buf or blocks:
+                return buf.decode("utf-8", "replace"), blocks, over
+            for b in blocks:
+                b.drop()
+            return None
+        b = c[0]
+        if q:
+            if b == 0x0A:            # незакрытая строка — конец сообщения всё равно
+                return buf.decode("utf-8", "replace"), blocks, over
+            if b == q:
+                q = None
+        elif b in (0x22, 0x27):
+            q = b
+        elif b == 0x0A:
+            return buf.decode("utf-8", "replace").rstrip("\r"), blocks, over
+        elif b == 0x23:              # '#'
+            d = rf.read(1)
+            if d and 0x31 <= d[0] <= 0x39:
+                ln = rf.read(d[0] - 0x30)
+                if not ln.isdigit():
+                    buf += c + d + ln
+                    continue
+                n, path = int(ln), spill()
+                try:
+                    with open(path, "wb") as f:
+                        left = n
+                        while left:
+                            chunk = rf.read(min(left, 1 << 20))
+                            if not chunk:
+                                raise EOFError
+                            f.write(chunk)
+                            left -= len(chunk)
+                except (EOFError, OSError):
+                    Block(path, 0).drop()
+                    for x in blocks:
+                        x.drop()
+                    return None
+                buf += b"\x01%d\x01" % len(blocks)
+                blocks.append(Block(path, n))
+                continue
+            buf += c
+            c = d
+            if not c:
+                continue
+            if c[0] == 0x0A:
+                return buf.decode("utf-8", "replace"), blocks, over
+        if len(buf) < MSG_MAX:
+            buf += c
+        else:
+            over = True
+
+
+class _Handler(socketserver.StreamRequestHandler):
+    def setup(self):
+        super().setup()
+        self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+
+    def handle(self):
+        sess = Session(self.server.dev)
+        while True:
+            try:
+                m = read_message(self.rfile, self.server.dev.spill)
+            except OSError:
+                break
+            if m is None:
+                break
+            text, blocks, over = m
+            try:
+                if over:
+                    sess.push(ScpiError(-363))
+                    continue
+                out = sess.execute(text, blocks)
+            finally:
+                for b in blocks:
+                    b.drop()
+            if out:
+                try:
+                    self.wfile.write((";".join(out) + "\n").encode())
+                except OSError:
+                    break
+
+
+class Server(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, dev, bind="0.0.0.0", port=PORT):
+        self.dev = dev
+        super().__init__((bind, port), _Handler)
+
+
+def serve(awg, bind="0.0.0.0", port=PORT, arb_dir=ARB_DIR):
+    """Запустить сервер в фоновом потоке, вернуть его."""
+    srv = Server(Device(awg, arb_dir), bind, port)
+    threading.Thread(target=srv.serve_forever, daemon=True, name="scpi").start()
+    return srv
+
+
+def main():
+    ap = argparse.ArgumentParser(description="AWG SCPI server (raw TCP)")
+    ap.add_argument("--port", type=int, default=PORT)
+    ap.add_argument("--bind", default="0.0.0.0")
+    ap.add_argument("--sim", action="store_true", help="без железа")
+    ap.add_argument("--arb-dir", default=None)
+    a = ap.parse_args()
+    try:
+        awg = Awg(sim=a.sim)
+    except AwgError as e:
+        sys.exit("AWG: %s" % e)
+    srv = Server(Device(awg, a.arb_dir or (os.path.abspath("arb") if a.sim else ARB_DIR)),
+                 a.bind, a.port)
+    print("AWG SCPI: %s:%d%s" % (a.bind, a.port, " (sim)" if a.sim else ""), flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

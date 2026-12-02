@@ -277,10 +277,11 @@ DAC resolution is barely lost at small amplitudes. To check in the datasheet:
   `/var/lib/enthru_awg/state.json`, autostart — systemd `enthru-awg`.
   Registers are written as 32-bit words only (memoryview): the registers
   ignore WSTRB, and `struct.pack_into` issued two 16-bit writes.
-- **Planned:** SCPI server: raw TCP **5025**, IEEE 488.2 (`*IDN?`, `*RST`,
-  `*OPC?`, `*CLS`, `SYST:ERR?`), a command tree in the style of common function
-  generators (`SOUR:FREQ`, `SOUR:FUNC`, `SOUR:VOLT`, `SOUR:AM:...`) — on top of
-  `awg.py`.
+- **Done:** SCPI server `sw/awg/scpi.py`: raw TCP **5025**, IEEE 488.2
+  (`*IDN?`, `*RST`, `*OPC?`, `*CLS`, `*ESR?`, `*STB?`, `SYST:ERR?`), a command
+  tree in the style of common function generators (`SOUR:FREQ`, `SOUR:FUNC`,
+  `SOUR:VOLT`, `SOUR:AM:...`, `SWE`, `BURS`, `TRIG`, `ARB`, `MMEM`) — on top of
+  `awg.py`, inside the `web.py` process. Commands: `docs/en/scpi.md`.
 - **The web UI is control priority #1** (before SCPI), see 7.3.
 - Python client + examples (two-tone test, frequency response sweep).
 - Optional: VXI-11 / mDNS for discovery; an LXI-like page.
@@ -399,7 +400,7 @@ sw/
 | M1 | DAC | DAC board, ramp / fixed-frequency sine output, phase trim, first spectrum |
 | M2 | Core | 48-bit DDS, standard waveforms, register map, **web UI** — done |
 | M2.1 | Edges | BLEP for square and saw — done |
-| M3 | Functions | AM/FM/PM/FSK/PSK/PWM modulation — done (M3a); lin/log sweep — done (M3b); two-tone (IMD3), burst, trigger, sync — done (M3c); PE4302 attenuator — done; ILI9341 display link — done, status screen — next; SCPI — next |
+| M3 | Functions | AM/FM/PM/FSK/PSK/PWM modulation — done (M3a); lin/log sweep — done (M3b); two-tone (IMD3), burst, trigger, sync — done (M3c); PE4302 attenuator — done; ILI9341 display link — done, status screen — next; SCPI — done |
 | M3d | Arb / IQ | DDR buffer + HP0 reader, interpolator, I/Q, file formats, web, CLI — done |
 | M3e | Languages | web, CLI and docs in Russian and English — done |
 | M4 | Bells and whistles | sequencer, inv-sinc, multitone, 10 MHz reference |

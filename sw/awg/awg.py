@@ -883,7 +883,9 @@ class Awg:
                 freq = self.tt["tt_center"]   # выход из двухтона — на центр
             tt = self._check_tt(dict(self.tt, **{k: v for k, v in kw.items()
                                                  if k in TT_DEFAULTS}))
-            swp = self._check_sweep(dict(self.swp, **{k: v for k, v in kw.items()
+            if not two:      # вне двухтона — запомнить до включения
+                self.tt = tt
+            swp =self._check_sweep(dict(self.swp, **{k: v for k, v in kw.items()
                                                        if k in SWEEP_DEFAULTS}))
             mod = {k: v for k, v in kw.items() if k in MOD_DEFAULTS}
             m = self._check_mod(dict(self.mod, **mod))

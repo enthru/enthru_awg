@@ -28,6 +28,9 @@ Arb (файлы форм — в --arb-dir, по умолчанию /var/lib/enth
   POST /api/arb/stop
   GET  /api/arb/preview      превью загруженной формы
 
+SCPI (raw TCP, по умолчанию порт 5025, --scpi-port 0 — выключить) — scpi.py,
+тот же объект Awg; команды — docs/scpi.md.
+
 Настройки сохраняются в --state (по умолчанию /var/lib/enthru_awg/state.json,
 в --sim не сохраняются) не чаще раза в 3 с и восстанавливаются при запуске —
 вместе с включённым выходом.
@@ -46,6 +49,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from awg import (ARB_DIR, MOD_DEFAULTS, SWEEP_DEFAULTS, TRIG_DEFAULTS, TT_DEFAULTS,  # noqa: E402
                  Awg, AwgError)
 import arbfile  # noqa: E402
+import scpi  # noqa: E402
 from i18n import tr  # noqa: E402
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -294,6 +298,8 @@ def main():
                     help="файлы форм Arb (по умолчанию %s, в --sim — ./arb)" % ARB_DIR)
     ap.add_argument("--state", default=None,
                     help="файл настроек (по умолчанию %s, в --sim — нет)" % STATE_FILE)
+    ap.add_argument("--scpi-port", type=int, default=scpi.PORT,
+                    help="SCPI raw TCP (по умолчанию %d, 0 — выключить)" % scpi.PORT)
     a = ap.parse_args()
     try:
         Handler.awg = Awg(sim=a.sim)
@@ -304,6 +310,12 @@ def main():
     if path:
         restore_state(Handler.awg, path)
         threading.Thread(target=save_loop, args=(Handler.awg, path), daemon=True).start()
+    if a.scpi_port:
+        try:
+            scpi.serve(Handler.awg, a.bind, a.scpi_port, Handler.arb_dir)
+            print("AWG SCPI: %s:%d" % (a.bind, a.scpi_port), flush=True)
+        except OSError as e:
+            print("SCPI: порт %d: %s" % (a.scpi_port, e), flush=True)
     srv = ThreadingHTTPServer((a.bind, a.port), Handler)
     print("AWG web UI: http://%s:%d/%s" % (a.bind, a.port, " (sim)" if a.sim else ""))
     try:

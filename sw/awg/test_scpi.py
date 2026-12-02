@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Проверка SCPI-сервера на модели регистров (Awg(sim=True)):
+  python3 sw/awg/test_scpi.py
+"""
+import os
+import socket
+import struct
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from awg import Awg  # noqa: E402
+import scpi  # noqa: E402
+
+fails = 0
+
+
+def check(name, got, want):
+    global fails
+    ok = got == want
+    if not ok:
+        fails += 1
+    print("%s %-44s %r%s" % ("ok " if ok else "BAD", name, got, "" if ok else "  (want %r)" % (want,)))
+
+
+def close(name, got, want, tol=1e-6):
+    global fails
+    ok = abs(float(got) - want) <= tol * max(1.0, abs(want))
+    if not ok:
+        fails += 1
+    print("%s %-44s %s%s" % ("ok " if ok else "BAD", name, got, "" if ok else "  (want %g)" % want))
+
+
+def main():
+    tmp = tempfile.mkdtemp(prefix="scpi-test-")
+    aw = Awg(sim=True)
+    dev = scpi.Device(aw, tmp)
+    s = scpi.Session(dev)
+
+    def q(msg):
+        return ";".join(s.execute(msg))
+
+    def err():
+        return q("SYST:ERR?")
+
+    check("*IDN?", q("*IDN?"), "enthru,AWG1,0,3.9")
+    q("*RST")
+    check("*RST -> output off", q("OUTP?"), "0")
+    close("*RST -> 1 MHz", q("FREQ?"), 1e6)
+    check("no error", err(), '0,"No error"')
+
+    # частота: единицы, MIN/MAX, длинная/короткая форма, суффикс канала
+    q(":SOURce1:FREQuency:CW 10.7 MHz")
+    close("FREQ 10.7 MHz", q("FREQ?"), 10.7e6)
+    q("FREQ 455kHz")
+    close("FREQ 455kHz", q("SOUR:FREQ?"), 455e3)
+    q("FREQ MAX")
+    close("FREQ MAX", q("FREQ?"), 61.44e6)
+    q("FREQ 100 MHZ")
+    check("out of range -> -222", err().split(",")[0], "-222")
+    q("FREQ 1 V")
+    check("bad suffix -> -131", err().split(",")[0], "-131")
+    q("FREQUENCY:BOGUS 1")
+    check("unknown header -> -113", err().split(",")[0], "-113")
+    check("ESR CME+EXE", q("*ESR?"), str(0x20 | 0x10))
+    check("ESR cleared", q("*ESR?"), "0")
+
+    # составные команды и наследование пути
+    check("compound", q("FUNC SQU;FUNC?;:FUNC:SQU:DCYC 25;DCYC?"), "SQU;25")
+    check("query list", q("FUNC SIN;:VOLT 0.5;VOLT?;:VOLT:OFFS -0.1;OFFS?"), "0.5;-0.1")
+    close("POW -13.5 dBFS -> atten", q("POW -13.5 DBFS;:OUTP:ATT?"), 13.5)
+    close("POW?", q("POW?"), -13.5, 1e-3)
+    q("OUTP:ATT 0;:VOLT 1")
+    check("OUTP ON", q("OUTP ON;OUTP?"), "1")
+
+    # модуляции
+    check("AM on", q("AM:STAT ON;DEPT 80;INT:FREQ 1kHz;FUNC TRI;:AM:STAT?"), "1")
+    st = aw.state()
+    check("AM state", (st["mod"], round(st["am_depth"], 4), st["mod_shape"]), ("am", 0.8, "triangle"))
+    check("FM on switches AM off", q("FM:DEV 5e3;STAT ON;:AM:STAT?;FM:STAT?"), "0;1")
+    check("FM:DEV? (set value, not quantum)", q("FM:DEV?"), "5000")
+    check("AM:DEPT? (set value)", q("AM:DEPT?"), "80")
+    q("FM:STAT OFF")
+    check("mod off", aw.state()["mod"], "off")
+    q("FSK:FREQ 10.001MHz;SOUR PRBS;INT:RATE 100;:FSK:STAT ON")
+    st = aw.state()
+    check("FSK", (st["mod"], st["key_src"], round(st["fsk_freq"])), ("fsk", "prbs", 10001000))
+    check("FSK:SOUR?", q("FSK:SOUR?"), "PRBS")
+    q("FSK:STAT OFF")
+
+    # свип
+    q("FREQ:STAR 1kHz;STOP 1MHz;:SWE:TIME 2;SPAC LOG;STAT ON")
+    st = aw.state()
+    check("sweep log", (st["sweep"], st["swp_start"], st["swp_stop"]), ("log", 1e3, 1e6))
+    check("FREQ:MODE?", q("FREQ:MODE?"), "SWE")
+    q("SWE:SPAC LIN")
+    check("spacing while on", aw.state()["sweep"], "lin")
+    q("FREQ:MODE CW")
+    check("sweep off", q("SWE:STAT?;SPAC?"), "0;LIN")
+
+    # бурст / триггер
+    q("BURS:NCYC 5;MODE TRIG;STAT ON;:TRIG:SOUR TIM;TIM 1ms;:OUTP:SYNC:SOUR BURS")
+    st = aw.state()
+    check("burst ncyc", (st["burst"], st["bst_cycles"], st["trig_src"], st["sync_src"]),
+          ("ncyc", 5, "timer", "burst"))
+    q("BURS:NCYC INF")
+    check("burst inf", (aw.state()["burst"], q("BURS:NCYC?")), ("inf", scpi.INF_NR))
+    q("BURS:MODE GAT;GATE:POL INV")
+    check("burst gated", (aw.state()["burst"], aw.state()["trig_edge"]), ("gated", "fall"))
+    check("BURS:MODE?", q("BURS:MODE?"), "GAT")
+    q("BURS:STAT OFF;:TRIG:SOUR BUS;:OUTP:SYNC:SOUR OFF")
+    check("burst off", q("BURS:STAT?;:TRIG:SOUR?"), "0;BUS")
+    q("*TRG;TRIG;ABOR")
+    check("triggers ok", err(), '0,"No error"')
+
+    # двухтон: параметры задаются заранее
+    q("TWOT:SPAC 1kHz;BAL 0;:FREQ 7.1MHz;FUNC TWOT")
+    st = aw.state()
+    check("twotone", (st["wave"], round(st["tt_spacing"], 3)), ("twotone", 1000.0))
+    close("FREQ? = center", q("FREQ?"), 7.1e6)
+    q("FUNC SIN")
+
+    # Arb: загрузка файла блоком по TCP, затем ARB:LOAD
+    srv = scpi.Server(dev, "127.0.0.1", 0)
+    import threading
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+    c = socket.create_connection(("127.0.0.1", port))
+    f = c.makefile("rwb")
+
+    def tq(msg):
+        f.write(msg if isinstance(msg, bytes) else msg.encode() + b"\n")
+        f.flush()
+        return f.readline().decode().rstrip("\n")
+
+    n = 4096
+    data = b"".join(struct.pack("<hh", int(20000 * ((i % 64) < 32) - 10000), 0) for i in range(n))
+    data = data.replace(b"\n", b"\n")   # в данных есть байты 0x0A — блок их не режет
+    ln = str(len(data)).encode()
+    f.write(b'MMEM:DOWN:FNAM "sq.cs16"\n')
+    f.write(b"MMEM:DOWN:DATA #" + str(len(ln)).encode() + ln + data + b"\n")
+    f.flush()
+    check("upload ok", tq("SYST:ERR?"), '0,"No error"')
+    cat = tq("MMEM:CAT?")
+    check("MMEM:CAT? lists file", '"sq.cs16,BIN,%d"' % len(data) in cat, True)
+    check("load", tq('ARB:SRAT 1e6;FORM AUTO;LOAD "sq.cs16";:SYST:ERR?'), '0,"No error"')
+    check("ARB:LOAD?", tq("ARB:LOAD?"), '"sq.cs16"')
+    check("ARB:IQ?/POIN?", tq("ARB:IQ?;POIN?"), "1;%d" % n)
+    close("ARB:SRAT?", tq("ARB:SRAT?"), 1e6, 1e-6)
+    check("run", tq("ARB:MODE SING;RUN;RUN?;MODE?"), "1;SING")
+    check("FUNC ARB", tq("FUNC ARB;FUNC?"), "ARB")
+    check("stop", tq("ARB:STOP;RUN?"), "0")
+    check("missing file -> -256", tq('ARB:LOAD "nope.cs16";:SYST:ERR?').split(",")[0], "-256")
+    check("bad name -> -257", tq('MMEM:DEL ".hidden";:SYST:ERR?').split(",")[0], "-257")
+    check("delete", tq('MMEM:DEL "sq.cs16";:MMEM:CAT?').count("sq.cs16"), 0)
+    check("errors do not stop the message", tq('FREQ 1 V;FREQ?'), "7100000")
+    check("  ... error queued", tq("SYST:ERR?").split(",")[0], "-131")
+    check("no temp files left", [x for x in os.listdir(tmp) if x.endswith(".part")], [])
+    c.close()
+    srv.shutdown()
+
+    print("\n%s" % ("ВСЁ OK" if not fails else "ОШИБОК: %d" % fails))
+    sys.exit(1 if fails else 0)
+
+
+if __name__ == "__main__":
+    main()

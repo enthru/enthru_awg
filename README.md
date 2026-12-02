@@ -5,7 +5,7 @@
 An arbitrary waveform / DDS signal generator built on an Antminer S9 control
 board reworked with a **Zynq XC7Z020** and a **DAC904** (14-bit) DAC, clocked
 at **122.88 MHz** by a Crystek CVHD-950 VCXO. It is controlled from a web UI
-(English/Russian), the command line and Python.
+(English/Russian), SCPI over TCP (port 5025), the command line and Python.
 
 ## Features
 
@@ -20,16 +20,18 @@ at **122.88 MHz** by a Crystek CVHD-950 VCXO. It is controlled from a web UI
 | Arb / IQ | 512 MB buffer in DDR read by the PL over HP0; real waveform or I/Q upconverted to the DDS carrier (y = I·cos − Q·sin); any sample rate up to 122.88 Msps via a polyphase interpolator in the PL (32 taps × 512 phases, images −95 dB); loop or one pass per trigger |
 | Files | SigMF, WAV (I/Q, auxi chunk), raw cu8/cs8/cs16/cf32/cfile, CSV, NPY; upload from the web UI with envelope and spectrum preview |
 | Level | digital amplitude and offset + PE4302 step attenuator (0…31.5 dB); "level as one number" mode |
+| SCPI | raw TCP 5025, IEEE 488.2, function-generator style command tree, file upload as a block, error queue — [commands](docs/en/scpi.md) |
 | Service | DAC clock phase trim (MMCM, 18 ps step), PL clock measurement, persistent settings and autostart |
 | Display | ILI9341 link (PS SPI0 via EMIO, spidev) is ready; the status screen is in progress |
 
 Details: [specification](docs/en/SPEC.md), [register map](docs/en/regmap.md),
-[pinout](docs/en/pinout.md), [Arb/IQ](docs/en/arb.md), [boot device tree](sw/boot/README.en.md).
+[pinout](docs/en/pinout.md), [Arb/IQ](docs/en/arb.md), [SCPI](docs/en/scpi.md), [boot device tree](sw/boot/README.en.md).
 
 ## Architecture
 
 ```
 browser ─HTTP/JSON─► web.py ─► awg.py ─mmap /dev/mem─► PL registers (AXI-Lite, GP0)
+SCPI :5025 ─► scpi.py ─────────┤
 awgctl.py ─────────────────────┘   │                       │
                                    └─ Arb buffer (DDR) ◄─HP0─┘
 PL: registers → sweep → DDS/waveforms/modulation → Arb (DDR → interpolator → I/Q) →
@@ -39,7 +41,7 @@ PL: registers → sweep → DDS/waveforms/modulation → Arb (DDR → interpolat
 - `fpga/rtl` — SystemVerilog, `fpga/sim` — xsim testbenches + Python analysis,
   `fpga/constr` — XDC, `fpga/scripts` — Vivado build.
 - `sw/awg` — driver (`awg.py`), web (`web.py`, `static/index.html`), CLI
-  (`awgctl.py`), file readers (`arbfile.py`), interpolator coefficients
+  (`awgctl.py`), SCPI (`scpi.py`), file readers (`arbfile.py`), interpolator coefficients
   (`resamp.py`), display (`lcd.py`), message translations (`i18n.py`).
 - `sw/boot` — device tree with a memory reservation for Arb; `sw/scripts` —
   spidev build, bitstream load diagnostics.
@@ -87,13 +89,13 @@ Without a board: `python3 sw/awg/web.py --sim` runs the UI on a register model.
   otherwise the PS hangs when the PL is loaded.
 - Testbenches: `fpga/sim/run_sim.sh` (from the repo root, in a Vivado shell) —
   9 tests, including spectral checks of modulation, BLEP and the interpolator.
-- File readers: `python3 sw/awg/test_arbfile.py`.
+- File readers: `python3 sw/awg/test_arbfile.py`; SCPI: `python3 sw/awg/test_scpi.py`.
 
 ## Status
 
 Done: DDS core and waveforms, BLEP, modulation, sweep, two-tone,
 burst/trigger/sync, attenuator, Arb/IQ with resampling and file formats,
-bilingual web UI, display link. Next: display status screen, SCPI,
+bilingual web UI, display link, SCPI. Next: display status screen,
 calibration in volts, 10 MHz reference (PLL on the VCXO Vc input).
 
 Measured on the board: a 10.1 MHz sine at 0.45 of full scale has its second
