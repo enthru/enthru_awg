@@ -2,6 +2,7 @@
 
 Python 3.8, только stdlib. Для отладки без железа: Awg(sim=True).
 """
+import json
 import math
 import mmap
 import os
@@ -43,6 +44,10 @@ ARB_BUF_BASE = 0x2000_0000
 ARB_BUF_SIZE = 0x2000_0000      # 512 МБ = 256M отсчётов
 ARB_ALIGN = 64
 ARB_MODES = ["loop", "single"]  # по кругу / один проход на триггер
+ARB_DIR = "/var/lib/enthru_awg/arb"             # файлы форм (веб-загрузка)
+ARB_SRC_FILE = "/var/lib/enthru_awg/arb_src.json"  # источник формы в буфере
+ARB_NORM = 0.95      # нормировка: пик |x| (|z| для I/Q) -> 0.95 полной шкалы
+ARB_TILE_MAX = 1 << 20  # короче — повторяется до кратной 64 (без шва), длиннее — обрезка
 
 R_TT_FTW, R_TT_POFF, R_TT_AMP = 0x90, 0x98, 0x9C   # TT_FTW: LO, HI (+4)
 
@@ -299,6 +304,9 @@ class Awg:
         self.arbbuf = _ArbBuf(sim, dev)
         self.arb_src_len = 0     # длина загруженной формы до выравнивания (отсчётов)
         self._arb_coef = False   # коэффициенты интерполятора загружены в PL
+        self.arb_lock = threading.Lock()   # одна загрузка буфера за раз
+        self.arb_src_file = None if sim else ARB_SRC_FILE
+        self._arb_src_sim = None
 
     def _load_mod(self):
         """Восстановить параметры модуляции из регистров (после перезапуска)."""
@@ -397,12 +405,27 @@ class Awg:
             d["freq"] = st["freq"]
         d.update(enabled=st["enabled"], atten=st["atten"], dac_phase=st["dac_phase"],
                  level_auto=st["level_auto"])
+        if "arb_on" in st:
+            src = st.get("arb_src")
+            d["arb"] = {"on": st["arb_on"], "mode": st["arb_mode"],
+                        "src": {k: v for k, v in src.items() if k != "info"} if src else None}
         return d
 
     def restore(self, d):
         """Применить снимок snapshot(); неизвестные ключи игнорируются."""
         d = dict(d)
         en, att, ph = d.pop("enabled", False), d.pop("atten", None), d.pop("dac_phase", None)
+        arb = d.pop("arb", None)
+        if arb and arb.get("src") and self.version >= 0x0003_0008:
+            src = arb["src"]
+            try:                     # буфер DDR после перезагрузки пуст — загрузить снова
+                self.arb_load_file(**{k: src.get(k) for k in
+                                      ("path", "fmt", "rate", "normalize", "gain",
+                                       "start", "count", "periodic") if k in src})
+                if arb.get("on"):
+                    self.arb_start(arb.get("mode", "loop"))
+            except (AwgError, OSError, TypeError) as e:
+                print("Arb: не удалось восстановить %s: %s" % (src.get("path"), e), flush=True)
         self.level_auto = bool(d.pop("level_auto", False))
         params = {k: v for k, v in d.items() if k in self._SNAP_KEYS or k == "freq"}
         if params.get("wave") == "twotone":   # сначала выйти из модуляции/свипа
@@ -436,25 +459,12 @@ class Awg:
                 w(R_ARB_CDATA, v & 0x3FFFF)
         self._arb_coef = True
 
-    def arb_load(self, x, rate=None, periodic=True):
-        """Загрузить форму в буфер DDR.
-
-        x — вещественная (int16 коды ±32767 или float −1…1) или комплексная
-        (I/Q: complex, |z| <= 1; на выходе y = I·cos − Q·sin
-        фазы несущей — частота несущей = FREQ, при 0 Гц выход = I).
-        rate — частота отсчётов формы, Гц (None — fs); при rate < fs PL
-        пересчитывает её полифазным фильтром (полоса 0.4·rate, подавление
-        образов ~95 дБ).
-        Длина приводится к кратной 64 словам: periodic — форма повторяется
-        целое число раз (по кругу без шва), иначе дополняется нулями.
-        Воспроизведение останавливается; запуск — arb_start(). Возвращает
-        длину в буфере (отсчётов)."""
+    def _arb_put(self, chunks, iq, n, rate, periodic):
+        """Записать форму в буфер DDR потоком. chunks() — итератор кусков
+        (float ±1 / complex / целые коды); n — отсчётов. Возвращает длину
+        в буфере (отсчётов)."""
         import numpy as np
         self._need_arb()
-        a = np.asarray(x).ravel()
-        if a.size == 0:
-            raise AwgError("Arb: пустая форма")
-        iq = a.dtype.kind == "c"
         rate = float(self.fs if rate is None else rate)
         rs = abs(rate - self.fs) > 1e-6 * self.fs
         if iq or rs:
@@ -464,29 +474,134 @@ class Awg:
         step = int(round(rate / self.fs * 2 ** 32))
         if rs and not 1 <= step < 2 ** 32:
             raise AwgError("Arb: частота отсчётов %g Гц слишком мала" % rate)
-        n = a.size
-        a = _to_i16(a, iq)
+        if n <= 0:
+            raise AwgError("Arb: пустая форма")
         g = ARB_ALIGN // 2 if iq else ARB_ALIGN     # кратность в отсчётах
+        wps = 2 if iq else 1                        # слов на отсчёт
+        rep, keep, pad = 1, n, 0
         if n % g:
-            if periodic:
-                a = np.tile(a, g // math.gcd(n, g))
+            if periodic and n <= ARB_TILE_MAX:
+                rep = g // math.gcd(n, g)           # целое число повторов — без шва
+            elif periodic:
+                keep = n - n % g                    # длинная запись: хвост < 64 слов
             else:
-                a = np.concatenate([a, np.zeros((g - n % g) * (2 if iq else 1), "<i2")])
-        if a.nbytes > ARB_BUF_SIZE:
-            raise AwgError("Arb: %d слов не помещается в буфер (%d)"
-                           % (a.size, ARB_BUF_SIZE // 2))
-        with self.lock:
-            self.regs.write(R_ARB_CTRL, 0)
-            if rs:
-                self._arb_load_coef()
-            self.arbbuf.write(0, a)
-            self.regs.write(R_ARB_BASE, ARB_BUF_BASE)
-            self.regs.write(R_ARB_LEN, a.size)
-            if self.version >= 0x0003_0009:
-                self.regs.write(R_ARB_STEP, step & 0xFFFF_FFFF if rs else 0x8000_0000)
-                self.regs.write(R_ARB_CTRL, (ARB_CTL_IQ if iq else 0) | (ARB_CTL_RS if rs else 0))
-            self.arb_src_len = n
-        return a.size // (2 if iq else 1)
+                pad = g - n % g
+        total = keep * rep + pad
+        if total * wps * 2 > ARB_BUF_SIZE:
+            raise AwgError("Arb: %d отсчётов не помещается в буфер (%d)"
+                           % (total, ARB_BUF_SIZE // 2 // wps))
+        with self.arb_lock:
+            with self.lock:
+                self.regs.write(R_ARB_CTRL, 0)
+                if rs:
+                    self._arb_load_coef()
+            if rep > 1:
+                a = np.concatenate([_to_i16(np.asarray(c), iq) for c in chunks()])
+                self.arbbuf.write(0, np.tile(a, rep))
+            else:
+                off, left = 0, keep * wps
+                for c in chunks():
+                    a = _to_i16(np.asarray(c), iq)[:left]
+                    self.arbbuf.write(off, a)
+                    off += a.nbytes
+                    left -= a.size
+                    if left <= 0:
+                        break
+                if pad:
+                    self.arbbuf.write(off, np.zeros(pad * wps, "<i2"))
+            with self.lock:
+                self.regs.write(R_ARB_BASE, ARB_BUF_BASE)
+                self.regs.write(R_ARB_LEN, total * wps)
+                if self.version >= 0x0003_0009:
+                    self.regs.write(R_ARB_STEP, step & 0xFFFF_FFFF if rs else 0x8000_0000)
+                    self.regs.write(R_ARB_CTRL, (ARB_CTL_IQ if iq else 0) | (ARB_CTL_RS if rs else 0))
+                self.arb_src_len = n
+        return total
+
+    def arb_load(self, x, rate=None, periodic=True):
+        """Загрузить форму из массива в буфер DDR.
+
+        x — вещественная (int16 коды ±32767 или float −1…1) или комплексная
+        (I/Q: complex, |z| <= 1; на выходе y = I·cos − Q·sin фазы несущей —
+        частота несущей = FREQ, при 0 Гц выход = I).
+        rate — частота отсчётов формы, Гц (None — fs); при rate < fs PL
+        пересчитывает её полифазным фильтром (полоса 0.4·rate, подавление
+        образов ~95 дБ).
+        Длина приводится к кратной 64 словам: periodic — форма повторяется
+        целое число раз (по кругу без шва; запись длиннее 1M отсчётов —
+        обрезается хвост), иначе дополняется нулями.
+        Воспроизведение останавливается; запуск — arb_start(). Возвращает
+        длину в буфере (отсчётов). Источник не сохраняется (после
+        перезапуска буфер пуст) — для этого arb_load_file()."""
+        import numpy as np
+        a = np.asarray(x).ravel()
+        ch = 1 << 22
+        n = self._arb_put(lambda: (a[i:i + ch] for i in range(0, a.size, ch)),
+                          a.dtype.kind == "c", a.size, rate, periodic)
+        self._arb_src_set(None)
+        return n
+
+    def arb_load_file(self, path, fmt=None, rate=None, normalize=True, gain=1.0,
+                      start=0, count=None, periodic=True):
+        """Загрузить форму из файла (arbfile: SigMF, WAV, raw cu8/cs8/cs16/
+        cf32, CSV, NPY). fmt — тип данных для raw (SigMF-обозначение:
+        ci16_le, cu8, rf32_le…), rate — частота отсчётов (для raw и CSV
+        обязательна, иначе — из файла). normalize — пик к 0.95 полной шкалы,
+        затем × gain. start/count — участок (отсчёты). Источник сохраняется:
+        после перезапуска веб-сервера форма загружается снова.
+        Возвращает сведения о форме (arbfile.Wave.info + длина, усиление)."""
+        import arbfile
+        try:
+            w = arbfile.open_wave(path, fmt, rate)
+        except arbfile.ArbFileError as e:
+            raise AwgError("Arb: %s" % e)
+        if not w.rate:
+            raise AwgError("Arb: частота отсчётов не задана в файле — укажите rate")
+        start = max(0, int(start or 0))
+        n = w.n - start if count is None else min(int(count), w.n - start)
+        if n <= 0:
+            raise AwgError("Arb: участок вне файла (%d отсчётов)" % w.n)
+        g = float(gain)
+        if normalize:
+            pk = w.peak(start, n)
+            if pk > 0:
+                g *= ARB_NORM / pk
+        self._arb_put(lambda: (c * g for c in w.chunks(start, n)), w.iq, n, w.rate, periodic)
+        info = w.info()
+        src = {"path": os.path.abspath(path), "fmt": fmt or None, "rate": float(rate) if rate else None,
+               "normalize": bool(normalize), "gain": float(gain), "start": start,
+               "count": int(count) if count is not None else None, "periodic": bool(periodic)}
+        info.update(src=src, gain_eff=g, loaded=n)
+        self._arb_src_set(dict(src, info={k: info[k] for k in
+                                          ("fmt", "iq", "samples", "rate", "center", "gain_eff", "loaded")}))
+        return info
+
+    def _arb_src_set(self, src):
+        if self.arb_src_file is None:
+            self._arb_src_sim = src
+            return
+        try:
+            if src is None:
+                if os.path.exists(self.arb_src_file):
+                    os.remove(self.arb_src_file)
+                return
+            os.makedirs(os.path.dirname(self.arb_src_file), exist_ok=True)
+            tmp = self.arb_src_file + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(src, f, indent=1)
+            os.replace(tmp, self.arb_src_file)
+        except OSError:
+            pass
+
+    def arb_source(self):
+        """Источник формы в буфере (запись arb_load_file) или None."""
+        if self.arb_src_file is None:
+            return self._arb_src_sim
+        try:
+            with open(self.arb_src_file) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
 
     def arb_start(self, mode="loop"):
         """Запустить воспроизведение буфера: loop — по кругу, single — один
@@ -510,7 +625,7 @@ class Awg:
         rate = rd(R_ARB_STEP) / 2 ** 32 * self.fs if rs else float(self.fs)
         ns = n // (2 if iq else 1)
         return {"arb_on": bool(c & 1), "arb_mode": ARB_MODES[c >> 1 & 1],
-                "arb_iq": iq, "arb_rate": rate,
+                "arb_iq": iq, "arb_rate": rate, "arb_src": self.arb_source(),
                 "arb_len": ns, "arb_src_len": self.arb_src_len,
                 "arb_duration": ns / rate, "arb_ready": bool(st & 1),
                 "arb_playing": bool(st & 2), "arb_underrun": bool(st & 4),

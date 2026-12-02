@@ -50,8 +50,8 @@ header h1 b { color: var(--accent); }
           background: var(--off); color: var(--text); min-width: 130px; }
 .outbtn.on { background: var(--on); color: #04140a; box-shadow: 0 0 0 3px color-mix(in srgb, var(--on) 30%, transparent); }
 
-.waves { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
-@media (max-width: 420px) { .waves { grid-template-columns: repeat(3, 1fr); } }
+.waves { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; }
+@media (max-width: 520px) { .waves { grid-template-columns: repeat(4, 1fr); } }
 .waves button { appearance: none; cursor: pointer; background: var(--panel2); color: var(--text);
   border: 1px solid var(--line); border-radius: 8px; padding: 8px 4px 6px; font-size: 12px; }
 .waves button svg { display: block; margin: 0 auto 4px; width: 36px; height: 18px;
@@ -109,6 +109,24 @@ section.card.off { display: none !important; }
 .note { font-size: 12px; color: var(--muted); margin-top: 4px; }
 .err { color: var(--warn); font-size: 13px; }
 .err:not(:empty) { margin: -4px 0 10px; }
+.files { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+.files td { padding: 6px 4px; border-top: 1px solid var(--line); }
+.files tr { cursor: pointer; }
+.files tr:hover td { background: var(--panel2); }
+.files tr.sel td { color: var(--accent); font-weight: 600; }
+.files tr.cur td:first-child::after { content: " ▶"; color: var(--on); }
+.files td.num { text-align: right; font-family: ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted); white-space: nowrap; }
+.files td.x { width: 28px; text-align: center; color: var(--muted); }
+.files td.x:hover { color: var(--warn); }
+.files .empty td { color: var(--muted); cursor: default; }
+.upl { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.upl input[type=file] { flex: 1; min-width: 0; padding: 6px; font-size: 13px; }
+progress { width: 100%; height: 6px; accent-color: var(--accent); }
+.kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 6px 14px;
+      font-size: 13px; margin: 10px 0; }
+.kv div span { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+.kv div b { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-weight: 600; overflow-wrap: anywhere; }
+canvas.pv { height: 150px; margin-top: 8px; }
 .tabs { display: flex; gap: 4px; margin: 0 0 14px; border-bottom: 1px solid var(--line);
   overflow-x: auto; scrollbar-width: none; }
 .tabs button { appearance: none; cursor: pointer; background: none; border: 0;
@@ -124,7 +142,8 @@ body[data-tab="signal"]  section[data-tab="signal"],
 body[data-tab="mod"]     section[data-tab="mod"],
 body[data-tab="sweep"]   section[data-tab="sweep"],
 body[data-tab="settings"] section[data-tab="settings"],
-body[data-tab="burst"]   section[data-tab="burst"] { display: block; }
+body[data-tab="burst"]   section[data-tab="burst"],
+body[data-tab="arb"]     section[data-tab="arb"] { display: block; }
 </style>
 </head>
 <body>
@@ -144,6 +163,7 @@ body[data-tab="burst"]   section[data-tab="burst"] { display: block; }
     <button data-tab="mod">Модуляция<i></i></button>
     <button data-tab="sweep">Свип<i></i></button>
     <button data-tab="burst">Бурст<i></i></button>
+    <button data-tab="arb">Arb/IQ<i></i></button>
     <button data-tab="settings">Настройки</button>
   </nav>
   <div class="err" id="err"></div>
@@ -394,10 +414,84 @@ body[data-tab="burst"]   section[data-tab="burst"] { display: block; }
           <option value="off">выкл (0)</option><option value="carrier">меандр несущей</option>
           <option value="burst">пачка бурста</option><option value="trigger">триггер (1 мкс)</option>
           <option value="marker">маркер свипа</option><option value="sweep">начало прохода свипа (1 мкс)</option>
+          <option value="arb_start">начало прохода Arb (1 мкс)</option><option value="arb_play">идёт проход Arb</option>
         </select>
       </div>
       <label class="toggle"><input type="checkbox" id="sync_inv"><span>Инверсия</span></label>
       <div class="note">3.3 В LVCMOS. Меандр несущей и пачка выровнены по выходу ЦАП (±1 такт).</div>
+    </section>
+
+    <section data-tab="arb" class="card full">
+      <h2>Файлы форм</h2>
+      <div class="upl">
+        <input type="file" id="a_file" multiple>
+        <button class="btn" id="a_upl">Загрузить на плату</button>
+      </div>
+      <progress id="a_prog" value="0" max="1" hidden></progress>
+      <table class="files" id="a_files"></table>
+      <div class="note">SigMF (.sigmf-meta + .sigmf-data или архив .sigmf), WAV (1 канал — вещественный,
+        2 — I/Q, блок auxi — несущая), raw .cu8 .cs8 .cs16 .cf32 .cfile (частоту отсчётов — указать),
+        CSV/TXT (1 или 2 столбца, «# rate=…»), NPY. Комплексная форма переносится на несущую
+        (частота на вкладке «Сигнал»): y = I·cos − Q·sin.</div>
+    </section>
+
+    <section data-tab="arb" class="card full" id="a_card">
+      <h2>Форма <span id="a_name" style="text-transform:none;letter-spacing:0;color:var(--text)"></span></h2>
+      <div class="mgrid">
+        <div>
+          <div class="frow">
+            <label for="a_fmt">Формат</label>
+            <select id="a_fmt" class="span2"><option value="">авто (по файлу)</option></select>
+          </div>
+          <div class="frow">
+            <label for="a_rate">Частота отсчётов</label>
+            <input id="a_rate" type="number" min="0" step="any" placeholder="из файла">
+            <select id="a_rate_u"><option value="1">Hz</option><option value="1e3">kHz</option><option value="1e6" selected>MHz</option></select>
+          </div>
+          <div class="frow">
+            <label for="a_start">Начало, отсчёт</label>
+            <input id="a_start" type="number" min="0" step="1" class="span2" placeholder="0">
+          </div>
+          <div class="frow">
+            <label for="a_count">Отсчётов</label>
+            <input id="a_count" type="number" min="1" step="1" class="span2" placeholder="все">
+          </div>
+        </div>
+        <div>
+          <label class="toggle"><input type="checkbox" id="a_norm" checked><span>Нормировать: пик → 95 % шкалы</span></label>
+          <div class="frow">
+            <label for="a_gain">Усиление, дБ</label>
+            <input id="a_gain" type="number" step="0.1" class="span2" value="0">
+          </div>
+          <div class="frow">
+            <label>Режим</label>
+            <div class="seg span2" id="a_modes"></div>
+          </div>
+          <div class="status">
+            <button class="btn" id="a_play">Загрузить и играть</button>
+            <button class="btn" id="a_load">Только загрузить</button>
+          </div>
+        </div>
+      </div>
+      <div class="kv" id="a_info"></div>
+      <canvas class="pv" id="a_env" width="880" height="150"></canvas>
+      <canvas class="pv" id="a_spec" width="880" height="150"></canvas>
+      <div class="note" id="a_pvnote"></div>
+    </section>
+
+    <section data-tab="arb" class="card full">
+      <h2>Воспроизведение</h2>
+      <div class="kv" id="a_buf"></div>
+      <div class="status">
+        <button class="btn" id="a_start_b">Старт</button>
+        <button class="btn" id="a_stop_b">Стоп</button>
+        <button class="btn" id="a_trig">Триггер</button>
+        <button class="btn hidden" id="a_center">Несущая из файла</button>
+        <span class="pill" id="a_stat">—</span>
+      </div>
+      <div class="note">По кругу — без пауз; «по триггеру» — один проход на каждый запуск (источник —
+        вкладка «Бурст» → «Триггер»), между проходами — смещение. Sync J6.15: «начало прохода Arb».
+        Уровень, аттенюатор, AM — как у остальных форм; для I/Q — ещё свип, FM, PM несущей.</div>
     </section>
 
     <section data-tab="signal" class="card full">
@@ -459,6 +553,7 @@ const WAVES = [
   ["noise", "Шум", "M1 9 L4 4 L7 13 L10 6 L13 15 L16 3 L19 11 L22 5 L25 14 L28 7 L31 12 L35 8"],
   ["dc", "DC", "M1 6 H35"],
   ["twotone", "Двухтон", "M1 9 C2 6,3 6,4 9 S6 12,7 9 C8 3,9 3,10 9 S12 15,13 9 C14 2,15 2,16 9 S18 16,19 9 C20 3,21 3,22 9 S24 15,25 9 C26 6,27 6,28 9 S30 12,31 9 C32 8,33 8,34 9"],
+  ["arb", "Arb/IQ", "M1 12 L4 6 L6 10 L9 3 L12 14 L15 8 L17 11 L20 4 L23 15 L26 9 L29 12 L32 5 L35 9"],
 ];
 const MODS = [["off", "Выкл"], ["am", "AM"], ["fm", "FM"], ["pm", "PM"],
               ["fsk", "FSK"], ["psk", "PSK"], ["pwm", "PWM"]];
@@ -600,10 +695,12 @@ function render(s) {
   renderSweep(s);
   renderTT(s);
   renderBurst(s);
+  renderArb(s);
   for (const b of $("tabs").children)
     b.classList.toggle("active", (b.dataset.tab === "mod" && s.mod !== "off") ||
                                  (b.dataset.tab === "sweep" && s.sweep !== "off") ||
-                                 (b.dataset.tab === "burst" && s.burst !== "off"));
+                                 (b.dataset.tab === "burst" && s.burst !== "off") ||
+                                 (b.dataset.tab === "arb" && s.wave === "arb"));
   $("clip").classList.toggle("on", s.clip);
   if (s.dac_phase_steps !== undefined) {
     setIfIdle($("dacph"), s.dac_phase); setIfIdle($("dacph_r"), s.dac_phase);
@@ -751,6 +848,7 @@ function draw() {
   g.strokeStyle = css.getPropertyValue("--trace"); g.lineWidth = 2;
   g.globalAlpha = st.enabled ? 1 : 0.35;
   if (st.wave === "twotone") { drawTT(g, W, y); g.globalAlpha = 1; return; }
+  if (st.wave === "arb") { drawArbScope(g, W, y); g.globalAlpha = 1; return; }
   g.beginPath();
   const ph = st.phase / 360;
   for (let i = 0; i <= W; i++) {
@@ -859,8 +957,277 @@ async function poll() {
   }
   setTimeout(poll, 1500);
 }
+// ---------- Arb/IQ ----------
+const A = { files: [], sel: null, pv: null, cur: null, curKey: null, mode: null,
+            fmtsDone: false, init: false, busy: false, delArm: null, ptimer: null };
+const IQ_COLOR = "#38bdf8";
+function fmtSize(b) {
+  return b >= 1 << 30 ? (b / (1 << 30)).toFixed(2) + " ГБ" : b >= 1 << 20 ? (b / (1 << 20)).toFixed(1) + " МБ" :
+         b >= 1024 ? (b / 1024).toFixed(0) + " КБ" : b + " Б";
+}
+function fmtDur(t) {
+  if (t == null) return "—";
+  return t >= 1 ? t.toFixed(3) + " s" : t >= 1e-3 ? (t * 1e3).toFixed(3) + " ms" : (t * 1e6).toFixed(2) + " µs";
+}
+function base(p) { return (p || "").split("/").pop(); }
+function arbParams() {
+  const rv = $("a_rate").value, g = +$("a_gain").value || 0;
+  return { name: A.sel, fmt: $("a_fmt").value || null,
+           rate: rv === "" ? null : +rv * +$("a_rate_u").value,
+           start: $("a_start").value === "" ? 0 : +$("a_start").value,
+           count: $("a_count").value === "" ? null : +$("a_count").value,
+           gain: Math.pow(10, g / 20), normalize: $("a_norm").checked };
+}
+async function arbFiles() {
+  try {
+    const r = await api("/api/arb/files");
+    A.files = r.files;
+    if (!A.fmtsDone) {
+      for (const f of r.formats) { const o = document.createElement("option"); o.value = f; o.textContent = f; $("a_fmt").appendChild(o); }
+      A.fmtsDone = true;
+    }
+    if (!A.init && st && st.arb_src) {          // выбрать файл, который сейчас в буфере
+      A.init = true;
+      const src = st.arb_src, n = base(src.path);
+      if (A.files.some(f => f.name === n)) {
+        $("a_fmt").value = src.fmt || "";
+        if (src.rate) { $("a_rate_u").value = "1"; $("a_rate").value = src.rate; }
+        $("a_start").value = src.start || "";
+        $("a_count").value = src.count == null ? "" : src.count;
+        $("a_norm").checked = src.normalize !== false;
+        $("a_gain").value = +(20 * Math.log10(src.gain || 1)).toFixed(2);
+        A.sel = n;
+        arbProbe();
+      }
+    }
+    A.init = true;
+    renderFiles();
+  } catch (e) { setErr(e.message); }
+}
+function renderFiles() {
+  const t = $("a_files"); t.innerHTML = "";
+  const cur = st && st.arb_src ? base(st.arb_src.path) : null;
+  if (!A.files.length) { t.innerHTML = '<tr class="empty"><td>файлов нет — загрузите</td></tr>'; return; }
+  for (const f of A.files) {
+    const tr = document.createElement("tr");
+    tr.classList.toggle("sel", f.name === A.sel);
+    tr.classList.toggle("cur", f.name === cur);
+    tr.innerHTML = `<td></td><td class="num">${fmtSize(f.size)}</td><td class="x" title="Удалить">${A.delArm === f.name ? "?" : "×"}</td>`;
+    tr.firstChild.textContent = f.name;
+    tr.onclick = () => { A.sel = f.name; $("a_count").value = ""; $("a_start").value = ""; renderFiles(); arbProbe(); };
+    tr.lastChild.onclick = async (ev) => {
+      ev.stopPropagation();
+      if (A.delArm !== f.name) { A.delArm = f.name; renderFiles(); return; }
+      A.delArm = null;
+      try { A.files = (await api("/api/arb/delete", { name: f.name })).files; if (A.sel === f.name) { A.sel = null; A.pv = null; } }
+      catch (e) { setErr(e.message); }
+      renderFiles(); renderArbSel();
+    };
+    t.appendChild(tr);
+  }
+}
+function arbProbeSoon() { clearTimeout(A.ptimer); A.ptimer = setTimeout(arbProbe, 350); }
+async function arbProbe() {
+  renderArbSel();
+  if (!A.sel) return;
+  $("a_pvnote").textContent = "чтение…";
+  try { A.pv = await api("/api/arb/probe", arbParams()); setErr(""); }
+  catch (e) { A.pv = null; $("a_pvnote").textContent = ""; setErr(e.message); }
+  renderArbSel();
+}
+function kv(box, items) {
+  $(box).innerHTML = "";
+  for (const [k, v] of items) {
+    const d = document.createElement("div");
+    d.innerHTML = "<span></span><b></b>";
+    d.firstChild.textContent = k; d.lastChild.textContent = v;
+    $(box).appendChild(d);
+  }
+}
+function renderArbSel() {
+  $("a_name").textContent = A.sel ? "· " + A.sel : "· выберите файл";
+  $("a_play").disabled = $("a_load").disabled = !A.sel || A.busy;
+  const i = A.pv && A.pv.info;
+  if (!i) { kv("a_info", []); drawArbPv(); return; }
+  kv("a_info", [["Формат", i.fmt], ["Тип", i.iq ? "I/Q (комплексный)" : "вещественный"],
+                ["Отсчётов", `${i.count.toLocaleString("ru")} из ${i.samples.toLocaleString("ru")}`],
+                ["Частота отсч.", i.rate ? fmtFreq(i.rate) : "не задана!"],
+                ["Длительность", i.rate ? fmtDur(i.count / i.rate) : "—"],
+                ["Несущая в файле", i.center ? fmtFreq(i.center) : "—"],
+                ["Усиление", (20 * Math.log10(i.gain_eff)).toFixed(1) + " дБ"],
+                ["Буфер", i.fits ? "помещается" : "НЕ помещается — уменьшите «Отсчётов»"]]);
+  $("a_pvnote").textContent = (A.pv.preview && A.pv.preview.sampled ? "Огибающая — выборочно (файл большой). " : "") +
+    "Спектр — первые 4M отсчётов, 0 дБ = полная шкала." + (i.rate && i.rate > st.fs ? " Частота отсчётов выше fs — не воспроизвести." : "");
+  drawArbPv();
+}
+async function arbLoad(play) {
+  A.busy = true; renderArbSel();
+  $("a_stat").textContent = "загрузка в буфер…";
+  try {
+    const r = await api("/api/arb/load", Object.assign(arbParams(), { play, mode: A.mode || "loop" }));
+    render(r); setErr("");
+  } catch (e) { setErr(e.message); }
+  A.busy = false; renderArbSel(); renderFiles();
+}
+async function arbPreviewCur(s) {
+  const key = s.arb_src ? JSON.stringify(s.arb_src) : null;
+  if (key === A.curKey) return;
+  A.curKey = key;
+  if (!key) { A.cur = null; draw(); return; }
+  try { A.cur = await api("/api/arb/preview"); } catch (e) { A.cur = null; }
+  draw(); if (!A.sel) drawArbPv();
+}
+function renderArb(s) {
+  if (s.arb_on === undefined) return;
+  if (!A.mode) A.mode = s.arb_mode;
+  for (const b of $("a_modes").children) b.classList.toggle("sel", b.dataset.v === A.mode);
+  const src = s.arb_src, inf = src && src.info;
+  kv("a_buf", [["Файл", src ? base(src.path) : "— (массив из API или пусто)"],
+               ["Тип", s.arb_iq ? "I/Q → несущая " + fmtFreq(s.freq) : "вещественный"],
+               ["Частота отсч.", fmtFreq(s.arb_rate) + (Math.abs(s.arb_rate - s.fs) < 1 ? " (без пересчёта)" : "")],
+               ["Длина", s.arb_len.toLocaleString("ru") + " · " + fmtDur(s.arb_duration)],
+               ["Режим", s.arb_mode === "single" ? "по триггеру" : "по кругу"],
+               ["Форма Arb", s.wave === "arb" ? "выбрана" : "не выбрана (вкладка «Сигнал»)"]]);
+  $("a_stat").textContent = A.busy ? "загрузка в буфер…" : !s.arb_on ? "стоп" : s.arb_underrun ? "UNDERRUN" :
+    s.arb_playing ? "играет" : s.arb_ready ? (s.arb_mode === "single" ? "ждёт триггер" : "готов") : "заполнение…";
+  $("a_stat").classList.toggle("bad", !!s.arb_underrun);
+  const c = inf && inf.center;
+  $("a_center").classList.toggle("hidden", !(s.arb_iq && c && c <= s.fs / 2));
+  if (c) $("a_center").textContent = "Несущая из файла: " + fmtFreq(c);
+  if (document.body.dataset.tab === "arb" && !A.files.length && !A.init) arbFiles();
+  arbPreviewCur(s);
+}
+function prepCanvas(id) {
+  const c = $(id), g = c.getContext("2d"), dpr = window.devicePixelRatio || 1;
+  const W = c.clientWidth, H = c.clientHeight;
+  if (!W) return null;
+  if (c.width !== W * dpr) { c.width = W * dpr; c.height = H * dpr; }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  return [g, W, H, getComputedStyle(document.documentElement)];
+}
+// огибающая; I/Q — две полосы: I сверху, Q снизу (y2 — функция для полосы Q)
+function drawEnv(g, W, y, pv, scale, off, y2) {
+  const nb = pv.bins;
+  const ch = pv.iq ? [["i_min", "i_max", null, y], ["q_min", "q_max", IQ_COLOR, y2 || y]] : [["i_min", "i_max", null, y]];
+  for (const [lo, hi, col, y] of ch) {
+    g.strokeStyle = col || getComputedStyle(document.documentElement).getPropertyValue("--trace");
+    g.lineWidth = Math.max(1, W / nb);
+    g.beginPath();
+    for (let b = 0; b < nb; b++) {
+      const x = (b + .5) / nb * W;
+      const a = Math.max(-1, Math.min(1, pv[lo][b] * scale + off)), z = Math.max(-1, Math.min(1, pv[hi][b] * scale + off));
+      g.moveTo(x, y(z) - .5); g.lineTo(x, y(a) + .5);
+    }
+    g.stroke();
+  }
+}
+function drawArbPv() {
+  const res = A.sel ? A.pv : A.cur;
+  const e = prepCanvas("a_env"), f = prepCanvas("a_spec");
+  if (!e || !f) return;
+  for (const [g, W, H, css] of [e, f]) {
+    g.fillStyle = css.getPropertyValue("--muted"); g.font = "12px system-ui";
+    if (!res || !res.preview || !res.preview.n) { g.fillText(A.sel ? "" : "выберите файл", 10, 20); }
+  }
+  if (!res || !res.preview || !res.preview.n) return;
+  const pv = res.preview, info = res.info || {};
+  { // огибающая
+    const [g, W, H, css] = e;
+    const lanes = pv.iq ? 2 : 1, h = H / lanes;
+    const yl = (k) => (v) => h * k + h / 2 - v * (h / 2 - 6);
+    g.strokeStyle = css.getPropertyValue("--grid"); g.lineWidth = 1;
+    for (let k = 0; k < lanes; k++)
+      for (const v of [-1, 0, 1]) { g.beginPath(); g.moveTo(0, yl(k)(v)); g.lineTo(W, yl(k)(v)); g.stroke(); }
+    drawEnv(g, W, yl(0), pv, 1, 0, yl(1));
+    g.font = "11px system-ui";
+    g.fillStyle = css.getPropertyValue("--trace"); g.fillText(pv.iq ? "I" : "x(t)", 6, 14);
+    if (pv.iq) { g.fillStyle = IQ_COLOR; g.fillText("Q", 6, h + 14); }
+    g.fillStyle = css.getPropertyValue("--muted");
+    const rate = info.rate;
+    g.fillText(rate ? fmtDur(pv.n / rate) : pv.n + " отсч.", W - 80, H - 6);
+  }
+  if (pv.spec) { // спектр
+    const [g, W, H, css] = f;
+    const sp = pv.spec, n = sp.length, top = 0, bot = -120;
+    const y = (d) => 14 + (top - Math.max(bot, Math.min(top, d))) / (top - bot) * (H - 32);
+    g.strokeStyle = css.getPropertyValue("--grid"); g.lineWidth = 1;
+    g.fillStyle = css.getPropertyValue("--muted"); g.font = "11px system-ui";
+    for (let d = 0; d >= bot; d -= 20) { g.beginPath(); g.moveTo(0, y(d)); g.lineTo(W, y(d)); g.stroke(); if (d > bot) g.fillText(d + " дБ", 4, y(d) - 2); }
+    g.strokeStyle = css.getPropertyValue("--trace"); g.lineWidth = 1.2;
+    g.beginPath();
+    for (let i = 0; i < n; i++) { const x = i / (n - 1) * W; i ? g.lineTo(x, y(sp[i])) : g.moveTo(x, y(sp[i])); }
+    g.stroke();
+    const rate = info.rate;
+    g.fillStyle = css.getPropertyValue("--muted");
+    if (rate) {
+      const lo = pv.iq ? -rate / 2 : 0, hi = rate / 2;
+      for (const k of [0, .25, .5, .75, 1]) {
+        const fr = lo + (hi - lo) * k, txt = (pv.iq && fr > 0 ? "+" : fr < 0 ? "−" : "") + fmtFreq(Math.abs(fr));
+        const w = g.measureText(txt).width;
+        g.fillText(txt, Math.min(W - w - 2, Math.max(2, k * W - w / 2)), H - 3);
+      }
+      if (pv.iq) { const t = "относительно несущей"; g.fillText(t, W / 2 + 8, 16); }
+    }
+  }
+}
+function drawArbScope(g, W, y) {
+  const pv = A.cur && A.cur.preview;
+  if (!pv || !pv.n) {
+    g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--muted");
+    g.font = "12px system-ui"; g.fillText("буфер Arb пуст — вкладка «Arb/IQ»", 10, 20); return;
+  }
+  drawEnv(g, W, y, Object.assign({}, pv, { iq: false }), st.ampl, st.offset);   // I/Q — только I
+}
+for (const [id, name] of [["loop", "По кругу"], ["single", "По триггеру"]]) {
+  const b = document.createElement("button");
+  b.dataset.v = id; b.textContent = name;
+  b.onclick = async () => {
+    A.mode = id;
+    if (st && st.arb_on) { try { render(await api("/api/arb/start", { mode: id })); } catch (e) { setErr(e.message); } }
+    else if (st) renderArb(st);
+  };
+  $("a_modes").appendChild(b);
+}
+for (const id of ["a_fmt", "a_rate", "a_rate_u", "a_start", "a_count", "a_gain", "a_norm"])
+  $(id).onchange = arbProbeSoon;
+$("a_play").onclick = () => arbLoad(true);
+$("a_load").onclick = () => arbLoad(false);
+$("a_start_b").onclick = async () => {
+  try { render(await api("/api/arb/start", { mode: A.mode || "loop" })); if (st.wave !== "arb") push({ wave: "arb" }); }
+  catch (e) { setErr(e.message); }
+};
+$("a_stop_b").onclick = async () => { try { render(await api("/api/arb/stop", {})); } catch (e) { setErr(e.message); } };
+$("a_trig").onclick = async () => { try { render(await api("/api/trigger", {})); } catch (e) { setErr(e.message); } };
+$("a_center").onclick = () => { const c = st.arb_src && st.arb_src.info && st.arb_src.info.center; if (c) push({ freq: c }); };
+$("a_upl").onclick = async () => {
+  const fl = [...$("a_file").files];
+  if (!fl.length) return setErr("выберите файл(ы)");
+  const prog = $("a_prog"); prog.hidden = false;
+  let last = null;
+  for (const f of fl) {
+    try {
+      const r = await new Promise((ok, bad) => {
+        const x = new XMLHttpRequest();
+        x.open("POST", "/api/arb/upload?name=" + encodeURIComponent(f.name));
+        x.upload.onprogress = (e) => { if (e.lengthComputable) prog.value = e.loaded / e.total; };
+        x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch (_) {}
+                           x.status === 200 ? ok(j) : bad(new Error(j.error || x.statusText)); };
+        x.onerror = () => bad(new Error("загрузка " + f.name + " не удалась"));
+        x.send(f);
+      });
+      A.files = r.files; last = r.name;
+    } catch (e) { setErr(e.message); }
+  }
+  prog.hidden = true; $("a_file").value = "";
+  if (last && !/\.sigmf-data$/.test(last)) { A.sel = last; $("a_count").value = ""; $("a_start").value = ""; }
+  else if (last) { A.sel = last.replace(/data$/, "meta"); }
+  renderFiles(); arbProbe();
+};
+window.addEventListener("resize", () => { if (document.body.dataset.tab === "arb") drawArbPv(); });
+
 // ---------- вкладки ----------
-const TABS = ["signal", "mod", "sweep", "burst", "settings"];
+const TABS = ["signal", "mod", "sweep", "burst", "arb", "settings"];
 function showTab(t) {
   if (t === "service") t = "settings";      // старая ссылка
   if (!TABS.includes(t)) t = "signal";
@@ -868,6 +1235,7 @@ function showTab(t) {
   for (const b of $("tabs").children) b.classList.toggle("sel", b.dataset.tab === t);
   if (location.hash.slice(1) !== t) history.replaceState(null, "", "#" + t);
   draw();
+  if (t === "arb") { arbFiles(); drawArbPv(); }
 }
 for (const b of $("tabs").children) b.onclick = () => showTab(b.dataset.tab);
 window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));

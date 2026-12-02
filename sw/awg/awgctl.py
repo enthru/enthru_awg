@@ -14,6 +14,14 @@
   sudo ./awgctl.py set level=-23.7         итоговый уровень: аттенюатор + ЦАП
   sudo ./awgctl.py on | off | reset | trig | burst | stop | clock
       (trig — запуск свипа SWP_TRIG, burst — общий триггер, stop — стоп пачки)
+
+Arb (SigMF, WAV, raw .cu8/.cs8/.cs16/.cf32/.cfile, CSV, NPY — см. arbfile.py):
+  sudo ./awgctl.py arb                     состояние
+  sudo ./awgctl.py arb info FILE [fmt=ci16_le] [rate=2e6]
+  sudo ./awgctl.py arb load FILE [fmt=..] [rate=..] [gain=1] [norm=1] [start=0]
+                   [count=..] [periodic=1] [play=1] [mode=loop|single] [freq=Гц|center]
+      play — запустить и выбрать форму Arb; freq — несущая I/Q (center — из файла)
+  sudo ./awgctl.py arb start [loop|single] | arb stop
 """
 import os
 import sys
@@ -51,6 +59,69 @@ def show(st):
             print("%-14s %s" % (k, st[k]))
 
 
+def show_arb(st):
+    if "arb_on" not in st:
+        print("Arb: нет в битстриме")
+        return
+    src = st.get("arb_src")
+    print("%-14s %s" % ("arb_on", st["arb_on"]))
+    print("%-14s %s" % ("arb_mode", st["arb_mode"]))
+    print("%-14s %s" % ("arb_iq", st["arb_iq"]))
+    print("%-14s %.6g Hz" % ("arb_rate", st["arb_rate"]))
+    print("%-14s %d (%.6g s)" % ("arb_len", st["arb_len"], st["arb_duration"]))
+    print("%-14s ready=%s playing=%s underrun=%s" % ("arb_status", st["arb_ready"],
+                                                     st["arb_playing"], st["arb_underrun"]))
+    if src:
+        i = src.get("info", {})
+        print("%-14s %s (%s, gain %.4g%s)" % ("arb_file", src["path"], i.get("fmt"),
+                                              i.get("gain_eff", 1),
+                                              ", center %.6g Hz" % i["center"] if i.get("center") else ""))
+
+
+def arb_cmd(awg, args):
+    sub = args[0] if args else "state"
+    if sub == "state":
+        show_arb(awg.state())
+        return
+    if sub == "stop":
+        awg.arb_stop()
+        show_arb(awg.state())
+        return
+    if sub == "start":
+        awg.arb_start(args[1] if len(args) > 1 else "loop")
+        show_arb(awg.state())
+        return
+    if sub not in ("info", "load") or len(args) < 2:
+        sys.exit(__doc__)
+    path = args[1]
+    kv = dict(x.split("=", 1) for x in args[2:])
+    on = lambda k, d: kv.get(k, d) not in ("0", "false", "off", "no", False)  # noqa: E731
+    fmt = kv.get("fmt")
+    rate = float(kv["rate"]) if "rate" in kv else None
+    if sub == "info":
+        import arbfile
+        w = arbfile.open_wave(path, fmt, rate)
+        for k, v in w.info().items():
+            print("%-10s %s" % (k, v))
+        print("%-10s %.4g (|x| max)" % ("peak", w.peak()))
+        return
+    info = awg.arb_load_file(path, fmt, rate, normalize=on("norm", True),
+                             gain=float(kv.get("gain", 1.0)), start=int(kv.get("start", 0)),
+                             count=int(kv["count"]) if "count" in kv else None,
+                             periodic=on("periodic", True))
+    print("загружено %d отсчётов (%s, %.6g Hz, gain %.4g)" % (info["loaded"], info["fmt"],
+                                                           info["rate"], info["gain_eff"]))
+    if "freq" in kv:
+        f = info["center"] if kv["freq"] == "center" else float(kv["freq"])
+        if f is None:
+            sys.exit("в файле нет несущей (center)")
+        awg.set(freq=f)
+    if on("play", False):
+        awg.arb_start(kv.get("mode", "loop"))
+        awg.set(wave="arb")
+    show_arb(awg.state())
+
+
 def conv(k, v):
     if k in ("wave", "mod", "mod_shape", "key_src", "sweep", "burst", "trig_src",
              "trig_edge", "sync_src"):
@@ -67,6 +138,8 @@ def main(argv):
     argv = [x for x in argv if x != "--sim"]
     awg = Awg(sim=sim)
     cmd = argv[0] if argv else "state"
+    if cmd == "arb":
+        return arb_cmd(awg, argv[1:])
     if cmd == "set":
         kv = dict(x.split("=", 1) for x in argv[1:])
         awg.set(**{k: conv(k, v) for k, v in kv.items()})
@@ -88,7 +161,10 @@ def main(argv):
         return
     elif cmd != "state":
         sys.exit(__doc__)
-    show(awg.state())
+    st = awg.state()
+    show(st)
+    if st["wave"] == "arb":
+        show_arb(st)
 
 
 if __name__ == "__main__":
@@ -96,3 +172,7 @@ if __name__ == "__main__":
         main(sys.argv[1:])
     except AwgError as e:
         sys.exit("AWG: %s" % e)
+    except Exception as e:  # noqa: BLE001 — arbfile и пр.: сообщение вместо трассы
+        if type(e).__name__ != "ArbFileError":
+            raise
+        sys.exit("Arb: %s" % e)

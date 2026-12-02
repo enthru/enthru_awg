@@ -16,6 +16,18 @@ API (JSON):
   POST /api/clear_clip
   GET  /api/clock            замер частоты такта PL (~1 с)
 
+Arb (файлы форм — в --arb-dir, по умолчанию /var/lib/enthru_awg/arb):
+  GET  /api/arb/files        список файлов
+  POST /api/arb/upload?name=X  тело запроса — содержимое файла
+  POST /api/arb/delete       {"name"}
+  POST /api/arb/probe        {"name","fmt","rate","start","count","gain","normalize"}
+                             -> сведения о файле и превью (буфер не трогается)
+  POST /api/arb/load         те же поля + "periodic", "mode", "play" — загрузить
+                             в буфер; play — запустить и выбрать форму Arb
+  POST /api/arb/start        {"mode": "loop"|"single"}
+  POST /api/arb/stop
+  GET  /api/arb/preview      превью загруженной формы
+
 Настройки сохраняются в --state (по умолчанию /var/lib/enthru_awg/state.json,
 в --sim не сохраняются) не чаще раза в 3 с и восстанавливаются при запуске —
 вместе с включённым выходом.
@@ -23,21 +35,110 @@ API (JSON):
 import argparse
 import json
 import os
+import re
 import sys
 import threading
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from awg import MOD_DEFAULTS, SWEEP_DEFAULTS, TRIG_DEFAULTS, TT_DEFAULTS, Awg, AwgError  # noqa: E402
+from awg import (ARB_DIR, MOD_DEFAULTS, SWEEP_DEFAULTS, TRIG_DEFAULTS, TT_DEFAULTS,  # noqa: E402
+                 Awg, AwgError)
+import arbfile  # noqa: E402
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 SET_KEYS = (("freq", "wave", "ampl", "offset", "duty", "phase", "bandlimit", "level", "level_auto")
             + tuple(MOD_DEFAULTS) + tuple(SWEEP_DEFAULTS) + tuple(TT_DEFAULTS) + tuple(TRIG_DEFAULTS))
 
 
+ARB_KEYS = ("fmt", "rate", "start", "count", "gain", "normalize")
+
+
+def _num(v, conv=float):
+    return None if v in (None, "", "auto") else conv(v)
+
+
 class Handler(BaseHTTPRequestHandler):
     awg = None  # type: Awg
+    arb_dir = ARB_DIR
+    _pv_cache = {}           # превью по параметрам источника
+    _pv_lock = threading.Lock()
+
+    # ---- Arb ----------------------------------------------------------------
+    def _arb_path(self, name):
+        name = os.path.basename(str(name or ""))
+        if not name or name.startswith("."):
+            raise ValueError("нет имени файла")
+        return os.path.join(self.arb_dir, name)
+
+    def _arb_params(self, req):
+        return {"fmt": req.get("fmt") or None, "rate": _num(req.get("rate")),
+                "start": _num(req.get("start"), int) or 0, "count": _num(req.get("count"), int),
+                "gain": _num(req.get("gain")) or 1.0, "normalize": bool(req.get("normalize", True))}
+
+    def _arb_preview(self, path, p):
+        key = json.dumps([path, os.path.getmtime(path), p], sort_keys=True)
+        with self._pv_lock:
+            if key in self._pv_cache:
+                return self._pv_cache[key]
+        try:
+            w = arbfile.open_wave(path, p["fmt"], p["rate"])
+        except arbfile.ArbFileError as e:
+            raise AwgError(str(e))
+        start = p["start"]
+        n = w.n - start if p["count"] is None else min(p["count"], w.n - start)
+        g = p["gain"]
+        if p["normalize"]:
+            pk = w.peak(start, n) if n <= (1 << 24) else 0.0
+            if pk > 0:
+                g *= 0.95 / pk
+        info = w.info()
+        info.update(name=os.path.basename(path), start=start, count=n, gain_eff=g,
+                    fits=n * (2 if w.iq else 1) * 2 <= self.awg_buf_bytes())
+        out = {"info": info, "preview": arbfile.preview(w, start, n, g)}
+        with self._pv_lock:
+            if len(self._pv_cache) > 16:
+                self._pv_cache.clear()
+            self._pv_cache[key] = out
+        return out
+
+    @staticmethod
+    def awg_buf_bytes():
+        from awg import ARB_BUF_SIZE
+        return ARB_BUF_SIZE
+
+    def _arb_files(self):
+        out = []
+        if os.path.isdir(self.arb_dir):
+            names = sorted(os.listdir(self.arb_dir), key=str.lower)
+            for n in names:
+                p = os.path.join(self.arb_dir, n)
+                if not os.path.isfile(p) or n.startswith(".") or n.endswith(".part"):
+                    continue
+                if n.endswith(".sigmf-data") and n[:-4] + "meta" in names:
+                    continue                      # пара SigMF — показываем .sigmf-meta
+                out.append({"name": n, "size": os.path.getsize(p), "mtime": os.path.getmtime(p),
+                            "known": n.lower().endswith(arbfile.FILE_EXTS)})
+        return out
+
+    def _arb_upload(self, query):
+        name = urllib.parse.parse_qs(query).get("name", [""])[0]
+        name = re.sub(r"[^\w.+-]", "_", os.path.basename(name))
+        path = self._arb_path(name)
+        n = int(self.headers.get("Content-Length", 0))
+        os.makedirs(self.arb_dir, exist_ok=True)
+        tmp = path + ".part"
+        with open(tmp, "wb") as f:
+            left = n
+            while left > 0:
+                b = self.rfile.read(min(left, 1 << 20))
+                if not b:
+                    raise ValueError("загрузка оборвалась")
+                f.write(b)
+                left -= len(b)
+        os.replace(tmp, path)
+        return {"name": name, "size": n, "files": self._arb_files()}
 
     def log_message(self, fmt, *args):  # без лога на каждый опрос
         pass
@@ -55,11 +156,13 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"error": msg}, code)
 
     def do_GET(self):
+        self.path = urllib.parse.urlsplit(self.path).path
         if self.path in ("/", "/index.html"):
             with open(os.path.join(STATIC, "index.html"), "rb") as f:
                 body = f.read()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -67,13 +170,31 @@ class Handler(BaseHTTPRequestHandler):
             self._json(self.awg.state())
         elif self.path == "/api/clock":
             self._json(self.awg.measure_clock(1.0))
+        elif self.path == "/api/arb/files":
+            self._json({"files": self._arb_files(), "formats": arbfile.FORMATS, "dir": self.arb_dir})
+        elif self.path == "/api/arb/preview":
+            try:
+                src = self.awg.arb_source()
+                if not src:
+                    return self._json({"info": None, "preview": None})
+                p = {k: src.get(k) for k in ARB_KEYS}
+                p["gain"] = p["gain"] or 1.0
+                p["start"] = p["start"] or 0
+                self._json(self._arb_preview(src["path"], p))
+            except (AwgError, OSError, ValueError) as e:
+                self._error(str(e))
         else:
             self._error("not found", 404)
 
     def do_POST(self):
         try:
+            url = urllib.parse.urlsplit(self.path)
+            if url.path == "/api/arb/upload":
+                return self._json(self._arb_upload(url.query))
             n = int(self.headers.get("Content-Length", 0))
             req = json.loads(self.rfile.read(n) or b"{}") if n else {}
+            if self.path.startswith("/api/arb/"):
+                return self._arb_post(self.path[9:], req)
             if self.path == "/api/state":
                 params = {k: req[k] for k in SET_KEYS if k in req}
                 if params:
@@ -97,8 +218,37 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 return self._error("not found", 404)
             self._json(self.awg.state())
-        except (AwgError, ValueError, TypeError) as e:
+        except (AwgError, ValueError, TypeError, OSError) as e:
             self._error(str(e))
+
+    def _arb_post(self, cmd, req):
+        a = self.awg
+        if cmd == "delete":
+            path = self._arb_path(req.get("name"))
+            os.remove(path)
+            if path.endswith(".sigmf-meta") and os.path.exists(path[:-4] + "data"):
+                os.remove(path[:-4] + "data")
+            return self._json({"files": self._arb_files()})
+        if cmd == "probe":
+            return self._json(self._arb_preview(self._arb_path(req.get("name")), self._arb_params(req)))
+        if cmd == "load":
+            p = self._arb_params(req)
+            info = a.arb_load_file(self._arb_path(req.get("name")), p["fmt"], p["rate"],
+                                   p["normalize"], p["gain"], p["start"], p["count"],
+                                   bool(req.get("periodic", True)))
+            if req.get("play"):
+                a.arb_start(req.get("mode", "loop"))
+                a.set(wave="arb")
+            st = a.state()
+            st["arb_info"] = info
+            return self._json(st)
+        if cmd == "start":
+            a.arb_start(req.get("mode", "loop"))
+        elif cmd == "stop":
+            a.arb_stop()
+        else:
+            return self._error("not found", 404)
+        self._json(a.state())
 
 
 STATE_FILE = "/var/lib/enthru_awg/state.json"
@@ -138,6 +288,8 @@ def main():
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--bind", default="0.0.0.0")
     ap.add_argument("--sim", action="store_true", help="без железа")
+    ap.add_argument("--arb-dir", default=None,
+                    help="файлы форм Arb (по умолчанию %s, в --sim — ./arb)" % ARB_DIR)
     ap.add_argument("--state", default=None,
                     help="файл настроек (по умолчанию %s, в --sim — нет)" % STATE_FILE)
     a = ap.parse_args()
@@ -145,6 +297,7 @@ def main():
         Handler.awg = Awg(sim=a.sim)
     except AwgError as e:
         sys.exit("AWG: %s" % e)
+    Handler.arb_dir = a.arb_dir or (os.path.abspath("arb") if a.sim else ARB_DIR)
     path = a.state or (None if a.sim else STATE_FILE)
     if path:
         restore_state(Handler.awg, path)
