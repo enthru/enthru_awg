@@ -1,5 +1,7 @@
 # Загрузочный device tree платы
 
+[English](README.en.md) · **Русский**
+
 Плата грузит DT из `devicetree.dtb` на FAT-разделе `/dev/mmcblk0p1`
 (рядом `BOOT.bin`, `uImage` и окружение u-boot).
 

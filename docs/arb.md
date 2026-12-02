@@ -1,5 +1,7 @@
 # Arb / IQ: воспроизведение форм и записей
 
+[English](en/arb.md) · **Русский**
+
 Буфер — 512 МБ в DDR (`awg_buf`, см. `sw/boot`), PL читает его через HP0 и
 выдаёт на ЦАП. Регистры и тракт — `docs/regmap.md`.
 
@@ -50,6 +52,8 @@
     sudo ./awgctl.py arb load rec.sigmf-meta play=1 freq=center
     sudo ./awgctl.py arb load qpsk.cs16 rate=1e6 play=1 mode=single
     sudo ./awgctl.py arb start loop | arb stop | arb
+
+Сообщения — по-русски, если `LANG`/`AWG_LANG` начинается с `ru`, иначе по-английски.
 
 Из Python: `Awg.arb_load(x, rate=…)` (массив; complex — I/Q),
 `Awg.arb_load_file(path, fmt, rate, normalize, gain, start, count)`,

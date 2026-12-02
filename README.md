@@ -1,0 +1,101 @@
+# enthru AWG
+
+**English** · [Русский](README.ru.md)
+
+An arbitrary waveform / DDS signal generator built on an Antminer S9 control
+board reworked with a **Zynq XC7Z020** and a **DAC904** (14-bit) DAC, clocked
+at **122.88 MHz** by a Crystek CVHD-950 VCXO. It is controlled from a web UI
+(English/Russian), the command line and Python.
+
+## Features
+
+| | |
+|---|---|
+| Core | 122.88 Msps, 14 bits; DDS with a 48-bit phase (0.44 µHz step); sine from LUT + Taylor correction, digital SFDR > 100 dBc |
+| Waveforms | sine, square (duty), triangle, saw, noise, DC; band-limited square and saw edges (BLEP) |
+| Two-tone | two sines with separate frequency, phase and level for IMD3/IMD5 tests (digital IMD3 −99.6 dBc) |
+| Modulation | AM (incl. DSB-SC), FM, PM, FSK, PSK (BPSK), PWM; source: sine, square, triangle, ramp ↑/↓, noise, PRBS-15 |
+| Sweep | linear and logarithmic, sweep time, return, dwell, single on trigger, marker |
+| Burst and trigger | N cycles / infinite / gated by input; trigger: manual, timer, external (J6.5); sync output (J6.15) |
+| Arb / IQ | 512 MB buffer in DDR read by the PL over HP0; real waveform or I/Q upconverted to the DDS carrier (y = I·cos − Q·sin); any sample rate up to 122.88 Msps via a polyphase interpolator in the PL (32 taps × 512 phases, images −95 dB); loop or one pass per trigger |
+| Files | SigMF, WAV (I/Q, auxi chunk), raw cu8/cs8/cs16/cf32/cfile, CSV, NPY; upload from the web UI with envelope and spectrum preview |
+| Level | digital amplitude and offset + PE4302 step attenuator (0…31.5 dB); "level as one number" mode |
+| Service | DAC clock phase trim (MMCM, 18 ps step), PL clock measurement, persistent settings and autostart |
+| Display | ILI9341 link (PS SPI0 via EMIO, spidev) is ready; the status screen is in progress |
+
+Details: [specification](docs/en/SPEC.md), [register map](docs/en/regmap.md),
+[pinout](docs/en/pinout.md), [Arb/IQ](docs/en/arb.md), [boot device tree](sw/boot/README.en.md).
+
+## Architecture
+
+```
+browser ─HTTP/JSON─► web.py ─► awg.py ─mmap /dev/mem─► PL registers (AXI-Lite, GP0)
+awgctl.py ─────────────────────┘   │                       │
+                                   └─ Arb buffer (DDR) ◄─HP0─┘
+PL: registers → sweep → DDS/waveforms/modulation → Arb (DDR → interpolator → I/Q) →
+    AM → amplitude/offset → DAC904
+```
+
+- `fpga/rtl` — SystemVerilog, `fpga/sim` — xsim testbenches + Python analysis,
+  `fpga/constr` — XDC, `fpga/scripts` — Vivado build.
+- `sw/awg` — driver (`awg.py`), web (`web.py`, `static/index.html`), CLI
+  (`awgctl.py`), file readers (`arbfile.py`), interpolator coefficients
+  (`resamp.py`), display (`lcd.py`), message translations (`i18n.py`).
+- `sw/boot` — device tree with a memory reservation for Arb; `sw/scripts` —
+  spidev build, bitstream load diagnostics.
+
+Source comments are in Russian.
+
+## Quick start (on the board)
+
+The board runs Ubuntu 20.04 (armhf) from an SD card, kernel 6.6 xilinx, `fpgautil`.
+
+1. Bitstream: build it (see below) or use a prebuilt `awg.bit.bin`.
+2. Copy `sw/awg/*` and `awg.bit.bin` to `/opt/enthru_awg/`.
+3. For Arb — numpy and the memory reservation:
+   `sudo apt install python3-numpy` and the boot device tree from `sw/boot`
+   (install and rollback steps are in `sw/boot/README.md`).
+4. Run it by hand: `sudo /opt/enthru_awg/start.sh` — or install autostart:
+   `sudo cp sw/awg/enthru-awg.service /etc/systemd/system/ &&
+   sudo systemctl enable --now enthru-awg`.
+5. Open `http://<board>:8080`. The language is switched with the EN/RU button
+   in the header (default — the browser language).
+
+Command line:
+
+    sudo ./awgctl.py set freq=10e6 wave=sine ampl=0.5
+    sudo ./awgctl.py on
+    sudo ./awgctl.py arb load rec.sigmf-meta play=1 freq=center
+    AWG_LANG=en sudo -E ./awgctl.py          # English messages (default — from LANG)
+
+Python:
+
+```python
+import awg, numpy as np
+a = awg.Awg()
+a.arb_load(np.exp(2j*np.pi*100e3*np.arange(10000)/1e6), rate=1e6)   # I/Q, 1 Msps
+a.arb_start("loop"); a.set(wave="arb", freq=10e6, ampl=0.5); a.enable(True)
+```
+
+Without a board: `python3 sw/awg/web.py --sim` runs the UI on a register model.
+
+## Build and test
+
+- Bitstream (Vivado 2025.2):
+  `mkdir -p build && cd build && vivado -mode batch -source ../fpga/scripts/build_awg.tcl`
+  → `build/awg/awg.bit.bin`. Every bitstream must contain a PS7 instance,
+  otherwise the PS hangs when the PL is loaded.
+- Testbenches: `fpga/sim/run_sim.sh` (from the repo root, in a Vivado shell) —
+  9 tests, including spectral checks of modulation, BLEP and the interpolator.
+- File readers: `python3 sw/awg/test_arbfile.py`.
+
+## Status
+
+Done: DDS core and waveforms, BLEP, modulation, sweep, two-tone,
+burst/trigger/sync, attenuator, Arb/IQ with resampling and file formats,
+bilingual web UI, display link. Next: display status screen, SCPI,
+calibration in volts, 10 MHz reference (PLL on the VCXO Vc input).
+
+Measured on the board: a 10.1 MHz sine at 0.45 of full scale has its second
+harmonic at about −47 dBc (DAC and analog front end); the VCXO is about
+−50 ppm off (the Vc input is not connected).

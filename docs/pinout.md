@@ -1,5 +1,7 @@
 # Пинаут: S9 control board → плата DAC904
 
+[English](en/pinout.md) · **Русский**
+
 Источник: `docs/AntMiner_ControlBoard.pdf` (схема XC7010 V1.0, лист 6 и 13).
 У 7Z020-CLG400 банки 34/35 на тех же ножках. VCCO банков 34 и 35 = 3.3 В.
 
