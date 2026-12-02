@@ -67,5 +67,26 @@ if {$ps7_spi0} {
     connect_bd_net [get_bd_pins one/dout] [get_bd_pins ps7/SPI0_SS_I]
 }
 
+# Если задано `set ps7_hp0 1`, наружу выводится S_AXI_HP0 (AXI3, 64 бита):
+# PL читает DDR (буфер Arb/IQ). Такт — тот же aclk, окно — вся DDR (1 ГБ).
+if {![info exists ps7_hp0]} { set ps7_hp0 0 }
+if {$ps7_hp0} {
+    set_property -dict [list \
+        CONFIG.PCW_USE_S_AXI_HP0 1 \
+        CONFIG.PCW_S_AXI_HP0_DATA_WIDTH 64 \
+    ] $ps
+    set hp [create_bd_intf_port -mode Slave \
+        -vlnv xilinx.com:interface:aximm_rtl:1.0 S_AXI_HP0]
+    set_property -dict [list CONFIG.PROTOCOL AXI3 CONFIG.DATA_WIDTH 64 \
+        CONFIG.ADDR_WIDTH 32 CONFIG.ID_WIDTH 6 CONFIG.FREQ_HZ 122880000 \
+        CONFIG.HAS_REGION 0] $hp
+    connect_bd_intf_net $hp [get_bd_intf_pins ps7/S_AXI_HP0]
+    connect_bd_net [get_bd_ports aclk] [get_bd_pins ps7/S_AXI_HP0_ACLK]
+    set_property CONFIG.ASSOCIATED_BUSIF M_AXI:S_AXI_HP0 [get_bd_ports aclk]
+    assign_bd_address -offset 0x00000000 -range 1G \
+        -target_address_space [get_bd_addr_spaces S_AXI_HP0] \
+        [get_bd_addr_segs ps7/S_AXI_HP0/HP0_DDR_LOWOCM] -force
+}
+
 validate_bd_design
 save_bd_design

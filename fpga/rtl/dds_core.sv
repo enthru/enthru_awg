@@ -37,6 +37,7 @@ module dds_core (
     input  logic               bst_trig_i,   // импульс: начать пачку (если не идёт)
     input  logic               bst_stop_i,   // импульс: остановить (в конце периода)
     input  logic               gate_i,       // уровень для gated-режима
+    input  logic signed [15:0] arb_i,        // WAVE_ARB: отсчёт из arb_engine
     output logic               bst_run_o,    // пачка идёт (с аккумулятора)
     output logic               cyc_o,        // импульс: переход фазы несущей через 0
     output logic               ph_msb_o,     // старший бит фазы (меандр на частоте несущей)
@@ -51,6 +52,7 @@ module dds_core (
     localparam logic [2:0] WAVE_NOISE  = 3'd4;
     localparam logic [2:0] WAVE_DC     = 3'd5;
     localparam logic [2:0] WAVE_TWO    = 3'd6;   // два синуса: тон 1 (FTW) + тон 2 (TT_FTW)
+    localparam logic [2:0] WAVE_ARB    = 3'd7;   // отсчёты из DDR (arb_engine), без бурста
 
     localparam logic [2:0] MOD_OFF = 3'd0;
     localparam logic [2:0] MOD_AM  = 3'd1;
@@ -211,7 +213,8 @@ module dds_core (
 
     logic signed [15:0] sel;
     always_ff @(posedge clk)
-        if (!gd[LAT])                 sel <= '0;     // вне пачки бурста
+        if (wave_i == WAVE_ARB)       sel <= arb_i;  // свой запуск, бурст не действует
+        else if (!gd[LAT])            sel <= '0;     // вне пачки бурста
         else unique case (wave_i)
             WAVE_SINE:            sel <= sine_d[LAT-SIN_LAT-1];
             WAVE_SQUARE, WAVE_SAW: sel <= bl;

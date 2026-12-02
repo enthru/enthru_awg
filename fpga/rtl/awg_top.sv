@@ -70,6 +70,13 @@ module awg_top (
     logic [2:0]  awprot, arprot;
     logic [3:0]  wstrb;
     logic [1:0]  bresp, rresp;
+    logic [31:0] hp_araddr;
+    logic [3:0]  hp_arlen, hp_arcache, hp_arqos;
+    logic [2:0]  hp_arsize, hp_arprot;
+    logic [1:0]  hp_arburst, hp_arlock;
+    logic [5:0]  hp_arid;
+    logic        hp_arvalid, hp_arready, hp_rlast, hp_rvalid, hp_rready;
+    logic [63:0] hp_rdata;
     logic        awvalid, awready, wvalid, wready, bvalid, bready;
     logic        arvalid, arready, rvalid, rready;
 
@@ -92,7 +99,25 @@ module awg_top (
         .M_AXI_rdata   (rdata),   .M_AXI_rresp  (rresp),
         .M_AXI_rvalid  (rvalid),  .M_AXI_rready (rready),
         .SPI0_SCLK_O   (lcd_sck_o), .SPI0_MOSI_O (lcd_mosi_o),
-        .SPI0_MISO_I   (lcd_miso_i), .SPI0_SS_O  (lcd_cs_o)
+        .SPI0_MISO_I   (lcd_miso_i), .SPI0_SS_O  (lcd_cs_o),
+        // HP0: только чтение DDR (arb_engine), запись не используется
+        .S_AXI_HP0_araddr (hp_araddr),  .S_AXI_HP0_arburst(hp_arburst),
+        .S_AXI_HP0_arcache(hp_arcache), .S_AXI_HP0_arid   (hp_arid),
+        .S_AXI_HP0_arlen  (hp_arlen),   .S_AXI_HP0_arlock (hp_arlock),
+        .S_AXI_HP0_arprot (hp_arprot),  .S_AXI_HP0_arqos  (hp_arqos),
+        .S_AXI_HP0_arready(hp_arready), .S_AXI_HP0_arsize (hp_arsize),
+        .S_AXI_HP0_arvalid(hp_arvalid),
+        .S_AXI_HP0_rdata  (hp_rdata),   .S_AXI_HP0_rid    (),
+        .S_AXI_HP0_rlast  (hp_rlast),   .S_AXI_HP0_rready (hp_rready),
+        .S_AXI_HP0_rresp  (),           .S_AXI_HP0_rvalid (hp_rvalid),
+        .S_AXI_HP0_awaddr (32'd0), .S_AXI_HP0_awburst(2'b01), .S_AXI_HP0_awcache(4'd0),
+        .S_AXI_HP0_awid   (6'd0),  .S_AXI_HP0_awlen  (4'd0),  .S_AXI_HP0_awlock (2'd0),
+        .S_AXI_HP0_awprot (3'd0),  .S_AXI_HP0_awqos  (4'd0),  .S_AXI_HP0_awready(),
+        .S_AXI_HP0_awsize (3'd3),  .S_AXI_HP0_awvalid(1'b0),
+        .S_AXI_HP0_bid    (),      .S_AXI_HP0_bready (1'b1),  .S_AXI_HP0_bresp  (),
+        .S_AXI_HP0_bvalid (),
+        .S_AXI_HP0_wdata  (64'd0), .S_AXI_HP0_wid    (6'd0),  .S_AXI_HP0_wlast  (1'b0),
+        .S_AXI_HP0_wready (),      .S_AXI_HP0_wstrb  (8'd0),  .S_AXI_HP0_wvalid (1'b0)
     );
 
     // --- регистры и DDS ------------------------------------------------------
@@ -126,6 +151,10 @@ module awg_top (
     logic [5:0]         att_code;
     logic               att_load, att_busy;
     logic [2:0]         lcd_ctl;
+    logic               arb_en, arb_mode, arb_restart, arb_ready, arb_play, arb_under, arb_pass;
+    logic [31:0]        arb_base;
+    logic [27:0]        arb_len, arb_pos;
+    logic signed [15:0] arb_sample;
 
     logic [8:0] dacph, dacph_pos;
     logic       dacph_locked, clk_dac;
@@ -158,6 +187,10 @@ module awg_top (
         .trg_ext_i(trg_ext), .bst_run_i(bst_run), .trg_count_i(trg_count),
         .att_code_o(att_code), .att_load_o(att_load), .att_busy_i(att_busy),
         .lcd_ctl_o(lcd_ctl),
+        .arb_en_o(arb_en), .arb_mode_o(arb_mode), .arb_base_o(arb_base),
+        .arb_len_o(arb_len), .arb_restart_o(arb_restart),
+        .arb_ready_i(arb_ready), .arb_play_i(arb_play),
+        .arb_underrun_i(arb_under), .arb_pos_i(arb_pos),
         .dacph_o(dacph), .dacph_pos_i(dacph_pos), .dacph_locked_i(dacph_locked)
     );
 
@@ -188,8 +221,24 @@ module awg_top (
         .tt_ftw_i(tt_ftw), .tt_poff_i(tt_poff), .tt_a1_i(tt_a1), .tt_a2_i(tt_a2),
         .bst_en_i(bst_en), .bst_gated_i(bst_gated), .bst_ncyc_i(bst_ncyc),
         .bst_trig_i(trg), .bst_stop_i(bst_stop), .gate_i(gate),
+        .arb_i(arb_sample),
         .bst_run_o(bst_run), .cyc_o(cyc), .ph_msb_o(ph_msb),
         .sample_o(sample), .clip_o(clip)
+    );
+
+    // Arb: отсчёты из DDR через HP0, по отсчёту на такт
+    arb_engine u_arb (
+        .clk, .rstn, .en_i(arb_en), .mode_i(arb_mode),
+        .base_i(arb_base), .len_i(arb_len), .restart_i(arb_restart),
+        .trig_i(trg), .adv_i(1'b1),
+        .sample_o(arb_sample), .pass_o(arb_pass), .play_o(arb_play),
+        .ready_o(arb_ready), .underrun_o(arb_under), .pos_o(arb_pos),
+        .m_araddr(hp_araddr), .m_arlen(hp_arlen), .m_arsize(hp_arsize),
+        .m_arburst(hp_arburst), .m_arcache(hp_arcache), .m_arprot(hp_arprot),
+        .m_arlock(hp_arlock), .m_arqos(hp_arqos), .m_arid(hp_arid),
+        .m_arvalid(hp_arvalid), .m_arready(hp_arready),
+        .m_rdata(hp_rdata), .m_rlast(hp_rlast), .m_rvalid(hp_rvalid),
+        .m_rready(hp_rready)
     );
 
     // триггер
@@ -204,19 +253,22 @@ module awg_top (
     localparam int D_PH = 18, D_RUN = 19, PULSE = 123;
     logic [D_PH-1:0]  ph_d  = '0;
     logic [D_RUN-1:0] run_d = '0;
-    logic [7:0]       tp = '0, sp = '0;     // растяжка импульсов
+    logic [7:0]       tp = '0, sp = '0, ap = '0;  // растяжка импульсов
     logic             sync_r = 1'b0;
     always_ff @(posedge clk) begin
         ph_d  <= {ph_d[D_PH-2:0], ph_msb};
         run_d <= {run_d[D_RUN-2:0], bst_run};
         tp <= trg      ? 8'(PULSE) : (tp != 0 ? tp - 8'd1 : 8'd0);
         sp <= swp_sync ? 8'(PULSE) : (sp != 0 ? sp - 8'd1 : 8'd0);
+        ap <= arb_pass ? 8'(PULSE) : (ap != 0 ? ap - 8'd1 : 8'd0);
         unique case (sync_src)
             3'd1:    sync_r <= !ph_d[D_PH-1];          // несущая: 1 в первой половине периода
             3'd2:    sync_r <= run_d[D_RUN-1] && bst_en; // пачка бурста
             3'd3:    sync_r <= (tp != 0);              // событие триггера
             3'd4:    sync_r <= swp_marker;             // маркер свипа
             3'd5:    sync_r <= (sp != 0);              // начало прохода свипа
+            3'd6:    sync_r <= (ap != 0);              // начало прохода Arb (1 мкс)
+            3'd7:    sync_r <= arb_play;               // идёт проход Arb
             default: sync_r <= 1'b0;
         endcase
         sync_o <= sync_r ^ sync_inv;

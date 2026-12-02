@@ -5,7 +5,7 @@
 // атомарно записью в APPLY: частота, фаза, форма и амплитуда меняются
 // в одном такте.
 module awg_regs #(
-    parameter logic [31:0] VERSION = 32'h0003_0007,
+    parameter logic [31:0] VERSION = 32'h0003_0008,
     parameter logic [31:0] FS_HZ   = 32'd122_880_000
 ) (
     input  logic        clk,
@@ -94,6 +94,17 @@ module awg_regs #(
     // дисплей ILI9341: линии управления (SPI — PS SPI0 через EMIO)
     output logic [2:0]         lcd_ctl_o,     // [0] DC, [1] RST, [2] подсветка
 
+    // Arb: воспроизведение из DDR (arb_engine), регистры без APPLY
+    output logic               arb_en_o,
+    output logic               arb_mode_o,    // 0 — по кругу, 1 — проход на запуск
+    output logic [31:0]        arb_base_o,
+    output logic [27:0]        arb_len_o,
+    output logic               arb_restart_o, // импульс при записи ARB_CTRL
+    input  logic               arb_ready_i,
+    input  logic               arb_play_i,
+    input  logic               arb_underrun_i, // импульс
+    input  logic [27:0]        arb_pos_i,
+
     // фаза такта ЦАП (MMCM)
     output logic [8:0]         dacph_o,
     input  logic [8:0]         dacph_pos_i,
@@ -153,6 +164,11 @@ module awg_regs #(
     localparam logic [7:0] A_TRG_STAT   = 8'hBC;
     localparam logic [7:0] A_ATT        = 8'hC0;
     localparam logic [7:0] A_LCD        = 8'hC4;
+    localparam logic [7:0] A_ARB_CTRL   = 8'hD0;
+    localparam logic [7:0] A_ARB_BASE   = 8'hD4;
+    localparam logic [7:0] A_ARB_LEN    = 8'hD8;
+    localparam logic [7:0] A_ARB_STAT   = 8'hDC;
+    localparam logic [7:0] A_ARB_POS    = 8'hE0;
 
     // теневые
     logic [47:0]        sh_ftw;
@@ -179,6 +195,7 @@ module awg_regs #(
     logic [2:0]         sh_sync_src;
 
     logic        clip_sticky;
+    logic        arb_under_sticky;
     logic [31:0] clk_cnt;
 
     assign s_bresp = 2'b00;
@@ -192,6 +209,8 @@ module awg_regs #(
         trg_sw_o    <= 1'b0;
         bst_stop_o  <= 1'b0;
         att_load_o  <= 1'b0;
+        arb_restart_o <= 1'b0;
+        if (arb_underrun_i) arb_under_sticky <= 1'b1;
         if (clip_i) clip_sticky <= 1'b1;
 
         if (!rstn) begin
@@ -236,6 +255,10 @@ module awg_regs #(
             sh_sync_inv  <= 1'b0;     sync_inv_o   <= 1'b0;
             att_code_o   <= '0;
             lcd_ctl_o    <= '0;
+            arb_en_o     <= 1'b0;   arb_mode_o <= 1'b0;
+            arb_base_o   <= 32'h2000_0000;
+            arb_len_o    <= 28'd64;
+            arb_under_sticky <= 1'b0;
             clip_sticky <= 1'b0;
             dacph_o     <= '0;
         end else begin
@@ -343,6 +366,14 @@ module awg_regs #(
                         att_load_o <= 1'b1;
                     end
                     A_LCD:  lcd_ctl_o <= s_wdata[2:0];    // сразу, без APPLY
+                    A_ARB_CTRL: begin                     // сразу; запись = перезапуск
+                        arb_en_o      <= s_wdata[0];
+                        arb_mode_o    <= s_wdata[1];
+                        arb_restart_o <= 1'b1;
+                    end
+                    A_ARB_BASE: arb_base_o <= {s_wdata[31:7], 7'd0};
+                    A_ARB_LEN:  arb_len_o  <= {s_wdata[27:6], 6'd0};
+                    A_ARB_STAT: if (s_wdata[2]) arb_under_sticky <= 1'b0;  // W1C
                     A_SYNC_CTRL: begin
                         sh_sync_src <= s_wdata[2:0];
                         sh_sync_inv <= s_wdata[8];
@@ -406,6 +437,11 @@ module awg_regs #(
                     A_TRG_STAT:   s_rdata <= {trg_count_i, 14'd0, bst_run_i, trg_ext_i};
                     A_ATT:        s_rdata <= {att_busy_i, 25'd0, att_code_o};
                     A_LCD:        s_rdata <= {29'd0, lcd_ctl_o};
+                    A_ARB_CTRL:   s_rdata <= {30'd0, arb_mode_o, arb_en_o};
+                    A_ARB_BASE:   s_rdata <= arb_base_o;
+                    A_ARB_LEN:    s_rdata <= {4'd0, arb_len_o};
+                    A_ARB_STAT:   s_rdata <= {29'd0, arb_under_sticky, arb_play_i, arb_ready_i};
+                    A_ARB_POS:    s_rdata <= {4'd0, arb_pos_i};
                     A_STATUS:  s_rdata <= {31'd0, clip_sticky};
                     A_CLKCNT:  s_rdata <= clk_cnt;
                     A_FS:      s_rdata <= FS_HZ;

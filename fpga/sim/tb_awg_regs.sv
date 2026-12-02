@@ -37,6 +37,11 @@ module tb_awg_regs;
     logic [5:0]         att_code;
     logic               att_load, att_busy, att_clk, att_le, att_data;
     logic [2:0]         lcd_ctl;
+    logic               arb_en, arb_mode, arb_restart, arb_under = 0;
+    logic [31:0]        arb_base;
+    logic [27:0]        arb_len;
+    int                 n_restart = 0;
+    always @(posedge clk) if (arb_restart) n_restart++;
 
     awg_regs dut (
         .clk, .rstn,
@@ -61,6 +66,10 @@ module tb_awg_regs;
         .trg_ext_i(1'b0), .bst_run_i(1'b0), .trg_count_i(16'd0),
         .att_code_o(att_code), .att_load_o(att_load), .att_busy_i(att_busy),
         .lcd_ctl_o(lcd_ctl),
+        .arb_en_o(arb_en), .arb_mode_o(arb_mode), .arb_base_o(arb_base),
+        .arb_len_o(arb_len), .arb_restart_o(arb_restart),
+        .arb_ready_i(1'b1), .arb_play_i(1'b0), .arb_underrun_i(arb_under),
+        .arb_pos_i(28'h123_4567),
         .dacph_o(), .dacph_pos_i(9'd0), .dacph_locked_i(1'b1)
     );
 
@@ -193,7 +202,7 @@ module tb_awg_regs;
         check("mod_dev", mod_dev, 32'hF000_0001);
         axi_write(16'h40, 32'h0);
         axi_write(16'h0C, 32'd1);
-        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_0007);
+        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_0008);
 
         // PE4302: после сброса передан 0; запись 0x2D (22.5 дБ), две подряд — передаётся последняя
         wait (!att_busy);
@@ -213,6 +222,22 @@ module tb_awg_regs;
         axi_write(16'hC4, 32'hFFFF_FFF5);
         axi_read (16'hC4, r);  check("LCD reg", r, 32'h5);
         check("LCD pins", {29'd0, lcd_ctl}, 32'h5);
+
+        // Arb: база/длина выравниваются, запись CTRL = перезапуск, underrun W1C
+        axi_read (16'hD4, r);  check("ARB_BASE reset", r, 32'h2000_0000);
+        axi_write(16'hD4, 32'h2345_67FF);
+        axi_write(16'hD8, 32'hFFFF_FFFF);
+        axi_read (16'hD4, r);  check("ARB_BASE", r, 32'h2345_6780);
+        axi_read (16'hD8, r);  check("ARB_LEN", r, 32'h0FFF_FFC0);
+        axi_write(16'hD0, 32'h3);
+        @(posedge clk);
+        check("ARB en/mode", {30'd0, arb_mode, arb_en}, 32'h3);
+        check("ARB restart pulses", n_restart, 1);
+        @(posedge clk) arb_under <= 1;  @(posedge clk) arb_under <= 0;
+        axi_read (16'hDC, r);  check("ARB_STAT underrun", r, 32'h5);
+        axi_write(16'hDC, 32'h4);
+        axi_read (16'hDC, r);  check("ARB_STAT cleared", r, 32'h1);
+        axi_read (16'hE0, r);  check("ARB_POS", r, 32'h0123_4567);
 
         // бурст/триггер: тень, CMD-импульсы, STAT
         axi_write(16'hA0, 32'd3);

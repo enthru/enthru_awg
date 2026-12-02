@@ -30,8 +30,17 @@ DACPH_STEPS = 448   # шагов MMCM на период такта (8 * 56)
 
 ID_AWG1 = 0x4157_4731
 
-WAVES = ["sine", "square", "triangle", "saw", "noise", "dc", "twotone"]
+WAVES = ["sine", "square", "triangle", "saw", "noise", "dc", "twotone", "arb"]
 _W_TWO = 6
+_W_ARB = 7
+
+# Arb: отсчёты int16 в буфере DDR (awg_buf в DT, sw/boot), PL читает через HP0
+# и выдаёт по отсчёту на такт. Длина кратна 64 отсчётам.
+R_ARB_CTRL, R_ARB_BASE, R_ARB_LEN, R_ARB_STAT, R_ARB_POS = 0xD0, 0xD4, 0xD8, 0xDC, 0xE0
+ARB_BUF_BASE = 0x2000_0000
+ARB_BUF_SIZE = 0x2000_0000      # 512 МБ = 256M отсчётов
+ARB_ALIGN = 64
+ARB_MODES = ["loop", "single"]  # по кругу / один проход на триггер
 
 R_TT_FTW, R_TT_POFF, R_TT_AMP = 0x90, 0x98, 0x9C   # TT_FTW: LO, HI (+4)
 
@@ -44,7 +53,7 @@ R_TRG_DELAY, R_TRG_CMD, R_SYNC_CTRL, R_TRG_STAT = 0xB0, 0xB4, 0xB8, 0xBC
 # (inf) или пока внешний вход активен (gated). Вне пачки на выходе — offset.
 BURST_TYPES = ["off", "ncyc", "inf", "gated"]
 TRIG_SOURCES = ["manual", "timer", "ext"]
-SYNC_SOURCES = ["off", "carrier", "burst", "trigger", "marker", "sweep"]
+SYNC_SOURCES = ["off", "carrier", "burst", "trigger", "marker", "sweep", "arb_start", "arb_play"]
 TRIG_DEFAULTS = {
     "burst": "off", "bst_cycles": 1,
     "trig_src": "manual", "trig_edge": "rise", "trig_period": 1e-3, "trig_delay": 0.0,
@@ -95,7 +104,8 @@ class _SimRegs:
     """Модель регистров для отладки без платы (поведение как у awg_regs)."""
 
     def __init__(self):
-        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_0007, R_ATT: 0, R_BST_NCYC: 1, R_TRG_PERIOD: 122880,
+        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_0008,
+                  R_ARB_CTRL: 0, R_ARB_BASE: ARB_BUF_BASE, R_ARB_LEN: 64, R_ARB_STAT: 0, R_ARB_POS: 0, R_ATT: 0, R_BST_NCYC: 1, R_TRG_PERIOD: 122880,
                   R_BST_CTRL: 0, R_TRG_CTRL: 0, R_TRG_DELAY: 0, R_SYNC_CTRL: 0, R_TRG_STAT: 0,
                   R_TT_FTW: 0, R_TT_FTW + 4: 0, R_TT_POFF: 0, R_TT_AMP: 0x4000_4000, R_MOD_FTW_HI: 0, R_CTRL: 0,
                   R_MOD: 0, R_MOD_FTW: 0, R_MOD_DEV: 0, R_MOD_AMC: 0x7FFF,
@@ -143,8 +153,55 @@ class _SimRegs:
             self.r[off] = val & 0x107
         elif off == R_DACPH:
             self.r[off] = val & 0x1FF
+        elif off == R_ARB_CTRL:
+            self.r[off] = val & 3
+            self.r[R_ARB_STAT] = (self.r[R_ARB_STAT] & 4) | (1 if val & 1 else 0)
+        elif off == R_ARB_STAT:
+            if val & 4:
+                self.r[off] &= ~4
+        elif off == R_ARB_BASE:
+            self.r[off] = val & 0xFFFF_FF80
+        elif off == R_ARB_LEN:
+            self.r[off] = val & 0x0FFF_FFC0
         else:
             self.r[off] = val & 0xFFFF_FFFF
+
+
+class _ArbBuf:
+    """Буфер Arb в DDR через /dev/mem (O_SYNC — некэшируемо: PL видит запись
+    сразу). Отображается при первом обращении. sim — массив в памяти."""
+
+    def __init__(self, sim=False, dev="/dev/mem"):
+        self.sim, self.dev, self.m = sim, dev, None
+
+    def _map(self):
+        import numpy as np
+        if self.m is None:
+            if self.sim:
+                self.m = bytearray(0)
+            else:
+                fd = os.open(self.dev, os.O_RDWR | os.O_SYNC)
+                try:
+                    self.m = mmap.mmap(fd, ARB_BUF_SIZE, mmap.MAP_SHARED,
+                                       mmap.PROT_READ | mmap.PROT_WRITE, offset=ARB_BUF_BASE)
+                finally:
+                    os.close(fd)
+        return np
+
+    def write(self, off, a):
+        np = self._map()
+        b = a.view(np.uint8)
+        if self.sim:
+            if len(self.m) < off + b.size:
+                self.m.extend(bytes(off + b.size - len(self.m)))
+            self.m[off:off + b.size] = b.tobytes()
+        else:
+            np.frombuffer(self.m, dtype=np.uint8)[off:off + b.size] = b
+
+    def read(self, off, n):
+        """n отсчётов int16 с байтового смещения off (копия)."""
+        np = self._map()
+        return np.frombuffer(self.m, dtype="<i2", count=n, offset=off).copy()
 
 
 class _MemRegs:
@@ -210,6 +267,8 @@ class Awg:
         self._load_tt()
         self.trg = dict(TRIG_DEFAULTS)
         self._load_trig()
+        self.arbbuf = _ArbBuf(sim, dev)
+        self.arb_src_len = 0     # длина загруженной формы до выравнивания
 
     def _load_mod(self):
         """Восстановить параметры модуляции из регистров (после перезапуска)."""
@@ -324,6 +383,64 @@ class Awg:
         if ph is not None:
             self.set_dac_phase(ph)
         self.enable(bool(en))
+
+    # ---- Arb -----------------------------------------------------------------
+    def _need_arb(self):
+        if self.version < 0x0003_0008:
+            raise AwgError("Arb: нужен битстрим v3.8+")
+
+    def arb_load(self, x, periodic=True):
+        """Загрузить форму в буфер DDR. x — int16 (коды ±32767) или float
+        (−1…1). Длина приводится к кратной 64: periodic — форма повторяется
+        целое число раз (по кругу без шва), иначе дополняется нулями.
+        Воспроизведение останавливается; запуск — arb_start(). Возвращает
+        длину в буфере (отсчётов)."""
+        import numpy as np
+        self._need_arb()
+        a = np.asarray(x).ravel()
+        if a.size == 0:
+            raise AwgError("Arb: пустая форма")
+        if a.dtype.kind == "f":
+            a = np.round(np.clip(a, -1.0, 1.0) * 32767)
+        a = np.clip(a, -32768, 32767).astype("<i2")
+        n = a.size
+        if n % ARB_ALIGN:
+            if periodic:
+                a = np.tile(a, ARB_ALIGN // math.gcd(n, ARB_ALIGN))
+            else:
+                a = np.concatenate([a, np.zeros(ARB_ALIGN - n % ARB_ALIGN, "<i2")])
+        if a.nbytes > ARB_BUF_SIZE:
+            raise AwgError("Arb: %d отсчётов не помещается в буфер (%d)"
+                           % (a.size, ARB_BUF_SIZE // 2))
+        with self.lock:
+            self.regs.write(R_ARB_CTRL, 0)
+            self.arbbuf.write(0, a)
+            self.regs.write(R_ARB_BASE, ARB_BUF_BASE)
+            self.regs.write(R_ARB_LEN, a.size)
+            self.arb_src_len = n
+        return a.size
+
+    def arb_start(self, mode="loop"):
+        """Запустить воспроизведение буфера: loop — по кругу, single — один
+        проход на каждый триггер (источник — как у бурста, trigger())."""
+        self._need_arb()
+        if mode not in ARB_MODES:
+            raise AwgError("Arb: неизвестный режим %r" % (mode,))
+        with self.lock:
+            self.regs.write(R_ARB_CTRL, 1 | (2 if mode == "single" else 0))
+
+    def arb_stop(self):
+        with self.lock:
+            self.regs.write(R_ARB_CTRL, 0)
+
+    def arb_state(self):
+        rd = self.regs.read
+        c, st, n = rd(R_ARB_CTRL), rd(R_ARB_STAT), rd(R_ARB_LEN)
+        return {"arb_on": bool(c & 1), "arb_mode": ARB_MODES[c >> 1 & 1],
+                "arb_len": n, "arb_src_len": self.arb_src_len,
+                "arb_duration": n / self.fs, "arb_ready": bool(st & 1),
+                "arb_playing": bool(st & 2), "arb_underrun": bool(st & 4),
+                "arb_pos": rd(R_ARB_POS)}
 
     def set_atten(self, db):
         """Аттенюатор PE4302, 0..31.5 дБ, округление до 0.5 дБ. Сразу."""
@@ -497,6 +614,8 @@ class Awg:
                 st.update(tt_f1=f1, tt_f2=f2, tt_imd3=[2 * f1 - f2, 2 * f2 - f1],
                           tt_imd5=[3 * f1 - 2 * f2, 3 * f2 - 2 * f1],
                           tt_level1=db(a * l1), tt_level2=db(a * l2), tt_pep=db(a))
+            if self.version >= 0x0003_0008:
+                st.update(self.arb_state())
             st.update(swp_running=bool(ss & 1), swp_marker_on=bool(ss & 2),
                       swp_freq=rd(R_SWP_CUR) * self.fs / 2**32,
                       swp_time_min=self.swp_time_min())
