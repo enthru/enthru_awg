@@ -4,3 +4,4 @@ build/
 *.jou
 *.log
 usage_statistics_webtalk.*
+__pycache__/
