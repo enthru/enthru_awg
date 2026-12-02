@@ -30,7 +30,14 @@ DACPH_STEPS = 448   # шагов MMCM на период такта (8 * 56)
 
 ID_AWG1 = 0x4157_4731
 
-WAVES = ["sine", "square", "triangle", "saw", "noise", "dc"]
+WAVES = ["sine", "square", "triangle", "saw", "noise", "dc", "twotone"]
+_W_TWO = 6
+
+R_TT_FTW, R_TT_POFF, R_TT_AMP = 0x90, 0x98, 0x9C   # TT_FTW: LO, HI (+4)
+
+# Двухтон: тоны на center ∓ spacing/2, тон 2 относительно тона 1 — balance [дБ],
+# phase — фаза тона 2 [°]. Сумма A1 + A2 = 1 (×AMPL): пик без клипа.
+TT_DEFAULTS = {"tt_center": 10e6, "tt_spacing": 10e3, "tt_balance": 0.0, "tt_phase": 0.0}
 
 # Модуляция. В PL: тип (MOD[2:0]) и форма источника (MOD[10:8]).
 MOD_TYPES = ["off", "am", "fm", "pm", "fsk", "psk", "pwm"]
@@ -69,7 +76,7 @@ class _SimRegs:
     """Модель регистров для отладки без платы (поведение как у awg_regs)."""
 
     def __init__(self):
-        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_0003, R_MOD_FTW_HI: 0, R_CTRL: 0,
+        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_0004, R_TT_AMP: 0x4000_4000, R_MOD_FTW_HI: 0, R_CTRL: 0,
                   R_MOD: 0, R_MOD_FTW: 0, R_MOD_DEV: 0, R_MOD_AMC: 0x7FFF,
                   R_FTW_LO: 0, R_FTW_HI: 0, R_POFF: 0, R_WAVE: 0,
                   R_DUTY: 0x8000_0000, R_AMPL: 0x7FFF, R_OFFS: 0,
@@ -103,6 +110,8 @@ class _SimRegs:
             self.r[off] = val & 0xFFFF
         elif off == R_SWP_CTRL:
             self.r[off] = val & 0x13
+        elif off == R_TT_FTW + 4:
+            self.r[off] = val & 0xFFFF
         elif off == R_MOD:
             self.r[off] = val & 0x707
         elif off in (R_FTW_HI, R_AMPL, R_OFFS, R_MOD_AMC, R_MOD_FTW_HI):
@@ -164,8 +173,8 @@ class Awg:
         self.version = self.regs.read(R_VERSION)
         self.fs = self.regs.read(R_FS)
         self.bandlimit = True   # желание пользователя; в железе — только если f достаточна
-        if self.version < 0x0003_0003:
-            raise AwgError("битстрим v%d.%d устарел — нужен v3.3+"
+        if self.version < 0x0003_0004:
+            raise AwgError("битстрим v%d.%d устарел — нужен v3.4+"
                            % (self.version >> 16, self.version & 0xFFFF))
         self.mod = dict(MOD_DEFAULTS)
         self._duty_saved = 0x8000_0000   # скважность меандра на время PWM
@@ -173,6 +182,8 @@ class Awg:
         self.swp = dict(SWEEP_DEFAULTS)
         self._swp_last = (None, None)   # (регистры, параметры) последней записи
         self._load_sweep()
+        self.tt = dict(TT_DEFAULTS)
+        self._load_tt()
 
     def _load_mod(self):
         """Восстановить параметры модуляции из регистров (после перезапуска)."""
@@ -216,6 +227,34 @@ class Awg:
 
     def _rd64(self, off, hi_mask=0xFFFF_FFFF):
         return self.regs.read(off) | (self.regs.read(off + 4) & hi_mask) << 32
+
+    def _load_tt(self):
+        """Параметры двухтона из регистров (если форма — двухтон)."""
+        rd = self.regs.read
+        if rd(R_WAVE) & 7 != _W_TWO:
+            return
+        f1 = (rd(R_FTW_LO) | (rd(R_FTW_HI) & 0xFFFF) << 32) * self.fs / 2**48
+        f2 = (rd(R_TT_FTW) | (rd(R_TT_FTW + 4) & 0xFFFF) << 32) * self.fs / 2**48
+        a = rd(R_TT_AMP)
+        a1, a2 = _s16(a), _s16(a >> 16)
+        self.tt.update(tt_center=(f1 + f2) / 2, tt_spacing=f2 - f1,
+                       tt_phase=rd(R_TT_POFF) * 360.0 / 2**32)
+        if a1 > 0 and a2 > 0:
+            self.tt["tt_balance"] = 20 * math.log10(a2 / a1)
+
+    def _check_tt(self, t):
+        half = self.fs / 2
+        t["tt_spacing"] = _clamp(float(t["tt_spacing"]), 0.0, half)
+        t["tt_center"] = _clamp(float(t["tt_center"]), t["tt_spacing"] / 2,
+                                half - t["tt_spacing"] / 2)
+        t["tt_balance"] = _clamp(float(t["tt_balance"]), -60.0, 60.0)
+        t["tt_phase"] = float(t["tt_phase"]) % 360.0
+        return t
+
+    def _tt_levels(self, t):
+        """Доли полной шкалы тонов 1 и 2 (до AMPL), A1 + A2 = 1."""
+        r = 10 ** (t["tt_balance"] / 20)
+        return 1 / (1 + r), r / (1 + r)
 
     def _load_sweep(self):
         """Восстановить параметры свипа из регистров."""
@@ -327,6 +366,16 @@ class Awg:
             self._load_sweep()
             st.update(self.swp)
             ss = rd(R_SWP_STAT)
+            self._load_tt()
+            st.update(self.tt)
+            if wave == _W_TWO:
+                f1, f2 = st["tt_center"] - st["tt_spacing"] / 2, st["tt_center"] + st["tt_spacing"] / 2
+                l1, l2 = self._tt_levels(st)
+                a = abs(st["ampl"])
+                db = lambda x: 20 * math.log10(x) if x > 0 else -999.0  # noqa: E731
+                st.update(tt_f1=f1, tt_f2=f2, tt_imd3=[2 * f1 - f2, 2 * f2 - f1],
+                          tt_imd5=[3 * f1 - 2 * f2, 3 * f2 - 2 * f1],
+                          tt_level1=db(a * l1), tt_level2=db(a * l2), tt_pep=db(a))
             st.update(swp_running=bool(ss & 1), swp_marker_on=bool(ss & 2),
                       swp_freq=rd(R_SWP_CUR) * self.fs / 2**32,
                       swp_time_min=self.swp_time_min())
@@ -358,14 +407,35 @@ class Awg:
         — возврат (0 — скачком); swp_hold_stop, swp_hold_start [с, до 35] —
         стоянка на концах; swp_single — один проход по sweep_trigger();
         swp_marker [Гц] — порог маркера. Пока свип включён, freq не действует.
-        Смена параметров свипа перезапускает его с начала."""
-        bad = set(mod) - set(MOD_DEFAULTS) - set(SWEEP_DEFAULTS)
+        Смена параметров свипа перезапускает его с начала.
+
+        Двухтон (wave="twotone", ключи TT_DEFAULTS): tt_center, tt_spacing
+        [Гц] — тоны на center ∓ spacing/2; tt_balance [дБ] — тон 2
+        относительно тона 1; tt_phase [°] — фаза тона 2. Уровни делятся так,
+        что пик суммы = ampl (каждый тон при балансе 0 — ampl/2, −6 дБ).
+        freq в этом режиме задаёт центр. Модуляция и свип выключаются."""
+        bad = set(mod) - set(MOD_DEFAULTS) - set(SWEEP_DEFAULTS) - set(TT_DEFAULTS)
         if bad:
             raise AwgError("неизвестные параметры: %s" % ", ".join(sorted(bad)))
         wr, rd = self.regs.write, self.regs.read
         with self.lock:
             prev = self.mod["mod"]
-            kw = mod
+            kw = dict(mod)
+            if wave is not None and wave not in WAVES:
+                raise AwgError("неизвестная форма: %r" % (wave,))
+            two = (WAVES.index(wave) if wave is not None else rd(R_WAVE) & 7) == _W_TWO
+            if two:   # двухтон: модуляция и свип недоступны
+                if kw.get("mod", "off") != "off" or kw.get("sweep", "off") != "off":
+                    raise AwgError("модуляция и свип недоступны в режиме двухтона")
+                kw["mod"] = "off"
+                if self.swp["sweep"] != "off":
+                    kw["sweep"] = "off"
+                if freq is not None:          # freq в двухтоне — центр
+                    kw["tt_center"], freq = freq, None
+            elif rd(R_WAVE) & 7 == _W_TWO and freq is None:
+                freq = self.tt["tt_center"]   # выход из двухтона — на центр
+            tt = self._check_tt(dict(self.tt, **{k: v for k, v in kw.items()
+                                                 if k in TT_DEFAULTS}))
             swp = self._check_sweep(dict(self.swp, **{k: v for k, v in kw.items()
                                                        if k in SWEEP_DEFAULTS}))
             mod = {k: v for k, v in kw.items() if k in MOD_DEFAULTS}
@@ -374,11 +444,23 @@ class Awg:
                 ftw = int(round(_clamp(float(freq), 0.0, self.fs / 2) * 2**48 / self.fs))
                 wr(R_FTW_LO, ftw & 0xFFFF_FFFF)
                 wr(R_FTW_HI, ftw >> 32)
+            elif two:
+                f2w = lambda f: int(round(f * 2**48 / self.fs))  # noqa: E731
+                ftw = f2w(tt["tt_center"] - tt["tt_spacing"] / 2)
+                ftw2 = f2w(tt["tt_center"] + tt["tt_spacing"] / 2)
+                l1, l2 = self._tt_levels(tt)
+                a1, a2 = int(round(32767 * l1)), int(round(32767 * l2))
+                a1 = min(a1, 32767 - a2)     # сумма не больше 32767
+                wr(R_FTW_LO, ftw & 0xFFFF_FFFF)
+                wr(R_FTW_HI, ftw >> 32)
+                wr(R_TT_FTW, ftw2 & 0xFFFF_FFFF)
+                wr(R_TT_FTW + 4, ftw2 >> 32)
+                wr(R_TT_POFF, int(round(tt["tt_phase"] / 360.0 * 2**32)) & 0xFFFF_FFFF)
+                wr(R_TT_AMP, (a2 & 0xFFFF) << 16 | (a1 & 0xFFFF))
+                self.tt = tt
             else:
                 ftw = rd(R_FTW_LO) | (rd(R_FTW_HI) & 0xFFFF) << 32
             if wave is not None:
-                if wave not in WAVES:
-                    raise AwgError("неизвестная форма: %r" % (wave,))
                 w = WAVES.index(wave)
             elif m["mod"] == "pwm" and prev != "pwm":
                 w = WAVES.index("square")

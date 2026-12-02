@@ -17,6 +17,8 @@ module tb_mod;
     logic signed [31:0] mdev = 0;
     logic signed [15:0] amc = 16'sh7FFF;
     logic signed [13:0] y;
+    logic [47:0]        tt_ftw = 0;
+    logic signed [15:0] tt_a1 = 16'sh4000, tt_a2 = 16'sh4000;
 
     dds_core dut (
         .clk, .enable_i(1'b1), .phase_rst_i(phase_rst),
@@ -25,6 +27,7 @@ module tb_mod;
         .ampl_i(16'sh7FFF), .offs_i(16'sd0),
         .mod_type_i(mtype), .mod_shape_i(mshape), .mod_ftw_i(mftw),
         .mod_dev_i(mdev), .mod_amc_i(amc),
+        .tt_ftw_i(tt_ftw), .tt_poff_i(32'd0), .tt_a1_i(tt_a1), .tt_a2_i(tt_a2),
         .sample_o(y), .clip_o()
     );
 
@@ -73,6 +76,10 @@ module tb_mod;
         run("pwm", 8192 * 2, FS / 128, 3'd1, 3'd4, 3'd0, FS / 8192, 64'sd536870912, 0, 0.5);
         // PWM 0 ↔ 100 % меандром ±32767 (худший случай для краёв):
         // DEV = ⌈2^30 · 32768/32767⌉ + 1 (запас драйвера)
+        // двухтон 10.0 / 10.48 МГц (разнос 480 кГц), тон 2 на 6 дБ ниже:
+        // A1 = 2/3, A2 = 1/3 -> пик 1.0; IMD3 в цифре — только шум квантования
+        tt_ftw = f48(10e6 + FM * 4); tt_a1 = 16'sd21845; tt_a2 = 16'sd10922;
+        run("tt",  65536, 10e6, 3'd6, 3'd0, 3'd0, 0, 0, 0, 0.5);
         run("pwmfull", 8192 * 2, FS / 128, 3'd1, 3'd4, 3'd1, FS / 8192, 64'sd1073774594, 0, 0.5);
         $display("DONE");
         $finish;

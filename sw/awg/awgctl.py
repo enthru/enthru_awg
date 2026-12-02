@@ -8,6 +8,7 @@
   sudo ./awgctl.py set mod=fsk fsk_freq=10.001e6 mod_freq=100 key_src=prbs
   sudo ./awgctl.py set sweep=log swp_start=100 swp_stop=10e6 swp_time=2
   sudo ./awgctl.py set sweep=lin swp_single=1 ...; sudo ./awgctl.py trig
+  sudo ./awgctl.py set wave=twotone tt_center=7.1e6 tt_spacing=1e3 ampl=0.9
   sudo ./awgctl.py on | off | reset | trig | clock
 """
 import os
@@ -30,6 +31,10 @@ def show(st):
             print("%-8s %s" % (k, st[k]))
     else:
         print("%-8s off" % "mod")
+    if st["wave"] == "twotone":
+        for k in ("tt_center", "tt_spacing", "tt_balance", "tt_phase", "tt_f1", "tt_f2",
+                  "tt_imd3", "tt_level1", "tt_level2", "tt_pep"):
+            print("%-14s %s" % (k, st[k]))
     if st["sweep"] != "off":
         for k in ("sweep", "swp_start", "swp_stop", "swp_time", "swp_return",
                   "swp_hold_stop", "swp_hold_start", "swp_single", "swp_marker",

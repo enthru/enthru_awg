@@ -44,7 +44,7 @@ header h1 b { color: var(--accent); }
           background: var(--off); color: var(--text); min-width: 130px; }
 .outbtn.on { background: var(--on); color: #04140a; box-shadow: 0 0 0 3px color-mix(in srgb, var(--on) 30%, transparent); }
 
-.waves { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.waves { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
 @media (max-width: 420px) { .waves { grid-template-columns: repeat(3, 1fr); } }
 .waves button { appearance: none; cursor: pointer; background: var(--panel2); color: var(--text);
   border: 1px solid var(--line); border-radius: 8px; padding: 8px 4px 6px; font-size: 12px; }
@@ -95,6 +95,11 @@ canvas { width: 100%; height: 180px; display: block; border-radius: 8px; backgro
 .frow input[type=number] { text-align: right; }
 .frow .span2 { grid-column: 2 / -1; }
 .frow.hidden, .mgrid.hidden, .status.hidden { display: none; }
+section.card.off { display: none !important; }
+.ttinfo { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+.ttinfo td { padding: 4px 0; border-top: 1px solid var(--line); }
+.ttinfo td:first-child { color: var(--muted); }
+.ttinfo td + td { text-align: right; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
 .note { font-size: 12px; color: var(--muted); margin-top: 4px; }
 .err { color: var(--warn); font-size: 13px; }
 .err:not(:empty) { margin: -4px 0 10px; }
@@ -146,7 +151,32 @@ body[data-tab="service"] section[data-tab="service"] { display: block; }
       </label>
     </section>
 
-    <section data-tab="signal" class="card">
+    <section data-tab="signal" class="card" id="c_tt">
+      <h2>Двухтон</h2>
+      <div class="freq">
+        <input id="tt_center" type="number" min="0" step="any" inputmode="decimal" aria-label="Центр">
+        <select id="tt_center_u" aria-label="Единицы"><option value="1">Hz</option><option value="1e3">kHz</option><option value="1e6" selected>MHz</option></select>
+      </div>
+      <div class="note">центральная частота</div>
+      <div class="frow" style="margin-top:12px">
+        <label for="tt_spacing">Разнос Δf</label>
+        <input id="tt_spacing" type="number" min="0" step="any">
+        <select id="tt_spacing_u"><option value="1">Hz</option><option value="1e3" selected>kHz</option><option value="1e6">MHz</option></select>
+      </div>
+      <div class="quick" id="ttquick"></div>
+      <div class="frow">
+        <label for="tt_balance">Тон 2 / тон 1, дБ</label>
+        <input id="tt_balance" type="number" min="-60" max="60" step="0.1" class="span2">
+      </div>
+      <div class="frow">
+        <label for="tt_phase">Фаза тона 2, °</label>
+        <input id="tt_phase" type="number" min="0" max="360" step="1" class="span2">
+      </div>
+      <table class="ttinfo" id="ttinfo"></table>
+      <div class="note">Амплитуда (карточка «Уровень») — пиковая (PEP): при равных тонах каждый тон на 6 дБ ниже.</div>
+    </section>
+
+    <section data-tab="signal" class="card" id="c_freq">
       <h2>Частота</h2>
       <div class="freq">
         <input id="freq" type="number" min="0" step="any" inputmode="decimal" aria-label="Частота">
@@ -343,6 +373,7 @@ const WAVES = [
   ["saw", "Пила", "M1 15 L17 3 V15 L33 3 V15"],
   ["noise", "Шум", "M1 9 L4 4 L7 13 L10 6 L13 15 L16 3 L19 11 L22 5 L25 14 L28 7 L31 12 L35 8"],
   ["dc", "DC", "M1 6 H35"],
+  ["twotone", "Двухтон", "M1 9 C2 6,3 6,4 9 S6 12,7 9 C8 3,9 3,10 9 S12 15,13 9 C14 2,15 2,16 9 S18 16,19 9 C20 3,21 3,22 9 S24 15,25 9 C26 6,27 6,28 9 S30 12,31 9 C32 8,33 8,34 9"],
 ];
 const MODS = [["off", "Выкл"], ["am", "AM"], ["fm", "FM"], ["pm", "PM"],
               ["fsk", "FSK"], ["psk", "PSK"], ["pwm", "PWM"]];
@@ -408,6 +439,12 @@ function buildWaves() {
     b.onclick = () => push({ sweep: id });
     $("sweeps").appendChild(b);
   }
+  for (const f of [100, 1e3, 2e3, 10e3, 100e3, 1e6]) {
+    const b = document.createElement("button");
+    b.textContent = "Δ " + fmtFreq(f);
+    b.onclick = () => push({ tt_spacing: f });
+    $("ttquick").appendChild(b);
+  }
   for (const f of [1e3, 1e4, 1e5, 1e6, 5e6, 10e6, 25e6]) {
     const b = document.createElement("button");
     b.textContent = fmtFreq(f);
@@ -455,6 +492,7 @@ function render(s) {
   $("bl_state").textContent = s.bandlimit_active ? "активно" : (s.bandlimit ? "неактивно: низкая частота" : "выкл");
   renderMod(s);
   renderSweep(s);
+  renderTT(s);
   for (const b of $("tabs").children)
     b.classList.toggle("active", (b.dataset.tab === "mod" && s.mod !== "off") ||
                                  (b.dataset.tab === "sweep" && s.sweep !== "off"));
@@ -493,13 +531,18 @@ function renderMod(s) {
   setIfIdle($("psk_phase"), +s.psk_phase.toFixed(2));
   setIfIdle($("pwm_min"), +(s.pwm_min * 100).toFixed(2));
   setIfIdle($("pwm_max"), +(s.pwm_max * 100).toFixed(2));
-  let note = MOD_NOTES[s.mod] || "";
+  const tt = s.wave === "twotone";
+  for (const b of $("mods").children) b.disabled = tt && b.dataset.mod !== "off";
+  let note = tt ? "Недоступно в режиме двухтона." : MOD_NOTES[s.mod] || "";
   if (s.mod === "pwm" && s.wave !== "square") note = "ШИМ действует только на меандр.";
   $("mnote").textContent = note;
 }
 
 function renderSweep(s) {
-  for (const b of $("sweeps").children) b.classList.toggle("sel", b.dataset.sweep === s.sweep);
+  for (const b of $("sweeps").children) {
+    b.classList.toggle("sel", b.dataset.sweep === s.sweep);
+    b.disabled = s.wave === "twotone" && b.dataset.sweep !== "off";
+  }
   const on = s.sweep !== "off";
   for (const id of ["sparams", "srow"]) $(id).classList.toggle("hidden", !on);
   for (const k of SWP_KEYS) setIfIdle($(k), +(s[k] / +$(k + "_u").value).toPrecision(9));
@@ -514,10 +557,30 @@ function renderSweep(s) {
       note += ` Мин. время прохода для этого диапазона: ${fmtTime(s.swp_time_min)}.`;
     if (s.swp_marker > 0) note += " Маркер: 1 от начала прохода до частоты маркера (выход — в M3c).";
   }
+  if (s.wave === "twotone") note = "Недоступно в режиме двухтона.";
   $("snote").textContent = note;
   $("freq").disabled = on;
   for (const b of $("quick").children) b.disabled = on;
   $("fnote").innerHTML = on ? `Включён свип ${fmtFreq(s.swp_start)} → ${fmtFreq(s.swp_stop)} — <a href="#sweep">вкладка «Свип»</a>` : "";
+}
+function renderTT(s) {
+  const on = s.wave === "twotone";
+  $("c_tt").classList.toggle("off", !on);
+  $("c_freq").classList.toggle("off", on);
+  if (!on) return;
+  for (const k of ["tt_center", "tt_spacing"])
+    setIfIdle($(k), +(s[k] / +$(k + "_u").value).toPrecision(10));
+  setIfIdle($("tt_balance"), +s.tt_balance.toFixed(2));
+  setIfIdle($("tt_phase"), +s.tt_phase.toFixed(1));
+  const F = (f) => fmtFreq(Math.round(f * 1000) / 1000), D = (x) => x.toFixed(2) + " dBFS";
+  const rows = [
+    ["Тон 1 · тон 2", `${F(s.tt_f1)} · ${F(s.tt_f2)}`],
+    ["IMD3 (2f₁−f₂ · 2f₂−f₁)", `${F(s.tt_imd3[0])} · ${F(s.tt_imd3[1])}`],
+    ["IMD5 (3f₁−2f₂ · 3f₂−2f₁)", `${F(s.tt_imd5[0])} · ${F(s.tt_imd5[1])}`],
+    ["Уровень тона 1 · 2", `${D(s.tt_level1)} · ${D(s.tt_level2)}`],
+    ["Пик (PEP)", D(s.tt_pep)],
+  ];
+  $("ttinfo").innerHTML = rows.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join("");
 }
 function fmtTime(t) {
   if (t >= 1) return +t.toPrecision(4) + " с";
@@ -556,6 +619,7 @@ function draw() {
   g.setLineDash([]);
   g.strokeStyle = css.getPropertyValue("--trace"); g.lineWidth = 2;
   g.globalAlpha = st.enabled ? 1 : 0.35;
+  if (st.wave === "twotone") { drawTT(g, W, y); g.globalAlpha = 1; return; }
   g.beginPath();
   const ph = st.phase / 360;
   for (let i = 0; i <= W; i++) {
@@ -566,6 +630,31 @@ function draw() {
   g.stroke(); g.globalAlpha = 1;
 }
 
+// двухтон: окно — два периода биений; если несущая не помещается — огибающая
+function drawTT(g, W, y) {
+  const r = Math.pow(10, st.tt_balance / 20), a1 = 1 / (1 + r), a2 = r / (1 + r);
+  const df = st.tt_spacing, f1 = st.tt_f1, f2 = st.tt_f2, p2 = st.tt_phase * Math.PI / 180;
+  const T = df > 0 ? 2 / df : 2 / Math.max(f1, 1);
+  const lim = (v) => Math.max(-1, Math.min(1, v * st.ampl + st.offset));
+  g.beginPath();
+  if (f1 * T < W / 4) {
+    for (let i = 0; i <= W; i++) {
+      const t = i / W * T;
+      const v = lim(a1 * Math.sin(2 * Math.PI * f1 * t) + a2 * Math.sin(2 * Math.PI * f2 * t + p2));
+      i ? g.lineTo(i, y(v)) : g.moveTo(i, y(v));
+    }
+    g.stroke();
+    return;
+  }
+  const env = (i) => { const x = 2 * Math.PI * df * i / W * T + p2;
+    return Math.hypot(a1 + a2 * Math.cos(x), a2 * Math.sin(x)); };
+  for (let i = 0; i <= W; i++) { const v = lim(env(i)); i ? g.lineTo(i, y(v)) : g.moveTo(i, y(v)); }
+  for (let i = W; i >= 0; i--) g.lineTo(i, y(lim(-env(i))));
+  g.closePath();
+  g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--trace");
+  g.globalAlpha *= 0.35; g.fill(); g.globalAlpha /= 0.35; g.stroke();
+}
+
 // ---------- события ----------
 $("out").onclick = () => push({ enabled: !st.enabled });
 $("freq").onchange = () => {
@@ -573,6 +662,12 @@ $("freq").onchange = () => {
   if (!isNaN(v)) push({ freq: v });
 };
 $("funit").onchange = () => render(st);
+for (const k of ["tt_center", "tt_spacing"]) {
+  $(k).onchange = () => { const v = parseFloat($(k).value) * +$(k + "_u").value; if (!isNaN(v)) push({ [k]: v }); };
+  $(k + "_u").onchange = () => render(st);
+}
+for (const k of ["tt_balance", "tt_phase"])
+  $(k).onchange = () => { const v = parseFloat($(k).value); if (!isNaN(v)) push({ [k]: v }); };
 bindPair("ampl", 100); bindPair("offset", 100); bindPair("duty", 100); bindPair("phase", 1);
 $("preset").onclick = async () => { try { render(await api("/api/phase_reset", {})); } catch (e) { setErr(e.message); } };
 $("clip").onclick = async () => { try { render(await api("/api/clear_clip", {})); } catch (e) { setErr(e.message); } };

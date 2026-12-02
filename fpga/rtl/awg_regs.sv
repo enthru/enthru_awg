@@ -5,7 +5,7 @@
 // атомарно записью в APPLY: частота, фаза, форма и амплитуда меняются
 // в одном такте.
 module awg_regs #(
-    parameter logic [31:0] VERSION = 32'h0003_0003,
+    parameter logic [31:0] VERSION = 32'h0003_0004,
     parameter logic [31:0] FS_HZ   = 32'd122_880_000
 ) (
     input  logic        clk,
@@ -63,6 +63,12 @@ module awg_regs #(
     input  logic               swp_marker_i,
     input  logic [47:0]        swp_ftw_i,
 
+    // двухтон
+    output logic [47:0]        tt_ftw_o,
+    output logic [31:0]        tt_poff_o,
+    output logic signed [15:0] tt_a1_o,
+    output logic signed [15:0] tt_a2_o,
+
     // фаза такта ЦАП (MMCM)
     output logic [8:0]         dacph_o,
     input  logic [8:0]         dacph_pos_i,
@@ -108,6 +114,10 @@ module awg_regs #(
     localparam logic [7:0] A_SWP_TRIG   = 8'h84;
     localparam logic [7:0] A_SWP_STAT   = 8'h88;
     localparam logic [7:0] A_SWP_CUR    = 8'h8C;
+    localparam logic [7:0] A_TT_FTW_LO  = 8'h90;
+    localparam logic [7:0] A_TT_FTW_HI  = 8'h94;
+    localparam logic [7:0] A_TT_POFF    = 8'h98;
+    localparam logic [7:0] A_TT_AMP     = 8'h9C;
 
     // теневые
     logic [47:0]        sh_ftw;
@@ -125,6 +135,9 @@ module awg_regs #(
     logic [47:0]        sh_swp_start, sh_swp_stop;
     logic [63:0]        sh_swp_step, sh_swp_rstep;
     logic [31:0]        sh_swp_holde, sh_swp_holds, sh_swp_mark;
+    logic [47:0]        sh_tt_ftw;
+    logic [31:0]        sh_tt_poff;
+    logic signed [15:0] sh_tt_a1, sh_tt_a2;
 
     logic        clip_sticky;
     logic [31:0] clk_cnt;
@@ -165,6 +178,10 @@ module awg_regs #(
             sh_swp_holde <= '0;       swp_hold_stop_o  <= '0;
             sh_swp_holds <= '0;       swp_hold_start_o <= '0;
             sh_swp_mark  <= '0;       swp_mark_o       <= '0;
+            sh_tt_ftw    <= '0;       tt_ftw_o  <= '0;
+            sh_tt_poff   <= '0;       tt_poff_o <= '0;
+            sh_tt_a1     <= 16'sh4000; tt_a1_o  <= 16'sh4000;
+            sh_tt_a2     <= 16'sh4000; tt_a2_o  <= 16'sh4000;
             clip_sticky <= 1'b0;
             dacph_o     <= '0;
         end else begin
@@ -200,6 +217,8 @@ module awg_regs #(
                         swp_hold_stop_o  <= sh_swp_holde;
                         swp_hold_start_o <= sh_swp_holds;
                         swp_mark_o  <= sh_swp_mark;
+                        tt_ftw_o <= sh_tt_ftw;  tt_poff_o <= sh_tt_poff;
+                        tt_a1_o  <= sh_tt_a1;   tt_a2_o   <= sh_tt_a2;
                     end
                     A_FTW_LO: sh_ftw[31:0]  <= s_wdata;
                     A_FTW_HI: sh_ftw[47:32] <= s_wdata[15:0];
@@ -236,6 +255,13 @@ module awg_regs #(
                     A_SWP_HOLDS:  sh_swp_holds <= s_wdata;
                     A_SWP_MARK:   sh_swp_mark  <= s_wdata;
                     A_SWP_TRIG:   swp_trig_o   <= s_wdata[0];   // сразу, без APPLY
+                    A_TT_FTW_LO:  sh_tt_ftw[31:0]  <= s_wdata;
+                    A_TT_FTW_HI:  sh_tt_ftw[47:32] <= s_wdata[15:0];
+                    A_TT_POFF:    sh_tt_poff <= s_wdata;
+                    A_TT_AMP: begin
+                        sh_tt_a1 <= s_wdata[15:0];
+                        sh_tt_a2 <= s_wdata[31:16];
+                    end
                     A_STATUS: if (s_wdata[0]) clip_sticky <= 1'b0;  // W1C
                     A_DACPH:  dacph_o <= s_wdata[8:0];
                     default: ;
@@ -282,6 +308,10 @@ module awg_regs #(
                     A_SWP_MARK:   s_rdata <= sh_swp_mark;
                     A_SWP_STAT:   s_rdata <= {30'd0, swp_marker_i, swp_running_i};
                     A_SWP_CUR:    s_rdata <= swp_ftw_i[47:16];
+                    A_TT_FTW_LO:  s_rdata <= sh_tt_ftw[31:0];
+                    A_TT_FTW_HI:  s_rdata <= {16'd0, sh_tt_ftw[47:32]};
+                    A_TT_POFF:    s_rdata <= sh_tt_poff;
+                    A_TT_AMP:     s_rdata <= {sh_tt_a2, sh_tt_a1};
                     A_STATUS:  s_rdata <= {31'd0, clip_sticky};
                     A_CLKCNT:  s_rdata <= clk_cnt;
                     A_FS:      s_rdata <= FS_HZ;

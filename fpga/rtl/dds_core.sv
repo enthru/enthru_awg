@@ -27,6 +27,10 @@ module dds_core (
     input  logic [47:0]        mod_ftw_i,    // частота источника, 2^48 = fs
     input  logic signed [31:0] mod_dev_i,
     input  logic signed [15:0] mod_amc_i,    // AM: несущая, Q1.15
+    input  logic [47:0]        tt_ftw_i,     // двухтон: частота тона 2
+    input  logic [31:0]        tt_poff_i,    // двухтон: фаза тона 2
+    input  logic signed [15:0] tt_a1_i,      // двухтон: уровни тонов, Q1.15
+    input  logic signed [15:0] tt_a2_i,
     output logic signed [13:0] sample_o,
     output logic               clip_o        // импульс: было насыщение
 );
@@ -37,6 +41,7 @@ module dds_core (
     localparam logic [2:0] WAVE_SAW    = 3'd3;
     localparam logic [2:0] WAVE_NOISE  = 3'd4;
     localparam logic [2:0] WAVE_DC     = 3'd5;
+    localparam logic [2:0] WAVE_TWO    = 3'd6;   // два синуса: тон 1 (FTW) + тон 2 (TT_FTW)
 
     localparam logic [2:0] MOD_OFF = 3'd0;
     localparam logic [2:0] MOD_AM  = 3'd1;
@@ -86,6 +91,29 @@ module dds_core (
     logic signed [15:0] sine;
     sine_taylor u_sin (.clk(clk), .phase_i(ph), .sample_o(sine));
 
+    // --- двухтон: второй аккумулятор и синус, y = (A1·s1 + A2·s2) >> 15 ------
+    // Фазы обоих тонов обнуляются вместе (CTRL.сброс фазы).
+    logic [47:0] acc2 = '0;
+    logic [31:0] ph2  = '0;
+    always_ff @(posedge clk) begin
+        acc2 <= phase_rst_i ? 48'd0 : acc2 + tt_ftw_i;
+        ph2  <= acc2[47:16] + tt_poff_i;
+    end
+    logic signed [15:0] sine2;
+    sine_taylor u_sin2 (.clk(clk), .phase_i(ph2), .sample_o(sine2));
+
+    logic signed [31:0] tp1 = '0, tp2 = '0;
+    logic signed [32:0] tsum;
+    logic signed [15:0] tt2 = '0, tt3 = '0;
+    assign tsum = 33'(tp1) + 33'(tp2);
+    always_ff @(posedge clk) begin           // sine: +0 -> tt3: +3 (= sine_d[2])
+        tp1 <= sine  * tt_a1_i;
+        tp2 <= sine2 * tt_a2_i;
+        tt2 <= (tsum >  33'sd1073709056) ?  16'sd32767 :
+               (tsum < -33'sd1073709056) ? -16'sd32767 : 16'(tsum >>> 15);
+        tt3 <= tt2;
+    end
+
     logic signed [15:0] sine_d [LAT-SIN_LAT];
     always_ff @(posedge clk) begin
         sine_d[0] <= sine;
@@ -134,6 +162,7 @@ module dds_core (
         unique case (wave_i)
             WAVE_SINE:            sel <= sine_d[LAT-SIN_LAT-1];
             WAVE_SQUARE, WAVE_SAW: sel <= bl;
+            WAVE_TWO:             sel <= tt3;
             default:              sel <= misc_d[LAT-2];
         endcase
 

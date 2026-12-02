@@ -9,6 +9,7 @@
   psk    — демодуляция по символам: фазы 0/180° (±5°), последовательность
            бит удовлетворяет рекуррентности PRBS-15.
   pwm    — скважность по периодам в диапазоне 25..75 % (±1 отсчёт).
+  tt     — двухтон: баланс тонов −6.02 дБ, IMD3 ниже −80 дБн.
   pwmfull — меандр ±32767, 0 ↔ 100 %: края достигаются точно — целые
            периоды без импульса и сплошной «1».
 """
@@ -109,6 +110,17 @@ d = pos[start:start + nper * L].reshape(nper, L).sum(1) / L
 report("pwm0..100", (d == 0).sum() >= 25 and (d == 1).sum() >= 25 and ((d == 0) | (d == 1)).sum() >= nper - 4,
        "duty %.3f .. %.3f, periods at 0%%: %d, at 100%%: %d"
        % (d.min(), d.max(), (d == 0).sum(), (d == 1).sum()))
+
+# двухтон 10 / 10.48 МГц, A2/A1 = 1/2: баланс −6.02 дБ, IMD3 — только квантование
+y = load("tt")
+Y, f = spectrum(y)
+f1, f2 = 10e6, 10e6 + 4 * FM
+p1, p2 = peak(Y, f, f1), peak(Y, f, f2)
+im = max(peak(Y, f, 2 * f1 - f2), peak(Y, f, 2 * f2 - f1))
+bal, imd = db(p2 / p1), db(im / p1)
+report("tt", abs(bal - db(0.5)) < 0.1 and imd < -80 and np.abs(y).max() <= 8192,   # −32767 >> 2 = −8192
+       "tone2 %5.2f dB (exp %.2f), IMD3 %6.1f dBc, peak %d"
+       % (bal, db(0.5), imd, np.abs(y).max()))
 
 print("FAIL" if fail else "PASS")
 sys.exit(1 if fail else 0)

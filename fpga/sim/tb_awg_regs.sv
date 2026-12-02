@@ -31,6 +31,9 @@ module tb_awg_regs;
     logic [47:0]        swp_start, swp_stop;
     logic [63:0]        swp_step, swp_rstep;
     logic [31:0]        swp_holde, swp_holds, swp_mark;
+    logic [47:0]        tt_ftw;
+    logic [31:0]        tt_poff;
+    logic signed [15:0] tt_a1, tt_a2;
 
     awg_regs dut (
         .clk, .rstn,
@@ -51,6 +54,7 @@ module tb_awg_regs;
         .swp_hold_stop_o(swp_holde), .swp_hold_start_o(swp_holds),
         .swp_mark_o(swp_mark), .swp_trig_o(swp_trig),
         .swp_running_i(1'b1), .swp_marker_i(1'b0), .swp_ftw_i(48'h1234_5678_9ABC),
+        .tt_ftw_o(tt_ftw), .tt_poff_o(tt_poff), .tt_a1_o(tt_a1), .tt_a2_o(tt_a2),
         .dacph_o(), .dacph_pos_i(9'd0), .dacph_locked_i(1'b1)
     );
 
@@ -61,6 +65,7 @@ module tb_awg_regs;
         .ampl_i(ampl), .offs_i(offs),
         .mod_type_i(mod_type), .mod_shape_i(mod_shape), .mod_ftw_i(mod_ftw),
         .mod_dev_i(mod_dev), .mod_amc_i(mod_amc),
+        .tt_ftw_i(tt_ftw), .tt_poff_i(tt_poff), .tt_a1_i(tt_a1), .tt_a2_i(tt_a2),
         .sample_o(sample), .clip_o(clip)
     );
 
@@ -170,7 +175,22 @@ module tb_awg_regs;
         check("mod_dev", mod_dev, 32'hF000_0001);
         axi_write(16'h40, 32'h0);
         axi_write(16'h0C, 32'd1);
-        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_0003);
+        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_0004);
+
+        // двухтон: тень, APPLY, упаковка A1/A2
+        axi_write(16'h90, 32'hDEAD_0001);
+        axi_write(16'h94, 32'h0000_0123);
+        axi_write(16'h98, 32'h4000_0000);
+        axi_write(16'h9C, 32'hE000_2000);
+        axi_read (16'h9C, r);  check("TT_AMP shadow", r, 32'hE000_2000);
+        check("tt_a1 before apply", {{16{tt_a1[15]}}, tt_a1}, 32'h4000);
+        axi_write(16'h0C, 32'd1);
+        @(posedge clk);
+        check("tt_ftw lo", tt_ftw[31:0], 32'hDEAD_0001);
+        check("tt_ftw hi", {16'd0, tt_ftw[47:32]}, 32'h123);
+        check("tt_poff", tt_poff, 32'h4000_0000);
+        check("tt_a1", {{16{tt_a1[15]}}, tt_a1}, 32'h2000);
+        check("tt_a2", {{16{tt_a2[15]}}, tt_a2}, 32'hFFFF_E000);
 
         // регистры свипа: тень, APPLY, TRIG (импульс, без APPLY), STAT/CUR
         axi_write(16'h54, 32'h0000_0012);  // лог., одиночный

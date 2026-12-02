@@ -1,4 +1,4 @@
-// M2/M3: AWG с управлением из Linux (DDS, формы, модуляции, свип).
+// M2/M3: AWG с управлением из Linux (DDS, формы, модуляции, свип, двухтон).
 //
 //   CVHD-950 -> K17 -> BUFG -> clk (122.88 МГц): DDS, регистры, AXI GP0
 //   PS M_AXI_GP0 -> AXI4-Lite -> awg_regs -> sweep_gen -> dds_core -> dac904_if -> ЦАП
@@ -99,6 +99,9 @@ module awg_top (
     logic [47:0]        swp_start, swp_stop, ftw_swp;
     logic [63:0]        swp_step, swp_rstep;
     logic [31:0]        swp_holde, swp_holds, swp_mark;
+    logic [47:0]        tt_ftw;
+    logic [31:0]        tt_poff;
+    logic signed [15:0] tt_a1, tt_a2;
 
     logic [8:0] dacph, dacph_pos;
     logic       dacph_locked, clk_dac;
@@ -122,6 +125,7 @@ module awg_top (
         .swp_hold_stop_o(swp_holde), .swp_hold_start_o(swp_holds),
         .swp_mark_o(swp_mark), .swp_trig_o(swp_trig),
         .swp_running_i(swp_running), .swp_marker_i(swp_marker), .swp_ftw_i(ftw_swp),
+        .tt_ftw_o(tt_ftw), .tt_poff_o(tt_poff), .tt_a1_o(tt_a1), .tt_a2_o(tt_a2),
         .dacph_o(dacph), .dacph_pos_i(dacph_pos), .dacph_locked_i(dacph_locked)
     );
 
@@ -149,6 +153,7 @@ module awg_top (
         .ampl_i(ampl), .offs_i(offs),
         .mod_type_i(mod_type), .mod_shape_i(mod_shape), .mod_ftw_i(mod_ftw),
         .mod_dev_i(mod_dev), .mod_amc_i(mod_amc),
+        .tt_ftw_i(tt_ftw), .tt_poff_i(tt_poff), .tt_a1_i(tt_a1), .tt_a2_i(tt_a2),
         .sample_o(sample), .clip_o(clip)
     );
 
