@@ -10,7 +10,7 @@
 //   led[0] — мигает ~0.9 Гц: такт есть
 //   led[1] — выход включён (CTRL.enable)
 //   led[2] — было насыщение (STATUS.clip)
-//   led[3] — горит: битстрим загружен
+//   led[3] — MMCM такта ЦАП захвачен (LOCKED)
 module awg_top (
     inout  wire  [14:0] DDR_addr,
     inout  wire  [2:0]  DDR_ba,
@@ -89,6 +89,9 @@ module awg_top (
     logic signed [15:0] ampl, offs;
     logic signed [13:0] sample;
 
+    logic [8:0] dacph, dacph_pos;
+    logic       dacph_locked, clk_dac;
+
     awg_regs u_regs (
         .clk, .rstn,
         .s_awaddr(awaddr[15:0]), .s_awvalid(awvalid), .s_awready(awready),
@@ -98,7 +101,14 @@ module awg_top (
         .s_rdata(rdata), .s_rresp(rresp), .s_rvalid(rvalid), .s_rready(rready),
         .enable_o(enable), .phase_rst_o(phase_rst),
         .ftw_o(ftw), .poff_o(poff), .wave_o(wave), .duty_o(duty),
-        .ampl_o(ampl), .offs_o(offs), .clip_i(clip)
+        .ampl_o(ampl), .offs_o(offs), .clip_i(clip),
+        .dacph_o(dacph), .dacph_pos_i(dacph_pos), .dacph_locked_i(dacph_locked)
+    );
+
+    // такт ЦАП со сдвигом фазы (регистр DACPH)
+    dac_clk_phase u_ph (
+        .clk, .target_i(dacph), .clk_dac_o(clk_dac),
+        .pos_o(dacph_pos), .locked_o(dacph_locked)
     );
 
     dds_core u_dds (
@@ -109,7 +119,7 @@ module awg_top (
     );
 
     dac904_if u_dac (
-        .clk, .sample_i(sample), .dac_dat_o, .dac_clk_o
+        .clk, .clk_dac, .sample_i(sample), .dac_dat_o, .dac_clk_o
     );
 
     // --- светодиоды ----------------------------------------------------------
@@ -120,6 +130,6 @@ module awg_top (
         if (clip) clip_led <= 1'b1;
         else if (&hb[22:0]) clip_led <= 1'b0;   // гаснет через ~70 мс
     end
-    assign led_n_o = ~{1'b1, clip_led, enable, hb[26]};
+    assign led_n_o = ~{dacph_locked, clip_led, enable, hb[26]};
 
 endmodule

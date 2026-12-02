@@ -6,7 +6,8 @@
 API (JSON):
   GET  /api/state            текущее состояние
   POST /api/state            {"freq":..,"wave":..,"ampl":..,"offset":..,
-                              "duty":..,"phase":..,"enabled":..} — любые поля
+                              "duty":..,"phase":..,"enabled":..,
+                              "dac_phase":..} — любые поля
   POST /api/phase_reset
   POST /api/clear_clip
   GET  /api/clock            замер частоты такта PL (~1 с)
@@ -66,6 +67,8 @@ class Handler(BaseHTTPRequestHandler):
                 params = {k: req[k] for k in SET_KEYS if k in req}
                 if params:
                     self.awg.set(**params)
+                if "dac_phase" in req:
+                    self.awg.set_dac_phase(int(req["dac_phase"]))
                 if "enabled" in req:
                     self.awg.enable(bool(req["enabled"]))
             elif self.path == "/api/phase_reset":

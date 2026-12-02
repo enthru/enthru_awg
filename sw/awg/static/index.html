@@ -146,6 +146,23 @@ canvas { width: 100%; height: 180px; display: block; border-radius: 8px; backgro
       </div>
       <div class="err" id="err"></div>
     </section>
+
+    <section class="card full">
+      <h2>Сервис · фаза такта ЦАП</h2>
+      <div class="row" style="grid-template-columns: 86px 1fr 96px">
+        <label for="dacph">Шаг</label>
+        <input id="dacph_r" type="range" min="0" max="447" step="1">
+        <input id="dacph" type="number" min="0" max="447" step="1">
+        <div class="hint" id="dacph_info"></div>
+      </div>
+      <div class="status">
+        <button class="btn" id="dacph_m">−1</button>
+        <button class="btn" id="dacph_p">+1</button>
+        <button class="btn" id="dacph_m10">−10</button>
+        <button class="btn" id="dacph_p10">+10</button>
+        <span class="pill" id="locked">MMCM</span>
+      </div>
+    </section>
   </div>
 </div>
 
@@ -239,6 +256,14 @@ function render(s) {
   $("dbfs").textContent = a > 0 ? `${(20 * Math.log10(a)).toFixed(2)} dBFS` : "−∞ dBFS";
   $("duty_row").classList.toggle("hidden", s.wave !== "square");
   $("clip").classList.toggle("on", s.clip);
+  if (s.dac_phase_steps !== undefined) {
+    setIfIdle($("dacph"), s.dac_phase); setIfIdle($("dacph_r"), s.dac_phase);
+    const ps = s.dac_phase * s.dac_phase_step_ps;
+    $("dacph_info").textContent =
+      `${ps.toFixed(0)} пс · ${(s.dac_phase / s.dac_phase_steps * 360).toFixed(1)}° · текущее ${s.dac_phase_pos}`;
+    $("locked").textContent = s.dac_locked ? "MMCM locked" : "MMCM NOT LOCKED";
+    $("locked").classList.toggle("bad", !s.dac_locked);
+  }
   draw();
 }
 
@@ -300,6 +325,12 @@ $("clockbtn").onclick = async () => {
   } catch (e) { $("clock").textContent = "ошибка"; setErr(e.message); }
 };
 window.addEventListener("resize", draw);
+const N_PH = 448;
+const setPh = (v) => push({ dac_phase: ((Math.round(v) % N_PH) + N_PH) % N_PH });
+$("dacph_r").oninput = () => { $("dacph").value = $("dacph_r").value; setPh(+$("dacph_r").value); };
+$("dacph").onchange = () => { $("dacph_r").value = $("dacph").value; setPh(+$("dacph").value); };
+for (const [id, d] of [["dacph_m", -1], ["dacph_p", 1], ["dacph_m10", -10], ["dacph_p10", 10]])
+  $(id).onclick = () => setPh(st.dac_phase + d);
 
 async function poll() {
   if (!Object.keys(pending).length) {

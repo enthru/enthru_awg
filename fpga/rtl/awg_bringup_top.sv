@@ -81,6 +81,7 @@ module awg_bringup_top #(
 
     dac904_if u_dac (
         .clk      (clk),
+        .clk_dac  (clk),
         .sample_i (sample_q),
         .dac_dat_o(dac_dat_o),
         .dac_clk_o(dac_clk_o)

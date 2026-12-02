@@ -5,7 +5,7 @@
 // атомарно записью в APPLY: частота, фаза, форма и амплитуда меняются
 // в одном такте.
 module awg_regs #(
-    parameter logic [31:0] VERSION = 32'h0002_0000,
+    parameter logic [31:0] VERSION = 32'h0002_0001,
     parameter logic [31:0] FS_HZ   = 32'd122_880_000
 ) (
     input  logic        clk,
@@ -39,7 +39,12 @@ module awg_regs #(
     output logic [31:0]        duty_o,
     output logic signed [15:0] ampl_o,
     output logic signed [15:0] offs_o,
-    input  logic               clip_i
+    input  logic               clip_i,
+
+    // фаза такта ЦАП (MMCM)
+    output logic [8:0]         dacph_o,
+    input  logic [8:0]         dacph_pos_i,
+    input  logic               dacph_locked_i
 );
 
     localparam logic [31:0] ID = 32'h4157_4731;  // "AWG1"
@@ -59,6 +64,7 @@ module awg_regs #(
     localparam logic [7:0] A_STATUS  = 8'h2C;
     localparam logic [7:0] A_CLKCNT  = 8'h30;
     localparam logic [7:0] A_FS      = 8'h34;
+    localparam logic [7:0] A_DACPH   = 8'h38;
 
     // теневые
     logic [47:0]        sh_ftw;
@@ -89,6 +95,7 @@ module awg_regs #(
             sh_ampl <= 16'sh7FFF;     ampl_o <= 16'sh7FFF;
             sh_offs <= '0;            offs_o <= '0;
             clip_sticky <= 1'b0;
+            dacph_o     <= '0;
         end else begin
             // ---- запись: адрес и данные принимаются вместе ----
             // Такт N: решение + запись регистра, AWREADY/WREADY := 1.
@@ -121,6 +128,7 @@ module awg_regs #(
                     A_AMPL:   sh_ampl <= s_wdata[15:0];
                     A_OFFS:   sh_offs <= s_wdata[15:0];
                     A_STATUS: if (s_wdata[0]) clip_sticky <= 1'b0;  // W1C
+                    A_DACPH:  dacph_o <= s_wdata[8:0];
                     default: ;
                 endcase
             end
@@ -148,6 +156,7 @@ module awg_regs #(
                     A_STATUS:  s_rdata <= {31'd0, clip_sticky};
                     A_CLKCNT:  s_rdata <= clk_cnt;
                     A_FS:      s_rdata <= FS_HZ;
+                    A_DACPH:   s_rdata <= {dacph_locked_i, 6'd0, dacph_o, 7'd0, dacph_pos_i};
                     default:   s_rdata <= 32'hDEAD_BEEF;
                 endcase
             end

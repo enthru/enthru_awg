@@ -8,7 +8,8 @@
 // DAC904 принимает прямой двоичный код, поэтому вход в доп. коде
 // преобразуется инверсией MSB.
 module dac904_if (
-    input  logic               clk,
+    input  logic               clk,        // такт данных
+    input  logic               clk_dac,    // такт для ODDR (может быть сдвинут)
     input  logic signed [13:0] sample_i,   // доп. код
     output logic [13:0]        dac_dat_o,  // прямой двоичный -> ножки
     output logic               dac_clk_o
@@ -27,7 +28,7 @@ module dac904_if (
         .SRTYPE      ("SYNC")
     ) u_clk_fwd (
         .Q (dac_clk_o),
-        .C (clk),
+        .C (clk_dac),
         .CE(1'b1),
         .D1(1'b0),   // по фронту clk -> низкий уровень
         .D2(1'b1),   // по спаду clk  -> высокий: фронт такта ЦАП

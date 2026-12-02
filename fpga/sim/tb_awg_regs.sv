@@ -30,7 +30,8 @@ module tb_awg_regs;
         .s_rdata(rdata), .s_rresp(rresp), .s_rvalid(rvalid), .s_rready(rready),
         .enable_o(enable), .phase_rst_o(phase_rst),
         .ftw_o(ftw), .poff_o(poff), .wave_o(wave), .duty_o(duty),
-        .ampl_o(ampl), .offs_o(offs), .clip_i(clip)
+        .ampl_o(ampl), .offs_o(offs), .clip_i(clip),
+        .dacph_o(), .dacph_pos_i(9'd0), .dacph_locked_i(1'b1)
     );
 
     dds_core u_dds (

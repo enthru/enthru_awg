@@ -14,7 +14,9 @@ SIZE = 0x1_0000
 R_ID, R_VERSION, R_CTRL, R_APPLY = 0x00, 0x04, 0x08, 0x0C
 R_FTW_LO, R_FTW_HI, R_POFF, R_WAVE = 0x10, 0x14, 0x18, 0x1C
 R_DUTY, R_AMPL, R_OFFS, R_STATUS = 0x20, 0x24, 0x28, 0x2C
-R_CLKCNT, R_FS = 0x30, 0x34
+R_CLKCNT, R_FS, R_DACPH = 0x30, 0x34, 0x38
+
+DACPH_STEPS = 448   # шагов MMCM на период такта (8 * 56)
 
 ID_AWG1 = 0x4157_4731
 
@@ -32,10 +34,13 @@ class _SimRegs:
         self.r = {R_ID: ID_AWG1, R_VERSION: 0x0002_0000, R_CTRL: 0,
                   R_FTW_LO: 0, R_FTW_HI: 0, R_POFF: 0, R_WAVE: 0,
                   R_DUTY: 0x8000_0000, R_AMPL: 0x7FFF, R_OFFS: 0,
-                  R_STATUS: 0, R_FS: 122_880_000}
+                  R_STATUS: 0, R_FS: 122_880_000, R_DACPH: 0}
         self.t0 = time.monotonic()
 
     def read(self, off):
+        if off == R_DACPH:
+            t = self.r[R_DACPH]
+            return 1 << 31 | t << 16 | t
         if off == R_CLKCNT:
             return int((time.monotonic() - self.t0) * 122_880_000) & 0xFFFF_FFFF
         v = self.r.get(off, 0xDEAD_BEEF)
@@ -55,6 +60,8 @@ class _SimRegs:
             self.r[off] = val & 0xFFFF
         elif off == R_WAVE:
             self.r[off] = val & 7
+        elif off == R_DACPH:
+            self.r[off] = val & 0x1FF
         else:
             self.r[off] = val & 0xFFFF_FFFF
 
@@ -119,6 +126,11 @@ class Awg:
                 "phase": rd(R_POFF) * 360.0 / 2**32,
                 "clip": bool(rd(R_STATUS) & 1),
             }
+            ph = rd(R_DACPH)
+            st.update(dac_phase=ph >> 16 & 0x1FF, dac_phase_pos=ph & 0x1FF,
+                      dac_locked=bool(ph >> 31))
+        st.update(dac_phase_steps=DACPH_STEPS,
+                  dac_phase_step_ps=1e12 / (self.fs * DACPH_STEPS))
         st.update(fs=self.fs, version="%d.%d" % (self.version >> 16, self.version & 0xFFFF),
                   sim=self.sim, freq_max=self.fs / 2)
         return st
@@ -146,6 +158,12 @@ class Awg:
             if phase is not None:
                 wr(R_POFF, int(round((float(phase) % 360.0) / 360.0 * 2**32)) & 0xFFFF_FFFF)
             wr(R_APPLY, 1)
+
+    def set_dac_phase(self, steps):
+        """Фаза такта ЦАП относительно данных, 0..DACPH_STEPS-1 шагов
+        (шаг ≈ 18.2 пс). Применяется сразу."""
+        with self.lock:
+            self.regs.write(R_DACPH, int(steps) % DACPH_STEPS)
 
     def enable(self, on):
         with self.lock:
