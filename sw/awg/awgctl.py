@@ -11,6 +11,7 @@
   sudo ./awgctl.py set wave=twotone tt_center=7.1e6 tt_spacing=1e3 ampl=0.9
   sudo ./awgctl.py set burst=ncyc bst_cycles=5 trig_src=timer trig_period=1e-3 sync_src=burst
   sudo ./awgctl.py att 10.5                аттенюатор PE4302, дБ
+  sudo ./awgctl.py set level=-23.7         итоговый уровень: аттенюатор + ЦАП
   sudo ./awgctl.py on | off | reset | trig | burst | stop | clock
       (trig — запуск свипа SWP_TRIG, burst — общий триггер, stop — стоп пачки)
 """
@@ -22,7 +23,7 @@ from awg import Awg, AwgError  # noqa: E402
 
 
 def show(st):
-    for k in ("enabled", "wave", "freq", "ampl", "offset", "duty", "phase", "atten", "clip",
+    for k in ("enabled", "wave", "freq", "ampl", "offset", "duty", "phase", "atten", "level", "clip",
               "fs", "version"):
         print("%-8s %s" % (k, st[k]))
     keys = {"am": ("am_depth", "am_dsbsc"), "fm": ("fm_dev",), "pm": ("pm_dev",),
@@ -54,7 +55,7 @@ def conv(k, v):
     if k in ("wave", "mod", "mod_shape", "key_src", "sweep", "burst", "trig_src",
              "trig_edge", "sync_src"):
         return v
-    if k in ("am_dsbsc", "bandlimit", "swp_single", "sync_inv"):
+    if k in ("am_dsbsc", "bandlimit", "swp_single", "sync_inv", "level_auto"):
         return v.lower() in ("1", "true", "on", "yes")
     if k == "bst_cycles":
         return int(v)

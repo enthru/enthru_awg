@@ -32,7 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from awg import MOD_DEFAULTS, SWEEP_DEFAULTS, TRIG_DEFAULTS, TT_DEFAULTS, Awg, AwgError  # noqa: E402
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
-SET_KEYS = (("freq", "wave", "ampl", "offset", "duty", "phase", "bandlimit")
+SET_KEYS = (("freq", "wave", "ampl", "offset", "duty", "phase", "bandlimit", "level", "level_auto")
             + tuple(MOD_DEFAULTS) + tuple(SWEEP_DEFAULTS) + tuple(TT_DEFAULTS) + tuple(TRIG_DEFAULTS))
 
 

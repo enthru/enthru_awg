@@ -54,6 +54,7 @@ _TICKS_MAX = 2**32 - 1
 
 R_ATT = 0xC0          # PE4302: [5:0] код, 0.5 дБ/LSB; [31] идёт передача
 ATT_MAX_DB = 31.5
+LEVEL_MIN_DB = -100.0  # ниже амплитуда ЦАП — единицы LSB, уровень неточен
 
 TT_DEFAULTS = {"tt_center": 10e6, "tt_spacing": 10e3, "tt_balance": 0.0, "tt_phase": 0.0}
 
@@ -195,6 +196,7 @@ class Awg:
         self.version = self.regs.read(R_VERSION)
         self.fs = self.regs.read(R_FS)
         self.bandlimit = True   # желание пользователя; в железе — только если f достаточна
+        self.level_auto = False # UI: уровень одним числом (ЦАП + аттенюатор)
         if self.version < 0x0003_0006:
             raise AwgError("битстрим v%d.%d устарел — нужен v3.6+"
                            % (self.version >> 16, self.version & 0xFFFF))
@@ -304,13 +306,15 @@ class Awg:
         d = {k: st[k] for k in self._SNAP_KEYS}
         if st["wave"] != "twotone":      # в двухтоне частоты — tt_center/tt_spacing
             d["freq"] = st["freq"]
-        d.update(enabled=st["enabled"], atten=st["atten"], dac_phase=st["dac_phase"])
+        d.update(enabled=st["enabled"], atten=st["atten"], dac_phase=st["dac_phase"],
+                 level_auto=st["level_auto"])
         return d
 
     def restore(self, d):
         """Применить снимок snapshot(); неизвестные ключи игнорируются."""
         d = dict(d)
         en, att, ph = d.pop("enabled", False), d.pop("atten", None), d.pop("dac_phase", None)
+        self.level_auto = bool(d.pop("level_auto", False))
         params = {k: v for k, v in d.items() if k in self._SNAP_KEYS or k == "freq"}
         if params.get("wave") == "twotone":   # сначала выйти из модуляции/свипа
             params["mod"], params["sweep"] = "off", "off"
@@ -466,6 +470,7 @@ class Awg:
                 "phase": rd(R_POFF) * 360.0 / 2**32,
                 "clip": bool(rd(R_STATUS) & 1),
                 "atten": (rd(R_ATT) & 0x3F) * 0.5,
+                "level_auto": self.level_auto,
                 "bandlimit": self.bandlimit,
                 "bandlimit_active": bool(rd(R_WAVE) & WAVE_BLEP),
             }
@@ -495,6 +500,8 @@ class Awg:
             st.update(swp_running=bool(ss & 1), swp_marker_on=bool(ss & 2),
                       swp_freq=rd(R_SWP_CUR) * self.fs / 2**32,
                       swp_time_min=self.swp_time_min())
+        a = abs(st["ampl"])
+        st["level"] = (20 * math.log10(a) if a > 0 else LEVEL_MIN_DB) - st["atten"]
         st.update(dac_phase_steps=DACPH_STEPS,
                   dac_phase_step_ps=1e12 / (self.fs * DACPH_STEPS))
         st.update(fs=self.fs, version="%d.%d" % (self.version >> 16, self.version & 0xFFFF),
@@ -503,7 +510,7 @@ class Awg:
 
     # ---- запись -----------------------------------------------------------
     def set(self, freq=None, wave=None, ampl=None, offset=None, duty=None, phase=None,
-            bandlimit=None, **mod):
+            bandlimit=None, level=None, level_auto=None, **mod):
         """Пишет указанные параметры в теневые регистры и применяет их
         атомарно (одним APPLY). bandlimit — фронты меандра/пилы с
         ограниченной полосой (BLEP).
@@ -539,7 +546,12 @@ class Awg:
         trig_delay [с]. Триггер запускает и одиночный свип. sync_src — что
         выдаётся на J6.15: off / carrier (меандр несущей) / burst (пачка) /
         trigger (импульс 1 мкс) / marker (маркер свипа) / sweep (начало
-        прохода, 1 мкс); sync_inv — инверсия."""
+        прохода, 1 мкс); sync_inv — инверсия.
+
+        level [dBFS, 0…−100] — итоговый уровень одним числом: аттенюатор
+        PE4302 берёт целые шаги 0.5 дБ (до 31.5), остаток — амплитуда ЦАП
+        (0…−0.5 дБ, ниже −31.5 — дальше ЦАП); знак амплитуды сохраняется.
+        level_auto — только флаг интерфейса (какие органы показывать)."""
         bad = (set(mod) - set(MOD_DEFAULTS) - set(SWEEP_DEFAULTS) - set(TT_DEFAULTS)
                - set(TRIG_DEFAULTS))
         if bad:
@@ -642,7 +654,24 @@ class Awg:
                 wr(R_DUTY, self._duty_saved)
             if phase is not None:
                 wr(R_POFF, int(round((float(phase) % 360.0) / 360.0 * 2**32)) & 0xFFFF_FFFF)
+            # итоговый уровень: аттенюатор — целые шаги 0.5 дБ (≤ 31.5), остаток — ЦАП
+            att_new = None
+            if level_auto is not None:
+                self.level_auto = bool(level_auto)
+            if level is not None:
+                lv = _clamp(float(level), LEVEL_MIN_DB, 0.0)
+                att_new = min(ATT_MAX_DB, math.floor(-lv * 2 + 1e-9) / 2)
+                sign = -1.0 if _s16(rd(R_AMPL)) < 0 else 1.0
+                a = sign * 10 ** ((lv + att_new) / 20)
+                wr(R_AMPL, int(round(_clamp(a, -1.0, 1.0) * 32767)) & 0xFFFF)
+                att_old = (rd(R_ATT) & 0x3F) * 0.5
+                if att_new > att_old:    # сначала ослабить, потом поднять ЦАП — без выброса
+                    wr(R_ATT, int(att_new * 2))
+                    wr(R_APPLY, 1)
+                    return
             wr(R_APPLY, 1)
+            if att_new is not None:
+                wr(R_ATT, int(att_new * 2))
 
     def _check_mod(self, m):
         if m["mod"] not in MOD_TYPES:
