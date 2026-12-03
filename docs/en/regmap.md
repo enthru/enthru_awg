@@ -1,4 +1,4 @@
-# AWG register map (v3.12)
+# AWG register map (v3.13)
 
 **English** · [Русский](../regmap.md)
 
@@ -70,6 +70,13 @@ shadow value) and moved to the working registers atomically by writing
 | 0xF4 | INVS_CDATA | RW* | Q2.16 coefficient (`[17:0]`, 65536 = 1.0) at INVS_CADDR, then INVS_CADDR + 1; read — at INVS_CADDR. c[k] (k < 8) — taps ±(8−k), c[8] — center. After reset δ (c[8] = 1.0) — no correction |
 | 0xF8 | SEQ_ADDR | RW | sequencer: table word for SEQ_DATA, `[9:2]` step 0…255, `[1:0]` word (immediate) |
 | 0xFC | SEQ_DATA | W | write the word at SEQ_ADDR, then SEQ_ADDR + 1. Step words: 0 BASE (byte, multiple of 128), 1 LEN (words, multiple of 64), 2 LOOPS (0 — until a trigger), 3 CTRL: `[7:0]` next step, `[8]` WAIT, `[9]` MARK, `[10]` STOP. Takes effect on restart (ARB_CTRL write) |
+| 0x180 | REF_CTRL | RW | 10 MHz reference, immediate: `[0]` Vc pin (J5.12) enabled (0 — high-Z), `[7:2]` mode for software (0 off, 1 manual, 2 lock) |
+| 0x184 | REF_DAC | RW | Vc: `[23:0]`, Vc = code/2^24 · 3.3 V (ΣΔ → RC). Reset 0x80_0000 |
+| 0x188 | REF_GATE | RW | measurement window, 40 kHz ticks (0 → 1). Reset 4000 = 0.1 s |
+| 0x18C | REF_STAT | R | `[0]` reference present (edges within the last ~1.6 µs), `[31:16]` window number |
+| 0x190 | REF_NCLK | R | 122.88 MHz clocks in the last window (nominal 3072·GATE) |
+| 0x194 | REF_PHSUM | R | signed sum of phases over the window (clock counter modulo 3072 at a reference tick − 1536) |
+| 0x198 | REF_BW | RW | loop bandwidth, mHz — kept for software (unused by the PL). Reset 100 |
 | 0x100 + 0x10·k | MTk_FTW_LO | RW* | multitone, tone k = 0…7: frequency [31:0]. Tone 0 uses FTW (write ignored, reads 0) |
 | 0x104 + 0x10·k | MTk_FTW_HI | RW* | tone k frequency [47:32] |
 | 0x108 + 0x10·k | MTk_POFF | RW* | tone k phase, 2^32 = 360°. Tone 0 uses POFF (write ignored, reads 0) |
@@ -178,4 +185,17 @@ number) into a 64-entry FIFO — no gaps between passes. Without the sequencer �
 one virtual entry from ARB_BASE/LEN: mode 0 — LOOPS = 0, mode 1 — LOOPS = 1 + WAIT.
 Test — tb_arb (tests 5–7).
 
-An unknown address reads as `0xDEADBEEF` (including 0x180…0xFFFF).
+10 MHz reference (ref_unit): first-order 24-bit ΣΔ at 122.88 MHz → J5.12 →
+RC filter 2 × (1 kΩ, 10 µF) → CVHD-950 Vc; Vc = REF_DAC/2^24 · 3.3 V; with
+REF_CTRL[0] = 0 the pin is high-Z. The reference on J6.11 (3.3 V, pull-down) —
+two synchronizer flops, divide by 250 (40 kHz); a local counter modulo 3072
+(also 40 kHz). On each reference tick the phase e = counter − 1536 (±1536
+clocks = ±12.5 µs, 8.14 ns per clock). Every REF_GATE ticks (default 4000 =
+0.1 s) NCLK (clocks per window, nominal 3072·GATE: frequency error =
+NCLK/(3072·GATE) − 1), PHSUM = Σe and the window number are latched. Without a
+reference no windows complete. The loop is in software (`sw/awg/refloop.py`,
+in the web service): Vc slope measurement, frequency acquisition, then a phase
+PI loop (bandwidth REF_BW). Tests — tb_ref, `sw/awg/test_refloop.py`
+(oscillator model).
+
+An unknown address reads as `0xDEADBEEF` (including 0x19C…0xFFFF).

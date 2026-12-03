@@ -940,6 +940,28 @@ cmd("[SOURce]:ARB:SEQuence:CURRent", query=lambda s, a: (_none(a), str(_seq_st(s
 cmd("[SOURce]:ARB:SEQuence:WAITing", query=lambda s, a: (_none(a), nb(_seq_st(s)["arb_armed"]))[1])
 cmd("[SOURce]:ARB:SEQuence:DONE", query=lambda s, a: (_none(a), nb(_seq_st(s)["arb_done"]))[1])
 
+# ---- опора 10 МГц (v3.13+) ------------------------------------------------------------
+ROSC_T = [("OFF", "off"), ("INTernal", "manual"), ("EXTernal", "lock")]
+
+
+def _ref_st(s):
+    st = s.st()
+    if not st.get("ref_avail"):
+        raise ScpiError(-200, "reference: bitstream v3.13+ required")
+    return st
+
+
+setting("[SOURce]:ROSCillator:SOURce", "ref_mode", kw(ROSC_T), kwr(ROSC_T))
+setting("[SOURce]:ROSCillator:VC", "ref_vc", lambda s, p: number(p, "V", 0, 3.3, 0, 3.3) / 3.3,
+        conv=lambda v: v * 3.3)
+setting("[SOURce]:ROSCillator:BWIDth", "ref_bw", lambda s, p: number(p, "HZ", 0.01, 0.5, 0.01, 0.5, 0.1))
+cmd("[SOURce]:ROSCillator:EXTernal:PRESent", query=lambda s, a: (_none(a), nb(_ref_st(s)["ref_present"]))[1])
+cmd("[SOURce]:ROSCillator:FERRor",
+    query=lambda s, a: (_none(a), nr(_ref_st(s)["ref_ferr_ppb"] if _ref_st(s)["ref_ferr_ppb"] is not None
+                                     else 9.91e37))[1])
+cmd("[SOURce]:ROSCillator:LOCKed", query=lambda s, a: (_none(a), nb(_ref_st(s)["ref_locked"]))[1])
+cmd("[SOURce]:ROSCillator:CONDition", query=lambda s, a: (_none(a), _ref_st(s)["ref_loop"].upper())[1])
+
 # ---- MMEMory: файлы форм в каталоге Arb ----------------------------------------------
 
 

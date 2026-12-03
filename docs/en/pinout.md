@@ -78,10 +78,10 @@ left (triangle). Checked against a photo of the wiring.
 | Resource | Balls | Proposal |
 |---|---|---|
 | J4.15 RST4 | Y17 | DAC PD |
-| J6.11 / J6.12 | U18 / U19 (MRCC_34) | spare clock input (external 10 MHz reference?) |
+| J6.11 / J6.12 | U18 / U19 (MRCC_34) | **J6.11 used**: 10 MHz reference input (3.3 V, pull-down); J6.12 free |
 | J6.5 / J6.15 | U14 / U15 (SRCC) | **used**: trigger input / sync output (M3c) |
 | J5.5 PLUG5 / J5.15 RST5 / J5.11 TXD5 | T16 / U17 / V15 | **used**: PE4302 serial CLK / LE / DATA |
-| J5.12 RXD5 | W15 | free |
+| J5.12 RXD5 | W15 | **used**: ΣΔ to the oscillator Vc (via RC 2 × 1 kΩ / 10 µF to the Y2 side of the R47 pad), high-Z when off |
 | J7, J8 | T20 U20 V20 W20 / Y18 Y19 V16 W16 | **used**: ILI9341 display (see below), J8.15 RST8 (Y19) free |
 | J9 | 4 PL lines | free |
 | SCL1/SDA1 | shared on J1..J8 | I²C to the DAC board (offset, attenuator, calibration EEPROM) |

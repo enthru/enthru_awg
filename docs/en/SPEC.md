@@ -127,6 +127,11 @@ Jitter limits SNR: SNR ≈ −20·log10(2π·f_out·t_j).
   122.88/N, digital PI controller, ΣΔ/PWM output → RC filter → Vc. A slow loop
   (~1–10 Hz bandwidth) so the VCXO phase noise is not spoiled. Without a
   reference Vc is held at a calibrated value (replaces the ppm calibration).
+- **Done (v3.13), option B:** ΣΔ DAC and reference frequency/phase meter in
+  the PL (`ref_unit`, registers 0x180…), the loop is in software
+  (`refloop.py`: Vc slope → FLL → phase PI, bandwidth 0.01…0.5 Hz, holdover
+  without a reference). Modes: off (pin high-Z), manual (Vc), lock. The
+  hardware (RC to Vc, J6.11 input) is not built on the board yet.
 
 ---
 
@@ -411,7 +416,7 @@ sw/
 | M3 | Functions | AM/FM/PM/FSK/PSK/PWM modulation — done (M3a); lin/log sweep — done (M3b); two-tone (IMD3), burst, trigger, sync — done (M3c); PE4302 attenuator — done; ILI9341 display link — done, status screen — next; SCPI — done |
 | M3d | Arb / IQ | DDR buffer + HP0 reader, interpolator, I/Q, file formats, web, CLI — done |
 | M3e | Languages | web, CLI and docs in Russian and English — done |
-| M4 | Bells and whistles | multitone (8 tones), inv-sinc, sequencer — done; 10 MHz reference |
+| M4 | Bells and whistles | multitone (8 tones), inv-sinc, sequencer, 10 MHz reference (PL + software) — done; reference to be checked on hardware |
 | M5 | Analog v2 | attenuator, offset, **calibration in volts (Vpp / dBm)**, DAC clock phase tuning — postponed: functionality first, accuracy later |
 
 ---
@@ -432,8 +437,8 @@ sw/
 ## 14. Open questions
 
 1. **CVHD-950 Vc:** pin 1 of the Y2 pad goes through R47 (NC) in the
-   schematic — it is floating (the frequency is about −50 ppm off). Tie it or
-   drive it with PWM from the PL.
+   schematic — it is floating (the frequency is about −50 ppm off). The ΣΔ from
+   the PL (J5.12) is ready — the RC filter to the Y2 side of R47 is needed.
 2. **DAC board:** is +VD 3.3 V? (at 5 V the DAC inputs will not accept 3.3 V
    logic). What is in the output stage, where is PD wired?
 3. ~~Bitstream loading~~ — from Linux, `fpgautil -b` (fpga_manager), kernel 6.6 xilinx.

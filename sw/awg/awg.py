@@ -117,6 +117,24 @@ MT_N = 8
 # автоинкрементом, действуют по APPLY. После сброса — δ (без коррекции).
 R_INVS_CADDR, R_INVS_CDATA = 0xF0, 0xF4
 INVS_DEFAULTS = {"invsinc": False, "invsinc_fmax": 49.152e6}
+# Опора 10 МГц (битстрим v3.13+): ΣΔ-ЦАП на Vc генератора (J5.12 -> RC ->
+# Vc CVHD-950) и измеритель опоры (J6.11). REF_CTRL: [0] вывод Vc включён (0 —
+# Z, ничего не подаём), [7:2] режим для ПО; REF_DAC — Vc = DAC/2^24 · 3.3 В;
+# REF_GATE — окно измерения в тиках 40 кГц; REF_STAT: [0] опора есть, [31:16]
+# номер окна; REF_NCLK — тактов за окно (номинал 3072·GATE), REF_PHSUM — сумма
+# фаз (такт по модулю 3072 в момент тика опоры − 1536); REF_BW — полоса петли,
+# мГц (хранит ПО). Петля — программная (refloop.py, в веб-сервисе).
+# ref_mode: off — вывод Vc в Z; manual — Vc = ref_vc (0…1 от 3.3 В);
+# lock — подстройка по опоре 10 МГц с полосой ref_bw [Гц].
+R_REF_CTRL, R_REF_DAC, R_REF_GATE, R_REF_STAT = 0x180, 0x184, 0x188, 0x18C
+R_REF_NCLK, R_REF_PHSUM, R_REF_BW = 0x190, 0x194, 0x198
+REF_MODES = ["off", "manual", "lock"]
+REF_DEFAULTS = {"ref_mode": "off", "ref_vc": 0.5, "ref_bw": 0.1}
+REF_FREQ = 10e6
+REF_TICK = 40e3            # 10 МГц / 250 = 122.88 МГц / 3072
+REF_DIV = 3072
+REF_VDD = 3.3
+REF_BW_MIN, REF_BW_MAX = 0.01, 0.5
 MT_NORMS = ["sum", "peak"]
 MT_PHASES = ["zero", "schroeder", "random"]
 MT_LEVEL_MIN = -80.0
@@ -165,7 +183,7 @@ class _SimRegs:
     """Модель регистров для отладки без платы (поведение как у awg_regs)."""
 
     def __init__(self):
-        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_000C, R_SEQ_ADDR: 0,
+        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_000D, R_SEQ_ADDR: 0,
                   R_ARB_STEP: 0x8000_0000, R_ARB_CADDR: 0, R_ARB_CTRL: 0, R_ARB_BASE: ARB_BUF_BASE, R_ARB_LEN: 64, R_ARB_STAT: 0, R_ARB_POS: 0, R_ATT: 0, R_BST_NCYC: 1, R_TRG_PERIOD: 122880,
                   R_BST_CTRL: 0, R_TRG_CTRL: 0, R_TRG_DELAY: 0, R_SYNC_CTRL: 0, R_TRG_STAT: 0,
                   R_TT_FTW: 0, R_TT_FTW + 4: 0, R_TT_POFF: 0, R_TT_AMP: 0x4000_4000, R_MOD_FTW_HI: 0, R_CTRL: 0,
@@ -178,6 +196,8 @@ class _SimRegs:
                 self.r[R_MT + 16 * k + 4 * j] = 0x4000 if j == 3 and k < 2 else 0
         self.invs = [0] * 8 + [0x10000]
         self.seq_tab = [0] * (4 * SEQ_N)
+        self.r.update({R_REF_CTRL: 0, R_REF_DAC: 0x80_0000, R_REF_GATE: 4000, R_REF_STAT: 0,
+                       R_REF_NCLK: 0, R_REF_PHSUM: 0, R_REF_BW: 100})
         self.r[R_INVS_CADDR] = 0
         self.t0 = time.monotonic()
 
@@ -245,6 +265,14 @@ class _SimRegs:
             self.r[off] = val & 0x1F7
         elif off == R_DACPH:
             self.r[off] = val & 0x1FF
+        elif off == R_REF_CTRL:
+            self.r[off] = val & 0xFD
+        elif off == R_REF_DAC:
+            self.r[off] = val & 0xFF_FFFF
+        elif off == R_REF_GATE:
+            self.r[off] = (val & 0xFFFF) or 1
+        elif off in (R_REF_STAT, R_REF_NCLK, R_REF_PHSUM):
+            pass
         elif off == R_SEQ_ADDR:
             self.r[off] = val & 0x3FF
         elif off == R_SEQ_DATA:
@@ -422,6 +450,10 @@ class Awg:
         self.arb_lock = threading.Lock()   # одна загрузка буфера за раз
         self.arb_src_file = None if sim else ARB_SRC_FILE
         self._arb_src_sim = None
+        self.ref = dict(REF_DEFAULTS)
+        self.ref_kv = None       # крутизна Vc: доля частоты на единицу ref_vc (refloop)
+        self.ref_loop = None     # refloop.RefLoop, если петля запущена (веб-сервис)
+        self._load_ref()
         self.seq = None          # секвенсор: {"segs", "iq", "rate", "steps"} после arb_seq_load
 
     def _load_mod(self):
@@ -510,10 +542,76 @@ class Awg:
             R_SYNC_CTRL: SYNC_SOURCES.index(t["sync_src"]) | (0x100 if t["sync_inv"] else 0),
         }
 
+    # ---- опора 10 МГц (v3.13+) -------------------------------------------------
+    def _ref_avail(self):
+        return self.version >= 0x0003_000D
+
+    def _load_ref(self):
+        if not self._ref_avail():
+            return
+        rd = self.regs.read
+        c = rd(R_REF_CTRL)
+        tag = c >> 2 & 0x3F
+        self.ref["ref_mode"] = REF_MODES[tag] if c & 1 and 0 < tag < len(REF_MODES) else "off"
+        if self.ref["ref_mode"] != "lock":         # в lock Vc ведёт петля, не пользователь
+            self.ref["ref_vc"] = (rd(R_REF_DAC) & 0xFF_FFFF) / 2**24
+        self.ref["ref_bw"] = rd(R_REF_BW) / 1000.0 or REF_DEFAULTS["ref_bw"]
+
+    def _check_ref(self, r):
+        if r["ref_mode"] not in REF_MODES:
+            raise AwgError("%s: неизвестное значение %r" % ("ref_mode", r["ref_mode"]))
+        r["ref_vc"] = _clamp(float(r["ref_vc"]), 0.0, 1.0 - 2**-24)
+        r["ref_bw"] = _clamp(float(r["ref_bw"]), REF_BW_MIN, REF_BW_MAX)
+        return r
+
+    def _ref_write(self, r, prev):
+        """Режим/Vc/полоса — в регистры. Вызывать под self.lock."""
+        wr = self.regs.write
+        wr(R_REF_BW, int(round(r["ref_bw"] * 1000)))
+        if r["ref_mode"] == "manual" or (r["ref_mode"] == "lock" and prev != "lock"):
+            wr(R_REF_DAC, int(r["ref_vc"] * 2**24))      # lock стартует с ref_vc
+        wr(R_REF_CTRL, 0 if r["ref_mode"] == "off" else 1 | REF_MODES.index(r["ref_mode"]) << 2)
+
+    def ref_dac_write(self, u):
+        """Vc (0…1) — для петли refloop."""
+        self.regs.write(R_REF_DAC, int(_clamp(u, 0.0, 1.0 - 2**-24) * 2**24))
+
+    def ref_measure(self):
+        """Последнее окно измерителя: dict(seq, ok, gate, nclk, phsum) или None,
+        если окно сменилось во время чтения."""
+        with self.lock:
+            return self._ref_measure()
+
+    def _ref_measure(self):
+        rd = self.regs.read
+        s0 = rd(R_REF_STAT)
+        gate, n, p = rd(R_REF_GATE) & 0xFFFF, rd(R_REF_NCLK), _s32(rd(R_REF_PHSUM))
+        s1 = rd(R_REF_STAT)
+        if s0 >> 16 != s1 >> 16:
+            return None
+        return {"seq": s1 >> 16, "ok": bool(s1 & 1), "gate": gate or 1, "nclk": n, "phsum": p}
+
+    def ref_state(self):
+        st = dict(self.ref, ref_avail=True, ref_kv=self.ref_kv)
+        st["ref_vc_now"] = (self.regs.read(R_REF_DAC) & 0xFF_FFFF) / 2**24
+        st["ref_vc_volt"] = st["ref_vc_now"] * REF_VDD
+        m = self._ref_measure() or {"ok": False}     # вызывается из state() под self.lock
+        st["ref_present"] = m["ok"]
+        if m["ok"] and m.get("nclk"):
+            nom = REF_DIV * m["gate"]
+            st["ref_ferr_ppb"] = (m["nclk"] - nom) / nom * 1e9   # + — такт быстрее опоры
+        else:
+            st["ref_ferr_ppb"] = None
+        lp = self.ref_loop
+        st.update(lp.status() if lp else {"ref_loop": "nolp" if st["ref_mode"] == "lock" else st["ref_mode"],
+                                          "ref_phase_ns": None, "ref_locked": False})
+        return st
+
     # ---- сохранение / восстановление настроек ----------------------------
     _SNAP_KEYS = (("wave", "ampl", "offset", "duty", "phase", "bandlimit")
                   + tuple(MOD_DEFAULTS) + tuple(SWEEP_DEFAULTS) + tuple(TT_DEFAULTS)
                   + tuple(MT_DEFAULTS) + tuple(INVS_DEFAULTS) + tuple(TRIG_DEFAULTS))
+    _SNAP_REF = tuple(REF_DEFAULTS)
 
     def snapshot(self):
         """Все настройки, которые задаёт пользователь (для restore())."""
@@ -523,6 +621,11 @@ class Awg:
             d["freq"] = st["freq"]
         d.update(enabled=st["enabled"], atten=st["atten"], dac_phase=st["dac_phase"],
                  level_auto=st["level_auto"])
+        if st.get("ref_avail"):
+            d["ref"] = {k: st[k] for k in self._SNAP_REF}
+            if st["ref_mode"] == "lock":           # перезапуск — с последнего Vc
+                d["ref"]["ref_vc"] = st["ref_vc_now"]
+            d["ref"]["ref_kv"] = self.ref_kv
         if "arb_on" in st:
             src = st.get("arb_src")
             d["arb"] = {"on": st["arb_on"], "mode": st["arb_mode"],
@@ -534,6 +637,14 @@ class Awg:
         d = dict(d)
         en, att, ph = d.pop("enabled", False), d.pop("atten", None), d.pop("dac_phase", None)
         arb = d.pop("arb", None)
+        ref = d.pop("ref", None)
+        if ref and self._ref_avail():
+            ref = dict(ref)
+            self.ref_kv = ref.pop("ref_kv", None)
+            try:
+                self.set(**{k: v for k, v in ref.items() if k in REF_DEFAULTS})
+            except (AwgError, TypeError, ValueError) as e:
+                print("опора: не удалось восстановить: %s" % e, flush=True)
         if arb and arb.get("src") and self.version >= 0x0003_0008:
             src = arb["src"]
             try:                     # буфер DDR после перезагрузки пуст — загрузить снова
@@ -1331,6 +1442,11 @@ class Awg:
                           mt_levels=levels, mt_gain=20 * math.log10(sum(amps)))
             if self.version >= 0x0003_0008:
                 st.update(self.arb_state())
+            if self._ref_avail():
+                self._load_ref()
+                st.update(self.ref_state())
+            else:
+                st["ref_avail"] = False
             st.update(swp_running=bool(ss & 1), swp_marker_on=bool(ss & 2),
                       swp_freq=rd(R_SWP_CUR) * self.fs / 2**32,
                       swp_time_min=self.swp_time_min())
@@ -1387,7 +1503,8 @@ class Awg:
         (0…−0.5 дБ, ниже −31.5 — дальше ЦАП); знак амплитуды сохраняется.
         level_auto — только флаг интерфейса (какие органы показывать)."""
         bad = (set(mod) - set(MOD_DEFAULTS) - set(SWEEP_DEFAULTS) - set(TT_DEFAULTS)
-               - set(MT_DEFAULTS) - set(INVS_DEFAULTS) - set(TRIG_DEFAULTS) - {"mt_comb"})
+               - set(MT_DEFAULTS) - set(INVS_DEFAULTS) - set(TRIG_DEFAULTS) - set(REF_DEFAULTS)
+               - {"mt_comb"})
         if bad:
             raise AwgError("неизвестные параметры: %s" % ", ".join(sorted(bad)))
         wr, rd = self.regs.write, self.regs.read
@@ -1395,6 +1512,14 @@ class Awg:
             prev = self.mod["mod"]
             kw = dict(mod)
             comb = kw.pop("mt_comb", None)
+            rf = {k: kw.pop(k) for k in list(kw) if k in REF_DEFAULTS}
+            if rf:
+                if not self._ref_avail():
+                    raise AwgError("опора 10 МГц: нужен битстрим v3.13+")
+                self._load_ref()
+                prev_ref = self.ref["ref_mode"]
+                self.ref = self._check_ref(dict(self.ref, **rf))
+                self._ref_write(self.ref, prev_ref)
             iv = {k: kw.pop(k) for k in list(kw) if k in INVS_DEFAULTS}
             if iv:
                 iv = self._check_invs(dict(self.invs, **iv))

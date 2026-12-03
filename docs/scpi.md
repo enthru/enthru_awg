@@ -38,7 +38,7 @@ def q(cmd):
     f.write(cmd.encode() + b"\n"); f.flush()
     return f.readline().decode().strip()
 
-print(q("*IDN?"))                     # enthru,AWG1,0,3.12
+print(q("*IDN?"))                     # enthru,AWG1,0,3.13
 q("*RST;:FREQ 7.1 MHz;:POW -20;:OUTP ON;*OPC?")
 q("FREQ:STAR 1kHz;STOP 10MHz;:SWE:SPAC LOG;TIME 2;STAT ON;*OPC?")
 print(q("SYST:ERR?"))                 # 0,"No error"
@@ -152,6 +152,20 @@ pyvisa: ресурс `TCPIP::192.168.100.21::5025::SOCKET`,
 | `[SOURce:]ISINc[:STATe]` | `ON`/`OFF` |
 | `[SOURce:]ISINc:FMAX` | верх полосы коррекции, 6.1…55.3 МГц (по умолчанию 49.152 МГц) |
 | `[SOURce:]ISINc:LOSS?` | потеря уровня, дБ (0 — выключен) |
+
+## Опора 10 МГц
+
+Нужен битстрим v3.13+; петля работает в веб-сервисе (подробно — `docs/regmap.md`).
+
+| Команда | Значения |
+|---|---|
+| `[SOURce:]ROSCillator:SOURce` | `OFF` (вывод Vc в Z), `INTernal` (Vc вручную), `EXTernal` (подстройка по опоре) |
+| `[SOURce:]ROSCillator:VC` | Vc для `INT`, 0…3.3 В |
+| `[SOURce:]ROSCillator:BWIDth` | полоса петли, 0.01…0.5 Гц (по умолчанию 0.1) |
+| `[SOURce:]ROSCillator:EXTernal:PRESent?` | опора есть |
+| `[SOURce:]ROSCillator:FERRor?` | ошибка частоты такта относительно опоры, ppb (`9.91E+37` — опоры нет) |
+| `[SOURce:]ROSCillator:LOCKed?` | захвачено |
+| `[SOURce:]ROSCillator:CONDition?` | этап: `OFF MANUAL NOREF CAL FLL PLL LOCKED HOLDOVER NOVC` |
 
 ## Мультитон
 

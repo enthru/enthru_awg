@@ -39,7 +39,7 @@ def q(cmd):
     f.write(cmd.encode() + b"\n"); f.flush()
     return f.readline().decode().strip()
 
-print(q("*IDN?"))                     # enthru,AWG1,0,3.12
+print(q("*IDN?"))                     # enthru,AWG1,0,3.13
 q("*RST;:FREQ 7.1 MHz;:POW -20;:OUTP ON;*OPC?")
 q("FREQ:STAR 1kHz;STOP 10MHz;:SWE:SPAC LOG;TIME 2;STAT ON;*OPC?")
 print(q("SYST:ERR?"))                 # 0,"No error"
@@ -153,6 +153,20 @@ Compensation of the DAC sin(x)/x droop (bitstream v3.11+ required). The level
 | `[SOURce:]ISINc[:STATe]` | `ON`/`OFF` |
 | `[SOURce:]ISINc:FMAX` | top of the corrected band, 6.1…55.3 MHz (default 49.152 MHz) |
 | `[SOURce:]ISINc:LOSS?` | level loss, dB (0 — off) |
+
+## 10 MHz reference
+
+Bitstream v3.13+ required; the loop runs in the web service (details — `docs/regmap.md`).
+
+| Command | Values |
+|---|---|
+| `[SOURce:]ROSCillator:SOURce` | `OFF` (Vc pin high-Z), `INTernal` (manual Vc), `EXTernal` (lock to the reference) |
+| `[SOURce:]ROSCillator:VC` | Vc for `INT`, 0…3.3 V |
+| `[SOURce:]ROSCillator:BWIDth` | loop bandwidth, 0.01…0.5 Hz (default 0.1) |
+| `[SOURce:]ROSCillator:EXTernal:PRESent?` | reference present |
+| `[SOURce:]ROSCillator:FERRor?` | clock frequency error against the reference, ppb (`9.91E+37` — no reference) |
+| `[SOURce:]ROSCillator:LOCKed?` | locked |
+| `[SOURce:]ROSCillator:CONDition?` | stage: `OFF MANUAL NOREF CAL FLL PLL LOCKED HOLDOVER NOVC` |
 
 ## Multitone
 

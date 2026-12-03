@@ -49,6 +49,9 @@ module tb_awg_regs;
     int                 n_restart = 0;
     always @(posedge clk) if (arb_restart) n_restart++;
     logic               arb_iq, arb_rs, coef_we, arb_seq, seq_we;
+    logic               ref_oe;
+    logic [23:0]        ref_dac;
+    logic [15:0]        ref_gate;
     logic [9:0]         seq_waddr;
     logic [31:0]        seq_wdata;
     int                 n_sw = 0;
@@ -100,6 +103,8 @@ module tb_awg_regs;
         .coef_we_o(coef_we), .coef_addr_o(coef_addr), .coef_data_o(coef_data),
         .arb_ready_i(1'b1), .arb_play_i(1'b0), .arb_underrun_i(arb_under),
         .arb_pos_i(28'h123_4567),
+        .ref_oe_o(ref_oe), .ref_dac_o(ref_dac), .ref_gate_o(ref_gate),
+        .ref_ok_i(1'b1), .ref_seq_i(16'h1234), .ref_nclk_i(32'd12_288_000), .ref_phsum_i(-32'sd5),
         .dacph_o(), .dacph_pos_i(9'd0), .dacph_locked_i(1'b1)
     );
 
@@ -232,7 +237,7 @@ module tb_awg_regs;
         check("mod_dev", mod_dev, 32'hF000_0001);
         axi_write(16'h40, 32'h0);
         axi_write(16'h0C, 32'd1);
-        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_000C);
+        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_000D);
 
         // PE4302: после сброса передан 0; запись 0x2D (22.5 дБ), две подряд — передаётся последняя
         wait (!att_busy);
@@ -282,6 +287,24 @@ module tb_awg_regs;
         check("seq0 a", sw_addr[0], 10'h3FE);  check("seq0 d", sw_data[0], 32'h1111_1111);
         check("seq1 a", sw_addr[1], 10'h3FF);  check("seq1 d", sw_data[1], 32'h2222_2222);
         check("seq2 a", sw_addr[2], 10'h000);  check("seq2 d", sw_data[2], 32'h3333_3333);
+        // опора: 0x180..0x198
+        axi_read (16'h180, r);  check("REF_CTRL reset", r, 32'h0);
+        check("REF oe reset", {31'd0, ref_oe}, 32'h0);
+        axi_read (16'h184, r);  check("REF_DAC reset", r, 32'h0080_0000);
+        axi_read (16'h188, r);  check("REF_GATE reset", r, 32'd4000);
+        axi_write(16'h180, 32'hFFFF_FF0B);
+        axi_read (16'h180, r);  check("REF_CTRL", r, 32'h0000_0009);
+        check("REF oe", {31'd0, ref_oe}, 32'h1);
+        axi_write(16'h184, 32'hAB12_3456);
+        check("REF dac out", {8'd0, ref_dac}, 32'h0012_3456);
+        axi_write(16'h188, 32'h0);
+        check("REF gate 0 -> 1", {16'd0, ref_gate}, 32'h1);
+        axi_read (16'h18C, r);  check("REF_STAT", r, 32'h1234_0001);
+        axi_read (16'h190, r);  check("REF_NCLK", r, 32'd12_288_000);
+        axi_read (16'h194, r);  check("REF_PHSUM", r, 32'hFFFF_FFFB);
+        axi_write(16'h198, 32'd2500);
+        axi_read (16'h198, r);  check("REF_BW", r, 32'd2500);
+        axi_read (16'h19C, r);  check("0x19C unmapped", r, 32'hDEAD_BEEF);
         check("ARB iq/rs out", {30'd0, arb_rs, arb_iq}, 32'h3);
         axi_read (16'hE4, r);  check("ARB_STEP reset", r, 32'h8000_0000);
         axi_write(16'hE4, 32'h1234_5678);
@@ -339,7 +362,6 @@ module tb_awg_regs;
         axi_read (16'h100, r);  check("MT0 FTW_LO = 0", r, 32'h0);
         axi_read (16'h108, r);  check("MT0 POFF = 0", r, 32'h0);
         axi_read (16'h09C, r);  check("TT_AMP via bank", r, 32'h7000_2000);
-        axi_read (16'h180, r);  check("0x180 unmapped", r, 32'hDEAD_BEEF);
         axi_read (16'h200, r);  check("0x200 unmapped", r, 32'hDEAD_BEEF);
         axi_write(16'h01C, 32'h0000_0016);  // WAVE 6 + метка 1
         axi_read (16'h01C, r);  check("WAVE tag", r, 32'h16);

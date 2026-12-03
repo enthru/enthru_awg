@@ -5,7 +5,7 @@
 // атомарно записью в APPLY: частота, фаза, форма и амплитуда меняются
 // в одном такте.
 module awg_regs #(
-    parameter logic [31:0] VERSION = 32'h0003_000C,
+    parameter logic [31:0] VERSION = 32'h0003_000D,
     parameter logic [31:0] FS_HZ   = 32'd122_880_000
 ) (
     input  logic        clk,
@@ -121,6 +121,15 @@ module awg_regs #(
     input  logic               arb_done_i,
     input  logic [7:0]         arb_entry_i,
 
+    // опора 10 МГц: ΣΔ-ЦАП на Vc и измеритель (ref_unit), без APPLY
+    output logic               ref_oe_o,      // 1 — вывод Vc (J5.12) включён, 0 — Z
+    output logic [23:0]        ref_dac_o,
+    output logic [15:0]        ref_gate_o,
+    input  logic               ref_ok_i,
+    input  logic [15:0]        ref_seq_i,
+    input  logic [31:0]        ref_nclk_i,
+    input  logic [31:0]        ref_phsum_i,
+
     // фаза такта ЦАП (MMCM)
     output logic [8:0]         dacph_o,
     input  logic [8:0]         dacph_pos_i,
@@ -227,7 +236,9 @@ module awg_regs #(
 
     logic        clip_sticky;
     logic        arb_under_sticky;
-    logic [9:0]  seq_addr;                    // слово таблицы сегментов для SEQ_DATA
+    logic [9:0]  seq_addr;
+    logic [5:0]  ref_tag;                     // REF_CTRL[7:2]: режим для ПО
+    logic [31:0] ref_bw;                      // REF_BW: для ПО (полоса петли, мГц)                    // слово таблицы сегментов для SEQ_DATA
     logic [14:0] caddr;                       // адрес следующей записи коэффициента
     logic [31:0] clk_cnt;
 
@@ -295,6 +306,10 @@ module awg_regs #(
             arb_en_o     <= 1'b0;   arb_mode_o <= 1'b0;
             arb_iq_o     <= 1'b0;   arb_rs_o   <= 1'b0;
             arb_seq_o    <= 1'b0;   seq_addr   <= '0;
+            ref_oe_o     <= 1'b0;   ref_tag    <= '0;
+            ref_dac_o    <= 24'h80_0000;
+            ref_gate_o   <= 16'd4000;
+            ref_bw       <= 32'd100;
             arb_step_o   <= 32'h8000_0000;
             caddr        <= '0;
             arb_base_o   <= 32'h2000_0000;
@@ -322,6 +337,14 @@ module awg_regs #(
                         2'd1: if (wk != 0) sh_mt_ftw[wk][47:32] <= s_wdata[15:0];
                         2'd2: if (wk != 0) sh_mt_poff[wk]       <= s_wdata;
                         2'd3: sh_mt_amp[wk] <= s_wdata[15:0];
+                    endcase
+                end else if (s_awaddr[15:7] == 9'b0_0000_0011) begin   // 0x180..: опора
+                    unique case (s_awaddr[6:0])
+                        7'h00: begin ref_oe_o <= s_wdata[0];  ref_tag <= s_wdata[7:2]; end
+                        7'h04: ref_dac_o  <= s_wdata[23:0];
+                        7'h08: ref_gate_o <= (s_wdata[15:0] != 0) ? s_wdata[15:0] : 16'd1;
+                        7'h18: ref_bw     <= s_wdata;
+                        default: ;
                     endcase
                 end else if (s_awaddr[15:8] == 8'd0)
                 unique case (s_awaddr[7:0])
@@ -473,6 +496,17 @@ module awg_regs #(
                         2'd1: s_rdata <= {16'd0, sh_mt_ftw[rk][47:32]};
                         2'd2: s_rdata <= sh_mt_poff[rk];
                         2'd3: s_rdata <= {{16{sh_mt_amp[rk][15]}}, sh_mt_amp[rk]};
+                    endcase
+                else if (s_araddr[15:7] == 9'b0_0000_0011)
+                    unique case (s_araddr[6:0])
+                        7'h00:   s_rdata <= {24'd0, ref_tag, 1'b0, ref_oe_o};
+                        7'h04:   s_rdata <= {8'd0, ref_dac_o};
+                        7'h08:   s_rdata <= {16'd0, ref_gate_o};
+                        7'h0C:   s_rdata <= {ref_seq_i, 15'd0, ref_ok_i};
+                        7'h10:   s_rdata <= ref_nclk_i;
+                        7'h14:   s_rdata <= ref_phsum_i;
+                        7'h18:   s_rdata <= ref_bw;
+                        default: s_rdata <= 32'hDEAD_BEEF;
                     endcase
                 else if (s_araddr[15:8] != 8'd0)
                     s_rdata <= 32'hDEAD_BEEF;

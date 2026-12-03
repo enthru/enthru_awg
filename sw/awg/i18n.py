@@ -38,6 +38,8 @@ CATALOG = {
     "Arb: шаг %d — повторов %d вне 0…%d": "Arb: step %d — loops %d outside 0…%d",
     "Arb: сегменты секвенсора не загружены": "Arb: sequencer segments are not loaded",
     "нет шагов": "no steps",
+    "опора 10 МГц: нужен битстрим v3.13+": "10 MHz reference: bitstream v3.13+ required",
+    "опора: не удалось восстановить: %s": "reference: could not restore: %s",
     "флаги шага: w, m, s": "step flags: w, m, s",
     "Arb: %s": "Arb: %s",
     "неизвестный свип: %r": "unknown sweep: %r",

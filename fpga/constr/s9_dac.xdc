@@ -97,3 +97,10 @@ set_property IOSTANDARD LVCMOS33 [get_ports {led_n_o[*]}]
 
 set_property CFGBVS VCCO        [current_design]
 set_property CONFIG_VOLTAGE 3.3 [current_design]
+
+# Опора 10 МГц: ΣΔ на Vc генератора (через RC) и вход опоры
+set_property PACKAGE_PIN W15 [get_ports vc_o]       ;# RXD5   J5.12
+set_property PACKAGE_PIN U18 [get_ports ref_in_i]   ;# IO_L12P_T1_MRCC_34  J6.11
+set_property IOSTANDARD LVCMOS33 [get_ports {vc_o ref_in_i}]
+set_property DRIVE 4 [get_ports vc_o]
+set_property PULLTYPE PULLDOWN [get_ports ref_in_i]

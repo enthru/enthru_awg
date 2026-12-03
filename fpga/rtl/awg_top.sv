@@ -47,6 +47,8 @@ module awg_top (
     output logic        lcd_rst_o,     //          J8.5  RESET
     output logic        lcd_bl_o,      //          J8.11 LED (подсветка)
     input  logic        lcd_miso_i,    //          J8.12 SDO
+    output wire         vc_o,          // J5.12: ΣΔ -> RC -> Vc генератора (Z, когда выкл.)
+    input  logic        ref_in_i,      // J6.11: опора 10 МГц, 3.3 В
     output logic [13:0] dac_dat_o,
     output logic        dac_clk_o,
     output logic [3:0]  led_n_o
@@ -164,6 +166,11 @@ module awg_top (
     logic signed [17:0] coef_data;
     logic signed [15:0] arb_xi, arb_xq, arb_yi, arb_yq;
 
+    logic        ref_oe, ref_ok, vc_sd;
+    logic [23:0] ref_dac;
+    logic [15:0] ref_gate, ref_seq;
+    logic [31:0] ref_nclk, ref_phsum;
+
     logic [8:0] dacph, dacph_pos;
     logic       dacph_locked, clk_dac;
 
@@ -203,8 +210,17 @@ module awg_top (
         .arb_ready_i(arb_ready), .arb_play_i(arb_play),
         .arb_underrun_i(arb_under), .arb_pos_i(arb_pos),
         .arb_armed_i(arb_armed), .arb_done_i(arb_done), .arb_entry_i(arb_entry),
+        .ref_oe_o(ref_oe), .ref_dac_o(ref_dac), .ref_gate_o(ref_gate),
+        .ref_ok_i(ref_ok), .ref_seq_i(ref_seq), .ref_nclk_i(ref_nclk), .ref_phsum_i(ref_phsum),
         .dacph_o(dacph), .dacph_pos_i(dacph_pos), .dacph_locked_i(dacph_locked)
     );
+
+    // опора 10 МГц: ΣΔ на Vc (вывод в Z, пока выключен) и измеритель
+    ref_unit u_ref (
+        .clk, .rstn, .dac_i(ref_dac), .gate_i(ref_gate), .ref_i(ref_in_i),
+        .vc_o(vc_sd), .nclk_o(ref_nclk), .phsum_o(ref_phsum), .seq_o(ref_seq), .ref_ok_o(ref_ok)
+    );
+    OBUFT u_vc (.I(vc_sd), .T(!ref_oe), .O(vc_o));
 
     // такт ЦАП со сдвигом фазы (регистр DACPH)
     dac_clk_phase u_ph (

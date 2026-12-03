@@ -21,3 +21,7 @@ set_false_path -to [get_ports {led_n_o[*]}]
 set_false_path -from [get_ports trig_in_i]
 set_false_path -to   [get_ports sync_o]
 set_false_path -to [get_ports {att_clk_o att_le_o att_data_o}]
+
+# Vc (ΣΔ через RC) и опора 10 МГц (синхронизатор в ref_unit) — асинхронные.
+set_false_path -to   [get_ports vc_o]
+set_false_path -from [get_ports ref_in_i]

@@ -16,6 +16,9 @@
   sudo ./awgctl.py att 10.5                аттенюатор PE4302, дБ
   sudo ./awgctl.py set level=-23.7         итоговый уровень: аттенюатор + ЦАП
   sudo ./awgctl.py set invsinc=1 invsinc_fmax=49e6   inv-sinc: ровная АЧХ до 49 МГц
+  sudo ./awgctl.py set ref_mode=off|manual|lock ref_vc=0.5 ref_bw=0.1
+      опора 10 МГц (v3.13+): off — вывод Vc в Z, manual — Vc = ref_vc·3.3 В,
+      lock — подстройка по опоре (петля работает в веб-сервисе)
   sudo ./awgctl.py on | off | reset | trig | burst | stop | clock
       (trig — запуск свипа SWP_TRIG, burst — общий триггер, stop — стоп пачки)
 
@@ -54,6 +57,9 @@ DOC_EN = """Command-line control of the AWG.
   sudo ./awgctl.py att 10.5                PE4302 attenuator, dB
   sudo ./awgctl.py set level=-23.7         total level: attenuator + DAC
   sudo ./awgctl.py set invsinc=1 invsinc_fmax=49e6   inv-sinc: flat response up to 49 MHz
+  sudo ./awgctl.py set ref_mode=off|manual|lock ref_vc=0.5 ref_bw=0.1
+      10 MHz reference (v3.13+): off — Vc pin high-Z, manual — Vc = ref_vc·3.3 V,
+      lock — discipline to the reference (the loop runs in the web service)
   sudo ./awgctl.py on | off | reset | trig | burst | stop | clock
       (trig — sweep start SWP_TRIG, burst — common trigger, stop — stop burst)
 
@@ -105,6 +111,12 @@ def show(st):
         for k in ("tt_center", "tt_spacing", "tt_balance", "tt_phase", "tt_f1", "tt_f2",
                   "tt_imd3", "tt_level1", "tt_level2", "tt_pep"):
             print("%-14s %s" % (k, st[k]))
+    if st.get("ref_avail") and st["ref_mode"] != "off" or st.get("ref_present"):
+        fe = st["ref_ferr_ppb"]
+        print("%-14s %s, Vc %.3f V, ref %s%s, loop %s%s" % (
+            "ref", st["ref_mode"], st["ref_vc_volt"], "present" if st["ref_present"] else "absent",
+            ", ferr %.1f ppb" % fe if fe is not None else "", st["ref_loop"],
+            ", phase %.1f ns" % st["ref_phase_ns"] if st.get("ref_phase_ns") is not None else ""))
     if st.get("invsinc"):
         print("%-14s on, up to %.4g MHz, level %.2f dB" % ("invsinc", st["invsinc_fmax"] / 1e6, st["invsinc_loss"]))
     if st["wave"] == "multitone":
@@ -229,7 +241,7 @@ def arb_cmd(awg, args):
 
 def conv(k, v):
     if k in ("wave", "mod", "mod_shape", "key_src", "sweep", "burst", "trig_src",
-             "trig_edge", "sync_src", "mt_norm"):
+             "trig_edge", "sync_src", "mt_norm", "ref_mode"):
         return v
     if k == "mt_comb":
         p = v.split(",")

@@ -43,7 +43,7 @@ def main():
     def err():
         return q("SYST:ERR?")
 
-    check("*IDN?", q("*IDN?"), "enthru,AWG1,0,3.12")
+    check("*IDN?", q("*IDN?"), "enthru,AWG1,0,3.13")
     q("*RST")
     check("*RST -> output off", q("OUTP?"), "0")
     close("*RST -> 1 MHz", q("FREQ?"), 1e6)
@@ -149,6 +149,15 @@ def main():
     q("MTON:COMB 1MHz,1kHz")
     check("mt comb missing", err()[:4], "-109")
     q("FUNC SIN;:FREQ 7.1MHz")
+
+    # опора 10 МГц
+    check("ROSC:SOUR INT;VC", q("ROSC:SOUR INT;VC 1.2;SOUR?;VC?"), "INT;1.2")
+    check("  ... DAC", aw.regs.read(0x184), int(1.2 / 3.3 * 2**24))
+    check("ROSC:SOUR EXT;BWID", q("ROSC:SOUR EXT;BWID 0.2;SOUR?;BWID?;COND?"), "EXT;0.2;NOLP")
+    check("ROSC:EXT:PRES?/FERR?", q("ROSC:EXT:PRES?;:ROSC:FERR?"), "0;9.91E+37")
+    check("ROSC:BWID 5 -> -222", (q("*CLS;:ROSC:BWID 5"), err()[:4])[1], "-222")
+    check("ROSC:SOUR OFF", q("ROSC:SOUR OFF;SOUR?;:SYST:ERR?"), 'OFF;0,"No error"')
+    check("  ... pin Z", aw.regs.read(0x180) & 1, 0)
 
     # Arb: загрузка файла блоком по TCP, затем ARB:LOAD
     srv = scpi.Server(dev, "127.0.0.1", 0)

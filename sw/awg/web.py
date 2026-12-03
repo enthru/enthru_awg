@@ -50,7 +50,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from awg import (ARB_DIR, INVS_DEFAULTS, MOD_DEFAULTS, MT_DEFAULTS, SWEEP_DEFAULTS, TRIG_DEFAULTS, TT_DEFAULTS,  # noqa: E402
+from awg import (ARB_DIR, INVS_DEFAULTS, MOD_DEFAULTS, MT_DEFAULTS, REF_DEFAULTS, SWEEP_DEFAULTS, TRIG_DEFAULTS, TT_DEFAULTS,  # noqa: E402
                  Awg, AwgError)
 import arbfile  # noqa: E402
 import scpi  # noqa: E402
@@ -59,7 +59,7 @@ from i18n import tr  # noqa: E402
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 SET_KEYS = (("freq", "wave", "ampl", "offset", "duty", "phase", "bandlimit", "level", "level_auto")
             + tuple(MOD_DEFAULTS) + tuple(SWEEP_DEFAULTS) + tuple(TT_DEFAULTS) + tuple(MT_DEFAULTS)
-            + tuple(INVS_DEFAULTS) + tuple(TRIG_DEFAULTS) + ("mt_comb",))
+            + tuple(INVS_DEFAULTS) + tuple(TRIG_DEFAULTS) + tuple(REF_DEFAULTS) + ("mt_comb",))
 
 
 ARB_KEYS = ("fmt", "rate", "start", "count", "gain", "normalize")
@@ -352,6 +352,9 @@ def main():
     if path:
         restore_state(Handler.awg, path)
         threading.Thread(target=save_loop, args=(Handler.awg, path), daemon=True).start()
+    if Handler.awg.version >= 0x0003_000D:       # опора 10 МГц: петля подстройки VCXO
+        import refloop
+        refloop.RefLoop(Handler.awg).start()
     if a.scpi_port:
         try:
             scpi.serve(Handler.awg, a.bind, a.scpi_port, Handler.arb_dir)

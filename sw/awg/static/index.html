@@ -30,6 +30,7 @@ header h1 b { color: var(--accent); }
 .pill { font-size: 12px; color: var(--muted); border: 1px solid var(--line);
         border-radius: 999px; padding: 2px 10px; white-space: nowrap; }
 .pill.bad { color: var(--warn); border-color: var(--warn); }
+.pill.on { color: var(--on); border-color: var(--on); }
 .spacer { flex: 1; }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
@@ -603,6 +604,26 @@ body[data-tab="arb"]     section[data-tab="arb"] { display: block; }
       </div>
     </section>
 
+    <section data-tab="settings" class="card full" id="ref_card">
+      <h2>Опора 10 МГц</h2>
+      <div class="seg" id="ref_modes"></div>
+      <div class="row" id="ref_vc_row" style="grid-template-columns: 86px 1fr 96px">
+        <label for="ref_vc">Vc, В</label>
+        <input id="ref_vc_r" type="range" min="0" max="3.3" step="0.001">
+        <input id="ref_vc" type="number" min="0" max="3.3" step="0.001">
+      </div>
+      <div class="frow" id="ref_bw_row">
+        <label for="ref_bw">Полоса петли, Гц</label>
+        <input id="ref_bw" type="number" min="0.01" max="0.5" step="0.01" class="span2">
+      </div>
+      <div class="kv" id="ref_info"></div>
+      <div class="status"><span class="pill" id="ref_stat">—</span></div>
+      <div class="note">Выкл — вывод J5.12 отключён (Z), Vc генератора не трогаем. Вручную — постоянное
+        напряжение на Vc. По опоре — подстройка такта 122.88 МГц к внешним 10 МГц (меандр 3.3 В на J6.11):
+        замер крутизны Vc, захват по частоте, затем по фазе. Нужен RC-фильтр J5.12 → Vc (2 × 1 кОм / 10 мкФ).
+        Ошибка частоты видна и без подстройки, если опора подключена.</div>
+    </section>
+
     <section data-tab="settings" class="card full">
       <h2>Сервис</h2>
       <h3>Фаза такта ЦАП</h3>
@@ -761,6 +782,18 @@ const EN = {
     "Band-limited square and saw edges (BLEP) — no edge jitter or aliasing",
   "выкл": "off", "для меандра и пилы": "for square and saw", "активно": "active",
   "неактивно: низкая частота или свип/ЧМ": "inactive: low frequency or sweep/FM",
+  "Опора 10 МГц": "10 MHz reference", "Vc, В": "Vc, V", "Полоса петли, Гц": "Loop bandwidth, Hz",
+  "Вручную": "Manual", "По опоре": "Lock to ref",
+  "Выкл — вывод J5.12 отключён (Z), Vc генератора не трогаем. Вручную — постоянное напряжение на Vc. По опоре — подстройка такта 122.88 МГц к внешним 10 МГц (меандр 3.3 В на J6.11): замер крутизны Vc, захват по частоте, затем по фазе. Нужен RC-фильтр J5.12 → Vc (2 × 1 кОм / 10 мкФ). Ошибка частоты видна и без подстройки, если опора подключена.":
+    "Off — pin J5.12 is high-Z, the oscillator Vc is left alone. Manual — a fixed voltage on Vc. Lock to ref — the 122.88 MHz clock is disciplined to an external 10 MHz (3.3 V square on J6.11): Vc slope calibration, frequency acquisition, then phase lock. Needs the RC filter J5.12 → Vc (2 × 1 kΩ / 10 µF). The frequency error is shown even without locking when the reference is connected.",
+  "Опора": "Reference", "есть": "present", "нет": "absent", "Ошибка частоты": "Frequency error",
+  "Vc сейчас": "Vc now", "Крутизна Vc": "Vc slope", "Фаза": "Phase", "не замерена": "not measured",
+  "выкл (Z)": "off (Z)", "вручную": "manual", "нет опоры": "no reference", "удержание (опоры нет)": "holdover (no reference)",
+  "замер крутизны Vc…": "measuring Vc slope…", "захват по частоте…": "frequency acquisition…", "захват по фазе…": "phase acquisition…",
+  "захвачено": "locked", "Vc не действует": "Vc has no effect", "петля не запущена (веб-сервис)": "loop not running (web service)",
+  "Vc у края диапазона — генератор не дотягивается до опоры": "Vc at the end of its range — the oscillator cannot reach the reference",
+  "Vc не влияет на частоту — фильтр к Vc не подключён?": "Vc does not change the frequency — is the filter connected to Vc?",
+  " ppm/В": " ppm/V", " нс": " ns", " ppb": " ppb",
   "Сервис": "Service", "Фаза такта ЦАП": "DAC clock phase", "Шаг": "Step", "Такт PL": "PL clock",
   "Замерить такт": "Measure clock", "замер…": "measuring…", "ошибка": "error",
   "{0} пс · {1}° · текущее {2}": "{0} ps · {1}° · current {2}",
@@ -866,6 +899,12 @@ function buildWaves() {
     b.onclick = () => push(id === "pwm" && st.mod !== "pwm" ? { mod: id, mod_shape: "triangle" } : { mod: id });
     $("mods").appendChild(b);
   }
+  for (const [id, name] of [["off", "Выкл"], ["manual", "Вручную"], ["lock", "По опоре"]]) {
+    const b = document.createElement("button");
+    b.dataset.v = id; b.textContent = t(name);
+    b.onclick = () => push({ ref_mode: id });
+    $("ref_modes").appendChild(b);
+  }
   for (const [id, name] of SWEEPS) {
     const b = document.createElement("button");
     b.dataset.sweep = id; b.textContent = t(name);
@@ -961,6 +1000,7 @@ function render(s) {
                                  (b.dataset.tab === "burst" && s.burst !== "off") ||
                                  (b.dataset.tab === "arb" && s.wave === "arb"));
   $("clip").classList.toggle("on", s.clip);
+  renderRef(s);
   if (s.dac_phase_steps !== undefined) {
     setIfIdle($("dacph"), s.dac_phase); setIfIdle($("dacph_r"), s.dac_phase);
     const ps = s.dac_phase * s.dac_phase_step_ps;
@@ -971,6 +1011,34 @@ function render(s) {
   }
   draw();
 }
+
+function renderRef(s) {
+  $("ref_card").classList.toggle("hidden", !s.ref_avail);
+  if (!s.ref_avail) return;
+  for (const b of $("ref_modes").children) b.classList.toggle("sel", b.dataset.v === s.ref_mode);
+  $("ref_vc_row").classList.toggle("hidden", s.ref_mode !== "manual");
+  $("ref_bw_row").classList.toggle("hidden", s.ref_mode !== "lock");
+  const v = (s.ref_vc * 3.3).toFixed(3);
+  setIfIdle($("ref_vc"), v); setIfIdle($("ref_vc_r"), v);
+  setIfIdle($("ref_bw"), s.ref_bw);
+  const items = [[t("Опора"), s.ref_present ? t("есть") : t("нет")],
+                 [t("Ошибка частоты"), s.ref_ferr_ppb == null ? "—" : s.ref_ferr_ppb.toFixed(1) + t(" ppb")]];
+  if (s.ref_mode !== "off") items.push([t("Vc сейчас"), s.ref_vc_volt.toFixed(3) + " V"]);
+  if (s.ref_mode === "lock") {
+    items.push([t("Фаза"), s.ref_phase_ns == null ? "—" : s.ref_phase_ns.toFixed(1) + t(" нс")]);
+    items.push([t("Крутизна Vc"), s.ref_kv == null ? t("не замерена") : (s.ref_kv * 1e6 / 3.3).toFixed(2) + t(" ppm/В")]);
+  }
+  kv("ref_info", items);
+  const L = { off: "выкл (Z)", manual: "вручную", noref: "нет опоры", holdover: "удержание (опоры нет)",
+              cal: "замер крутизны Vc…", fll: "захват по частоте…", pll: "захват по фазе…", locked: "захвачено",
+              novc: "Vc не действует", nolp: "петля не запущена (веб-сервис)" };
+  $("ref_stat").textContent = t(L[s.ref_loop] || s.ref_loop) + (s.ref_msg ? " · " + t(s.ref_msg) : "");
+  $("ref_stat").classList.toggle("on", s.ref_loop === "locked");
+  $("ref_stat").classList.toggle("bad", ["noref", "holdover", "novc"].includes(s.ref_loop) || !!s.ref_msg);
+}
+$("ref_vc").onchange = () => push({ ref_vc: Math.min(3.3, Math.max(0, +$("ref_vc").value)) / 3.3 });
+$("ref_vc_r").oninput = () => { $("ref_vc").value = $("ref_vc_r").value; push({ ref_vc: +$("ref_vc_r").value / 3.3 }); };
+$("ref_bw").onchange = () => push({ ref_bw: +$("ref_bw").value });
 
 function renderMod(s) {
   for (const b of $("mods").children) {
