@@ -26,5 +26,16 @@ Linux остаётся 512 МБ (0x0…0x1FFF_FFFF). Буфер доступен
     sudo cp devicetree_awg.dtb /mnt/p1/devicetree.dtb && sync
     sudo umount /mnt/p1 && sudo reboot
 
+Другая плата (стоковая 7Z010, 512 МБ или 1 ГБ) — свой DT: взять её
+`devicetree.dtb` с FAT-раздела и добавить буфер скриптом (размер — по ОЗУ:
+1 ГБ → 512 МБ @ 0x2000_0000, 512 МБ → 128 МБ @ 0x1800_0000; драйвер читает
+базу и размер из DT):
+
+    sudo apt install device-tree-compiler
+    sudo mount /dev/mmcblk0p1 /mnt/p1
+    ./mk_awg_dtb.sh /mnt/p1/devicetree.dtb devicetree_awg.dtb   # на этой плате
+    sudo cp /mnt/p1/devicetree.dtb /mnt/p1/devicetree.dtb.orig
+    sudo cp devicetree_awg.dtb /mnt/p1/devicetree.dtb && sync
+
 Откат, если плата не грузится: SD-карту в компьютер, на FAT-разделе
 скопировать `devicetree.dtb.orig` поверх `devicetree.dtb`.

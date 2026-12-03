@@ -1,4 +1,4 @@
-# AWG register map (v3.15)
+# AWG register map (v3.16)
 
 **English** · [Русский](../regmap.md)
 
@@ -58,13 +58,14 @@ shadow value) and moved to the working registers atomically by writing
 | 0xBC | TRG_STAT | R | bit 0 — J6.5 level, bit 1 — burst running, `[31:16]` trigger counter |
 | 0xC0 | ATT | RW | PE4302 attenuator: `[5:0]` code, 0.5 dB/LSB (0…31.5 dB). A write starts the transfer at once (~15 µs); a write during a transfer — the last code is sent. Read: `[31]` transfer in progress. 0 is sent after reset |
 | 0xC4 | LCD | RW | `[2:0]` — stored and read back; not routed to pins for now (J7/J8 went to DAC2, the display will move to SCL/SDA) |
+| 0xC8 | FEATURES | R | what the bitstream contains (v3.16+): `[0]` RESAMP — polyphase Arb resampler (any ARB_STEP, coefficients ARB_CADDR/CDATA), `[1]` CIC — CIC interpolator ×2^k (z010 profile), `[2]` channel 2, `[3]` multitone, `[4]` BLEP, `[5]` inv-sinc, `[6]` sequencer, `[7]` 10 MHz reference; `[31:28]` build profile: 0 — z020, 1 — z010. Absent before v3.16 (0xDEADBEEF) — the set follows from the version |
 | 0xD0 | ARB_CTRL | RW | Arb, immediate (no APPLY): `[0]` enable, `[1]` mode: 0 — loop, 1 — one pass per trigger (source — TRG_CTRL), `[2]` I/Q — word pairs (I, Q), `[3]` resampling (ARB_STEP; 0 — one sample per clock), `[4]` sequencer — play the SEQ table (mode `[1]` ignored), `[5]` split (with `[2]`): I → channel 1 without upconversion, Q → channel 2 (CH2 in ARB mode). Any write restarts reading from ARB_BASE (BASE/LEN are latched at that moment) |
 | 0xD4 | ARB_BASE | RW | buffer byte address in DDR, `[6:0]` = 0 (multiple of 128). 0x2000_0000 after reset |
 | 0xD8 | ARB_LEN | RW | pass length in 16-bit words (I/Q — 2 words per sample), `[5:0]` = 0 (multiple of 64), up to 2^28−64 |
 | 0xDC | ARB_STAT | R/W1C | `[0]` FIFO filled (ready), `[1]` pass active, `[2]` underrun occurred (write 1 to clear), `[3]` waiting for a trigger, `[4]` sequence stopped (STOP), `[15:8]` playing step |
 | 0xE0 | ARB_POS | R | current word index within the pass |
-| 0xE4 | ARB_STEP | RW | waveform sample rate: Fin/fs·2^32 (with ARB_CTRL[3]). 0x8000_0000 after reset |
-| 0xE8 | ARB_CADDR | RW | interpolator coefficient address: `[14:10]` tap 0…31, `[9:0]` entry 0…512 |
+| 0xE4 | ARB_STEP | RW | waveform sample rate: Fin/fs·2^32 (with ARB_CTRL[3]). 0x8000_0000 after reset. With CIC (FEATURES[1]) only 2^(32−k), k = 1…16 (Fin = fs/2^k; the highest set bit is used, below 2^16 — k = 16) |
+| 0xE8 | ARB_CADDR | RW | interpolator coefficient address: `[14:10]` tap 0…31, `[9:0]` entry 0…512 (no effect without FEATURES[0]) |
 | 0xEC | ARB_CDATA | W | Q2.16 coefficient (`[17:0]`), written at ARB_CADDR, then ARB_CADDR + 1 |
 | 0xF0 | INVS_CADDR | RW | inv-sinc: coefficient number 0…8 for INVS_CDATA (immediate) |
 | 0xF4 | INVS_CDATA | RW* | Q2.16 coefficient (`[17:0]`, 65536 = 1.0) at INVS_CADDR, then INVS_CADDR + 1; read — at INVS_CADDR. c[k] (k < 8) — taps ±(8−k), c[8] — center. After reset δ (c[8] = 1.0) — no correction |
@@ -185,6 +186,14 @@ fetches the next sample from the buffer. The coefficients (prototype — Kaiser
 suppressed by ~95 dB. Fin — from fractions of a Hz to fs. In mode 1, while
 waiting for a trigger, the accumulator is held and the first sample is taken
 on the trigger clock.
+
+z010 profile (FEATURES[1], arb_cic): instead of the polyphase interpolator — a
+5th-order CIC ×R, R = 2^k (combs at the input rate, zero stuffing, 5
+integrators at fs modulo 2^80; the R^4 gain is removed by a shift, no
+multipliers). Input — samples at fs/2^k, ARB_STEP = 2^(32−k); the state is
+cleared when k changes and while waiting for a trigger. Resampling the file to
+fs/2^k and compensating the CIC droop is done in software
+(`sw/awg/cicresamp.py`).
 
 I/Q (ARB_CTRL[2]): y = I·cos(φ) − Q·sin(φ) >> 15 with saturation, φ — the
 DDS carrier phase (FTW, POFF, FM/PM, sweep), cos — the second sine (the

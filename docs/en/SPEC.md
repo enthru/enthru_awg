@@ -38,8 +38,8 @@ waveform to the carrier) was done as part of Arb.
 
 | Block | State |
 |---|---|
-| SoC | XC7Z020-CLG400 (pin-compatible with the 7Z010-CLG400 the board was designed for). Speed grade — **to be confirmed** (-1 / -2). |
-| PS | 2× Cortex-A9, 1 GB DDR3 (configured by the image's FSBL) |
+| SoC | XC7Z020-CLG400 (pin-compatible with the 7Z010-CLG400 the board was designed for). Speed grade — **to be confirmed** (-1 / -2). A stock XC7Z010 — the z010 build profile (§9) |
+| PS | 2× Cortex-A9, 1 GB DDR3 (configured by the image's FSBL); stock boards have 512 MB or 1 GB |
 | Ethernet | PS GEM0 via an RGMII PHY on MIO |
 | Boot | SD card (BOOT.bin, uImage, devicetree.dtb on FAT), NAND is not touched |
 | PL pins | hash board connectors J1..J9, bank 34, VCCO 3.3 V, wired straight to the balls. DAC bus — J1..J4. Details: `docs/en/pinout.md`, `fpga/constr/s9_dac.xdc` |
@@ -388,6 +388,8 @@ Next: calibration in volts (Vpp / dBm into 50 Ω), profiles, authentication
 ---
 
 ## 9. PL resource estimate
+
+Measured v3.16: z020 (everything, two channels; polyphase Arb interpolator — 126 DSP) — 11.3k LUT (21 %), 47 BRAM36 (34 %), 200 DSP (91 %). z010 on an XC7Z010 (CIC ×2^k instead of the interpolator, 0 DSP) — 11.3k LUT (64 %), 31 BRAM36 (52 %), 74 DSP (93 %), WNS +0.105 ns. The z010 profile (`build_awg.tcl -tclargs z010`) is for stock boards: everything except the polyphase Arb interpolator. Any new PL feature must be checked against z010 (6 DSP, ~6k LUT left) and put behind a parameter + FEATURES bit if it does not fit.
 
 | Block | LUT | BRAM36 | DSP |
 |---|---|---|---|

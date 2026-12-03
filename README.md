@@ -57,10 +57,11 @@ Source comments are in Russian.
 The board runs Ubuntu 20.04 (armhf) from an SD card, kernel 6.6 xilinx, `fpgautil`.
 
 1. Bitstream: build it (see below) or use a prebuilt `awg.bit.bin`.
-2. Copy `sw/awg/*` and `awg.bit.bin` to `/opt/enthru_awg/`.
+2. Copy `sw/awg/*` and `awg.bit.bin` (for a 7Z010 — `awg_z010.bit.bin`) to `/opt/enthru_awg/`.
 3. For Arb — numpy and the memory reservation:
    `sudo apt install python3-numpy` and the boot device tree from `sw/boot`
-   (install and rollback steps are in `sw/boot/README.md`).
+   (install and rollback steps are in `sw/boot/README.md`; for a 512 MB board —
+   `sw/boot/mk_awg_dtb.sh`). On a 7Z010 also `python3-scipy` (Arb resampling).
 4. Run it by hand: `sudo /opt/enthru_awg/start.sh` — or install autostart:
    `sudo cp sw/awg/enthru-awg.service /etc/systemd/system/ &&
    sudo systemctl enable --now enthru-awg`.
@@ -91,6 +92,13 @@ Without a board: `python3 sw/awg/web.py --sim` runs the UI on a register model.
   `mkdir -p build && cd build && vivado -mode batch -source ../fpga/scripts/build_awg.tcl`
   → `build/awg/awg.bit.bin`. Every bitstream must contain a PS7 instance,
   otherwise the PS hangs when the PL is loaded.
+- Profile for stock boards with an **XC7Z010** (80 DSP): `… build_awg.tcl -tclargs z010`
+  → `build/awg_z010/awg_z010.bit.bin`. Everything is the same except the
+  polyphase Arb interpolator (126 DSP): it is replaced by a CIC ×2^k in the PL
+  plus software resampling of the recording (`docs/en/arb.md`). The FEATURES
+  register tells the software what the bitstream contains.
+  `-tclargs z010 xc7z020clg400-1` builds the same set for testing on a 7Z020.
+  `start.sh` picks `awg.bit.bin` / `awg_z010.bit.bin` by the chip.
 - Testbenches: `fpga/sim/run_sim.sh` (from the repo root, in a Vivado shell) —
   9 tests, including spectral checks of modulation, BLEP and the interpolator.
 - File readers: `python3 sw/awg/test_arbfile.py`; SCPI: `python3 sw/awg/test_scpi.py`.

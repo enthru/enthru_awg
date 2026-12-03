@@ -107,7 +107,7 @@ class Handler(BaseHTTPRequestHandler):
                 g *= 0.95 / pk
         info = w.info()
         info.update(name=os.path.basename(path), start=start, count=n, gain_eff=g,
-                    fits=n * (2 if w.iq else 1) * 2 <= self.awg_buf_bytes())
+                    fits=self.awg.arb_fits(n, w.iq, w.rate))
         out = {"info": info, "preview": arbfile.preview(w, start, n, g)}
         with self._pv_lock:
             if len(self._pv_cache) > 16:
@@ -142,11 +142,6 @@ class Handler(BaseHTTPRequestHandler):
             a.arb_start("seq")
             a.set(wave="arb")
         return a.state()
-
-    @staticmethod
-    def awg_buf_bytes():
-        from awg import ARB_BUF_SIZE
-        return ARB_BUF_SIZE
 
     def _arb_files(self):
         out = []
@@ -356,7 +351,7 @@ def main():
     if path:
         restore_state(Handler.awg, path)
         threading.Thread(target=save_loop, args=(Handler.awg, path), daemon=True).start()
-    if Handler.awg.version >= 0x0003_000D:       # опора 10 МГц: петля подстройки VCXO
+    if Handler.awg._ref_avail():                  # опора 10 МГц: петля подстройки VCXO
         import refloop
         refloop.RefLoop(Handler.awg).start()
     if a.scpi_port:

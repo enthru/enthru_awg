@@ -15,6 +15,19 @@ HP0 and feeds the DAC. Registers and the signal chain — `docs/en/regmap.md`.
 - **Any sample rate** up to 122.88 Msps: a polyphase interpolator in the PL
   (32 taps × 512 phases), passband 0.4·Fin, images −95 dB (−90…−93 dBc at the
   output in simulation). Exactly 122.88 Msps plays without resampling.
+- **z010 profile** (stock board with an XC7Z010 — the polyphase interpolator
+  does not fit): the PL has a multiplier-free CIC ×2^k, and the recording is
+  resampled in software (scipy) at load time to fs/2^k with a ×4 rate margin
+  and CIC droop compensation. Same passband 0.4·Fin, images and other spurs
+  at −90 dBc and below (`sw/awg/test_cicresamp.py`). In the buffer the
+  recording takes 4–8 times more than in the file (for Fin > 15.36 Msps it is
+  resampled straight to 122.88 Msps). The rate is an exact fraction of fs if
+  the numerator is ≤ 4096, otherwise the nearest one (error < 10⁻⁶). A short
+  periodic recording with a fractional number of output samples per period is
+  repeated up to an integer one (no seam). The Arb tab shows the PL rate and k.
+  Resampling on the board takes ~1.3 µs per output sample (a 55 s I/Q recording
+  at 125 kHz → 960 kHz, ~67 s); restoring the source after a restart runs in
+  the background.
 - **Modes**: loop; one pass per trigger (source — Burst tab); sequencer (see
   below). Sync J6.15: pass start / pass active / step with marker.
 - The waveform source is remembered (`/var/lib/enthru_awg/arb_src.json`): after

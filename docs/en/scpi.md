@@ -275,6 +275,7 @@ q("ARB:SRAT 1e6;SEQ:LOAD;:ARB:MODE SEQ;RUN;:FUNC ARB;:OUTP:SYNC:SOUR AMAR;*OPC?"
 | `SYSTem:ERRor[:NEXT]?` | `<code>,"<text>"`, `0,"No error"` when empty |
 | `SYSTem:ERRor:COUNt?` | number of errors in the queue |
 | `SYSTem:VERSion?` | `1999.0` |
+| `SYSTem:FEATures?` | bitstream profile and what it contains: `"z010,cic,ch2,multitone,blep,invsinc,seq,ref"` (z020 — `resamp` instead of `cic`) |
 | `STATus:PRESet` | does nothing (for compatibility) |
 
 Codes: −102 syntax, −104 data type, −108/−109 extra/missing parameter,

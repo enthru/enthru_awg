@@ -55,10 +55,11 @@ PL: регистры → свип → DDS/формы/модуляции → Arb 
 Плата: Ubuntu 20.04 (armhf) с SD-карты, ядро 6.6 xilinx, `fpgautil`.
 
 1. Битстрим: собрать (см. ниже) или взять готовый `awg.bit.bin`.
-2. Скопировать `sw/awg/*` и `awg.bit.bin` в `/opt/enthru_awg/`.
+2. Скопировать `sw/awg/*` и `awg.bit.bin` (для 7Z010 — `awg_z010.bit.bin`) в `/opt/enthru_awg/`.
 3. Для Arb — numpy и резерв памяти:
    `sudo apt install python3-numpy` и загрузочный DT из `sw/boot`
-   (инструкция и откат — в `sw/boot/README.md`).
+   (инструкция и откат — в `sw/boot/README.md`; для платы с 512 МБ —
+   `sw/boot/mk_awg_dtb.sh`). На 7Z010 ещё `python3-scipy` (пересчёт Arb).
 4. Запуск вручную: `sudo /opt/enthru_awg/start.sh` — или автозапуск:
    `sudo cp sw/awg/enthru-awg.service /etc/systemd/system/ &&
    sudo systemctl enable --now enthru-awg`.
@@ -89,6 +90,12 @@ a.arb_start("loop"); a.set(wave="arb", freq=10e6, ampl=0.5); a.enable(True)
   `mkdir -p build && cd build && vivado -mode batch -source ../fpga/scripts/build_awg.tcl`
   → `build/awg/awg.bit.bin`. В каждом битстриме обязателен PS7, иначе PS виснет
   при загрузке PL.
+- Профиль для стоковых плат с **XC7Z010** (80 DSP): `… build_awg.tcl -tclargs z010`
+  → `build/awg_z010/awg_z010.bit.bin`. Всё то же, кроме полифазного
+  интерполятора Arb (126 DSP): вместо него CIC ×2^k в PL и пересчёт записи
+  программой (`docs/arb.md`). Регистр FEATURES говорит программе, что есть в
+  битстриме. `-tclargs z010 xc7z020clg400-1` — тот же набор для проверки на 7Z020.
+  `start.sh` сам выбирает `awg.bit.bin` / `awg_z010.bit.bin` по кристаллу.
 - Тестбенчи: `fpga/sim/run_sim.sh` (из корня, в окружении Vivado) — 9 тестов,
   включая спектральные проверки модуляций, BLEP и интерполятора.
 - Чтение форматов: `python3 sw/awg/test_arbfile.py`; SCPI: `python3 sw/awg/test_scpi.py`.

@@ -5,7 +5,8 @@
 // атомарно записью в APPLY: частота, фаза, форма и амплитуда меняются
 // в одном такте.
 module awg_regs #(
-    parameter logic [31:0] VERSION = 32'h0003_000F,
+    parameter logic [31:0] VERSION  = 32'h0003_0010,
+    parameter logic [31:0] FEATURES = 32'h0000_00FD,   // см. awg_top, docs/regmap.md
     parameter logic [31:0] FS_HZ   = 32'd122_880_000
 ) (
     input  logic        clk,
@@ -226,6 +227,7 @@ module awg_regs #(
     localparam logic [7:0] A_TRG_STAT   = 8'hBC;
     localparam logic [7:0] A_ATT        = 8'hC0;
     localparam logic [7:0] A_LCD        = 8'hC4;
+    localparam logic [7:0] A_FEATURES   = 8'hC8;
     localparam logic [7:0] A_ARB_CTRL   = 8'hD0;
     localparam logic [7:0] A_ARB_BASE   = 8'hD4;
     localparam logic [7:0] A_ARB_LEN    = 8'hD8;
@@ -739,6 +741,7 @@ module awg_regs #(
                     A_TRG_STAT:   s_rdata <= {trg_count_i, 14'd0, bst_run_i, trg_ext_i};
                     A_ATT:        s_rdata <= {att_busy_i, 25'd0, att_code_o};
                     A_LCD:        s_rdata <= {29'd0, lcd_ctl_o};
+                    A_FEATURES:   s_rdata <= FEATURES;
                     A_ARB_CTRL:   s_rdata <= {26'd0, arb_dual_o, arb_seq_o, arb_rs_o, arb_iq_o, arb_mode_o, arb_en_o};
                     A_ARB_BASE:   s_rdata <= arb_base_o;
                     A_ARB_LEN:    s_rdata <= {4'd0, arb_len_o};

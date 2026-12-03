@@ -116,15 +116,15 @@ def die(msg):
 
 def show(st):
     for k in ("enabled", "wave", "freq", "ampl", "offset", "duty", "phase", "atten", "level", "clip",
-              "fs", "version"):
-        print("%-8s %s" % (k, st[k]))
+              "fs", "version", "profile"):
+        print("%-8s %s" % (k, st.get(k)))
     keys = {"am": ("am_depth", "am_dsbsc"), "fm": ("fm_dev",), "pm": ("pm_dev",),
             "fsk": ("fsk_freq", "key_src"), "psk": ("psk_phase", "key_src"),
             "pwm": ("pwm_min", "pwm_max")}.get(st["mod"])
     if keys:
         shape = () if st["mod"] in ("fsk", "psk") else ("mod_shape",)
         for k in ("mod",) + shape + ("mod_freq",) + keys:
-            print("%-8s %s" % (k, st[k]))
+            print("%-8s %s" % (k, st.get(k)))
     else:
         print("%-8s off" % "mod")
     if st["wave"] == "twotone":
@@ -174,6 +174,9 @@ def show_arb(st):
     print("%-14s %s" % ("arb_mode", st["arb_mode"]))
     print("%-14s %s" % ("arb_iq", st["arb_iq"]))
     print("%-14s %.6g Hz" % ("arb_rate", st["arb_rate"]))
+    if st.get("arb_cic"):
+        c = st["arb_cic"]
+        print("%-14s %.6g Hz%s" % ("arb_hw_rate", st["arb_hw_rate"], " (CIC x%d)" % (1 << c["k"]) if c["k"] else ""))
     print("%-14s %d (%.6g s)" % ("arb_len", st["arb_len"], st["arb_duration"]))
     print("%-14s ready=%s playing=%s underrun=%s" % ("arb_status", st["arb_ready"],
                                                      st["arb_playing"], st["arb_underrun"]))

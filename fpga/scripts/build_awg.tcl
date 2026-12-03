@@ -1,12 +1,29 @@
 # Сборка основного битстрима AWG (M2+).
 #
-#   cd build && vivado -mode batch -source ../fpga/scripts/build_awg.tcl
+#   cd build && vivado -mode batch -source ../fpga/scripts/build_awg.tcl [-tclargs <профиль> [<кристалл>]]
 #
-# Результат: build/awg/awg.bit, build/awg/awg.bit.bin
+# Профили:
+#   z020 (по умолчанию) — XC7Z020, всё: build/awg/awg.bit.bin
+#   z010 — XC7Z010 (стоковые платы S9, 80 DSP): Arb без полифазного
+#          ресемплера (CIC ×2^k): build/awg_z010/awg_z010.bit.bin
+# Второй аргумент — другой кристалл для того же набора функций, например
+# `z010 xc7z020clg400-1` — набор z010 для проверки на плате с 7Z020
+# (build/awg_z010_xc7z020/awg_z010.bit.bin).
 
-set part   xc7z020clg400-1
+set profile [expr {$argc > 0 ? [lindex $argv 0] : "z020"}]
+switch -- $profile {
+    z020    { set part xc7z020clg400-1; set generics {HAS_RESAMP=1 PROFILE=0}; set name awg }
+    z010    { set part xc7z010clg400-1; set generics {HAS_RESAMP=0 PROFILE=1}; set name awg_z010 }
+    default { puts "ERROR: unknown profile $profile (z020|z010)"; exit 1 }
+}
 set root   [file normalize [file dirname [info script]]/../..]
-set outdir $root/build/awg
+set outdir $root/build/[expr {$profile eq "z020" ? "awg" : "awg_$profile"}]
+if {$argc > 1} {
+    set part [lindex $argv 1]
+    regexp {^xc7z0[0-9]+} $part tag
+    set outdir ${outdir}_$tag
+}
+puts "profile $profile, part $part, generics $generics -> $outdir/$name.bit.bin"
 file mkdir $outdir
 
 create_project -force awg $outdir/prj -part $part
@@ -20,6 +37,7 @@ add_files -norecurse [glob $root/fpga/rtl/*.sv] [glob $root/fpga/rtl/*.mem]
 add_files -fileset constrs_1 -norecurse \
     $root/fpga/constr/s9_dac.xdc $root/fpga/constr/timing.xdc
 set_property top awg_top [current_fileset]
+set_property generic $generics [current_fileset]
 
 launch_runs impl_1 -to_step write_bitstream -jobs 8
 wait_on_run impl_1
@@ -34,10 +52,10 @@ set wns [get_property SLACK [get_timing_paths -delay_type max]]
 set whs [get_property SLACK [get_timing_paths -delay_type min]]
 puts "WNS=$wns WHS=$whs"
 
-file copy -force [glob $outdir/prj/awg.runs/impl_1/*.bit] $outdir/awg.bit
-set fh [open $outdir/awg.bif w]
-puts $fh "all: { $outdir/awg.bit }"
+file copy -force [glob $outdir/prj/awg.runs/impl_1/*.bit] $outdir/$name.bit
+set fh [open $outdir/$name.bif w]
+puts $fh "all: { $outdir/$name.bit }"
 close $fh
-exec bootgen -image $outdir/awg.bif -arch zynq -process_bitstream bin -w on
+exec bootgen -image $outdir/$name.bif -arch zynq -process_bitstream bin -w on
 
 if {$wns < 0 || $whs < 0} { puts "ERROR: timing not met"; exit 1 }

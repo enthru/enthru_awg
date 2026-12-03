@@ -3,7 +3,19 @@
 #   sudo /opt/enthru_awg/start.sh [--port 8080]
 set -e
 dir=$(cd "$(dirname "$0")" && pwd)
-bit=${AWG_BIT:-$dir/awg.bit.bin}
+# битстрим по кристаллу: PSS_IDCODE (SLCR 0xF8000530), [16:12] — 0x02 7Z010, 0x07 7Z020
+dev=$(python3 -c '
+import mmap, os, struct
+fd = os.open("/dev/mem", os.O_RDONLY | os.O_SYNC)
+m = mmap.mmap(fd, 4096, mmap.MAP_SHARED, mmap.PROT_READ, offset=0xF8000000)
+print({2: "z010", 7: "z020"}.get(struct.unpack_from("<I", m, 0x530)[0] >> 12 & 0x1F, "?"))
+' 2>/dev/null || echo "?")
+case $dev in
+    z010) def=$dir/awg_z010.bit.bin ;;
+    *)    def=$dir/awg.bit.bin ;;
+esac
+bit=${AWG_BIT:-$def}
+echo "кристалл: $dev, битстрим: $bit"
 
 pkill -f "$dir/web.py" 2>/dev/null || true
 fpgautil -b "$bit"

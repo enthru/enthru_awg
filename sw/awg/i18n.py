@@ -21,6 +21,7 @@ CATALOG = {
     "Arb: пересчёт частоты и I/Q — нужен битстрим v3.9+": "Arb: resampling and I/Q require bitstream v3.9+",
     "Arb: частота отсчётов %g Гц вне 0…%g": "Arb: sample rate %g Hz is outside 0…%g",
     "Arb: частота отсчётов %g Гц слишком мала": "Arb: sample rate %g Hz is too low",
+    "Arb: частота %g Гц — в этом битстриме только fs/2^k": "Arb: rate %g Hz — this bitstream supports only fs/2^k",
     "Arb: пустая форма": "Arb: empty waveform",
     "Arb: %d отсчётов не помещается в буфер (%d)": "Arb: %d samples do not fit in the buffer (%d)",
     "Arb: частота отсчётов не задана в файле — укажите rate": "Arb: the file has no sample rate — set rate",

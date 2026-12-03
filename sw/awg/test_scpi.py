@@ -43,7 +43,8 @@ def main():
     def err():
         return q("SYST:ERR?")
 
-    check("*IDN?", q("*IDN?"), "enthru,AWG1,0,3.15")
+    check("*IDN?", q("*IDN?"), "enthru,AWG1,0,3.16")
+    check("SYST:FEAT?", q("SYST:FEAT?"), '"z020,resamp,ch2,multitone,blep,invsinc,seq,ref"')
     q("*RST")
     check("*RST -> output off", q("OUTP?"), "0")
     close("*RST -> 1 MHz", q("FREQ?"), 1e6)

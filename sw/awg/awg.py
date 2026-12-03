@@ -60,9 +60,40 @@ R_SEQ_ADDR, R_SEQ_DATA = 0xF8, 0xFC
 SEQ_N = 256
 SEQ_WAIT, SEQ_MARK, SEQ_STOP = 0x100, 0x200, 0x400
 SEQ_LOOPS_MAX = 2**32 - 1
+# буфер Arb: узел reserved-memory awg_buf в DT (sw/boot); если узла нет — 512 МБ
+# с 0x2000_0000 (плата 1 ГБ, как было до профиля z010)
 ARB_BUF_BASE = 0x2000_0000
 ARB_BUF_SIZE = 0x2000_0000      # 512 МБ = 256M отсчётов
+ARB_BUF_DT = "/proc/device-tree/reserved-memory"
 ARB_ALIGN = 64
+
+# FEATURES (0xC8, v3.16+): что есть в битстриме (профиль сборки)
+R_FEATURES = 0xC8
+FEAT_RESAMP, FEAT_CIC, FEAT_CH2, FEAT_MT = 1, 2, 4, 8
+FEAT_BLEP, FEAT_INVSINC, FEAT_SEQ, FEAT_REF = 16, 32, 64, 128
+FEAT_NAMES = {FEAT_RESAMP: "resamp", FEAT_CIC: "cic", FEAT_CH2: "ch2", FEAT_MT: "multitone",
+              FEAT_BLEP: "blep", FEAT_INVSINC: "invsinc", FEAT_SEQ: "seq", FEAT_REF: "ref"}
+PROFILES = {0: "z020", 1: "z010"}
+# до v3.16 регистра нет: набор — по версии
+_FEAT_SINCE = [(FEAT_BLEP, 0x0003_0006), (FEAT_RESAMP, 0x0003_0009), (FEAT_MT, 0x0003_000A),
+               (FEAT_INVSINC, 0x0003_000B), (FEAT_SEQ, 0x0003_000C), (FEAT_REF, 0x0003_000D),
+               (FEAT_CH2, 0x0003_000F)]
+
+
+def arb_buf_region():
+    """(база, размер) буфера Arb из DT, иначе по умолчанию."""
+    import glob
+    for p in sorted(glob.glob(os.path.join(ARB_BUF_DT, "awg_buf@*", "reg"))):
+        try:
+            with open(p, "rb") as f:
+                d = f.read()
+        except OSError:
+            continue
+        if len(d) == 8:
+            return struct.unpack(">II", d)
+        if len(d) == 16:                             # #address-cells = 2
+            return struct.unpack(">QQ", d)
+    return ARB_BUF_BASE, ARB_BUF_SIZE
 ARB_MODES = ["loop", "single", "seq"]  # по кругу / проход на триггер / секвенсор
 ARB_DIR = "/var/lib/enthru_awg/arb"             # файлы форм (веб-загрузка)
 ARB_SRC_FILE = "/var/lib/enthru_awg/arb_src.json"  # источник формы в буфере
@@ -202,7 +233,9 @@ class _SimRegs:
     """Модель регистров для отладки без платы (поведение как у awg_regs)."""
 
     def __init__(self):
-        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_000F, R_SEQ_ADDR: 0,
+        z010 = os.environ.get("AWG_SIM_PROFILE") == "z010"    # отладка гейтинга без платы
+        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_0010, R_SEQ_ADDR: 0,
+                  R_FEATURES: 0x1000_00FE if z010 else 0x0000_00FD,
                   R_ARB_STEP: 0x8000_0000, R_ARB_CADDR: 0, R_ARB_CTRL: 0, R_ARB_BASE: ARB_BUF_BASE, R_ARB_LEN: 64, R_ARB_STAT: 0, R_ARB_POS: 0, R_ATT: 0, R_BST_NCYC: 1, R_TRG_PERIOD: 122880,
                   R_BST_CTRL: 0, R_TRG_CTRL: 0, R_TRG_DELAY: 0, R_SYNC_CTRL: 0, R_TRG_STAT: 0,
                   R_TT_FTW: 0, R_TT_FTW + 4: 0, R_TT_POFF: 0, R_TT_AMP: 0x4000_4000, R_MOD_FTW_HI: 0, R_CTRL: 0,
@@ -358,7 +391,12 @@ def _to_i16(a, iq, chunk=1 << 22):
     out = np.empty(a.size * (2 if iq else 1), "<i2")
     for i in range(0, a.size, chunk):
         c = a[i:i + chunk]
-        if iq:
+        if iq and c.dtype == np.complex64:
+            f = c.view(np.float32) * np.float32(32767)    # I, Q уже чередуются
+            np.rint(f, out=f)
+            np.clip(f, -32768, 32767, out=f)
+            out[2 * i: 2 * (i + c.size)] = f
+        elif iq:
             for j, part in enumerate((c.real, c.imag)):
                 out[2 * i + j: 2 * (i + c.size): 2] = np.clip(np.round(part * 32767), -32768, 32767)
         elif c.dtype.kind == "f":
@@ -390,8 +428,9 @@ class _ArbBuf:
     """Буфер Arb в DDR через /dev/mem (O_SYNC — некэшируемо: PL видит запись
     сразу). Отображается при первом обращении. sim — массив в памяти."""
 
-    def __init__(self, sim=False, dev="/dev/mem"):
+    def __init__(self, sim=False, dev="/dev/mem", base=ARB_BUF_BASE, size=ARB_BUF_SIZE):
         self.sim, self.dev, self.m = sim, dev, None
+        self.base, self.size = base, size
 
     def _map(self):
         import numpy as np
@@ -401,8 +440,8 @@ class _ArbBuf:
             else:
                 fd = os.open(self.dev, os.O_RDWR | os.O_SYNC)
                 try:
-                    self.m = mmap.mmap(fd, ARB_BUF_SIZE, mmap.MAP_SHARED,
-                                       mmap.PROT_READ | mmap.PROT_WRITE, offset=ARB_BUF_BASE)
+                    self.m = mmap.mmap(fd, self.size, mmap.MAP_SHARED,
+                                       mmap.PROT_READ | mmap.PROT_WRITE, offset=self.base)
                 finally:
                     os.close(fd)
         return np
@@ -474,6 +513,11 @@ class Awg:
             raise AwgError("ID = 0x%08x, ожидался 0x%08x: битстрим AWG не загружен?"
                            % (ident, ID_AWG1))
         self.version = self.regs.read(R_VERSION)
+        if self.version >= 0x0003_0010:
+            self.features = self.regs.read(R_FEATURES)
+        else:
+            self.features = sum(b for b, v in _FEAT_SINCE if self.version >= v)
+        self.profile = PROFILES.get(self.features >> 28, "?")
         self.fs = self.regs.read(R_FS)
         self.fmax = FREQ_MAX_REL * self.fs
         self.bandlimit = True   # желание пользователя; в железе — только если f достаточна
@@ -497,9 +541,12 @@ class Awg:
         self._load_mt()
         self.trg = dict(TRIG_DEFAULTS)
         self._load_trig()
-        self.arbbuf = _ArbBuf(sim, dev)
+        self.arb_base, self.arb_size = (ARB_BUF_BASE, ARB_BUF_SIZE) if sim else arb_buf_region()
+        self.arbbuf = _ArbBuf(sim, dev, self.arb_base, self.arb_size)
         self.arb_src_len = 0     # длина загруженной формы до выравнивания (отсчётов)
         self._arb_coef = False   # коэффициенты интерполятора загружены в PL
+        self.arb_cic = None      # z010: план программного пересчёта (cicresamp.plan + src_rate)
+        self._arb_restoring = None   # снимок Arb, пока restore() грузит буфер в фоне
         self.arb_lock = threading.Lock()   # одна загрузка буфера за раз
         self.arb_src_file = None if sim else ARB_SRC_FILE
         self._arb_src_sim = None
@@ -588,7 +635,7 @@ class Awg:
                 raise AwgError("%s: неизвестное значение %r" % (k, t[k]))
         if t["sync_src"].startswith("ch2_") and not self._ch2_avail():
             raise AwgError("второй канал: нужен битстрим v3.15+")
-        if t["sync_src"] == "arb_mark" and self.version < 0x0003_000C:
+        if t["sync_src"] == "arb_mark" and not self.features & FEAT_SEQ:
             raise AwgError("Arb: секвенсор — нужен битстрим v3.12+")
         t["bst_cycles"] = int(_clamp(int(t["bst_cycles"]), 1, _TICKS_MAX))
         t["trig_period"] = _clamp(float(t["trig_period"]), 2 / self.fs, _TICKS_MAX / self.fs)
@@ -611,7 +658,7 @@ class Awg:
 
     # ---- опора 10 МГц (v3.13+) -------------------------------------------------
     def _ref_avail(self):
-        return self.version >= 0x0003_000D
+        return bool(self.features & FEAT_REF)
 
     def _load_ref(self):
         if not self._ref_avail():
@@ -695,11 +742,34 @@ class Awg:
             d["ref"]["ref_kv"] = self.ref_kv
         if st.get("ch2_avail"):
             d["ch2"] = {k: st[k] for k in self.CH2_KEYS}
-        if "arb_on" in st:
+        if self._arb_restoring:                # буфер ещё грузится — сохранять как было
+            d["arb"] = self._arb_restoring
+        elif "arb_on" in st:
             src = st.get("arb_src")
             d["arb"] = {"on": st["arb_on"], "mode": st["arb_mode"],
                         "src": {k: v for k, v in src.items() if k != "info"} if src else None}
         return d
+
+    def _arb_restore(self, arb):
+        src = arb["src"]
+        try:
+            if "seq" in src:
+                q = src["seq"]
+                self.arb_seq_load(q["segs"], q.get("rate"), q.get("normalize", True),
+                                  q.get("gain", 1.0), q.get("periodic", False))
+                if src.get("steps"):
+                    self.arb_seq_set(src["steps"])
+            else:
+                self.arb_load_file(**{k: src.get(k) for k in
+                                      ("path", "fmt", "rate", "normalize", "gain",
+                                       "start", "count", "periodic") if k in src})
+            if arb.get("on"):
+                self.arb_start(arb.get("mode", "loop"))
+            print("Arb: восстановлен %s" % (src.get("path") or "seq"), flush=True)
+        except (AwgError, OSError, TypeError, KeyError) as e:
+            print("Arb: не удалось восстановить %s: %s" % (src.get("path") or "seq", e), flush=True)
+        finally:
+            self._arb_restoring = None
 
     def restore(self, d):
         """Применить снимок snapshot(); неизвестные ключи игнорируются."""
@@ -716,22 +786,10 @@ class Awg:
             except (AwgError, TypeError, ValueError) as e:
                 print("опора: не удалось восстановить: %s" % e, flush=True)
         if arb and arb.get("src") and self.version >= 0x0003_0008:
-            src = arb["src"]
-            try:                     # буфер DDR после перезагрузки пуст — загрузить снова
-                if "seq" in src:
-                    q = src["seq"]
-                    self.arb_seq_load(q["segs"], q.get("rate"), q.get("normalize", True),
-                                      q.get("gain", 1.0), q.get("periodic", False))
-                    if src.get("steps"):
-                        self.arb_seq_set(src["steps"])
-                else:
-                    self.arb_load_file(**{k: src.get(k) for k in
-                                          ("path", "fmt", "rate", "normalize", "gain",
-                                           "start", "count", "periodic") if k in src})
-                if arb.get("on"):
-                    self.arb_start(arb.get("mode", "loop"))
-            except (AwgError, OSError, TypeError, KeyError) as e:
-                print("Arb: не удалось восстановить %s: %s" % (src.get("path") or "seq", e), flush=True)
+            # буфер DDR после перезагрузки пуст — загрузить снова, в фоне: на z010
+            # пересчёт большой записи — десятки секунд, веб не должен ждать
+            self._arb_restoring = arb
+            threading.Thread(target=self._arb_restore, args=(arb,), daemon=True).start()
         self.level_auto = bool(d.pop("level_auto", False))
         params = {k: v for k, v in d.items() if k in self._SNAP_KEYS or k == "freq"}
         if params.get("wave") in ("twotone", "multitone"):   # сначала выйти из модуляции/свипа
@@ -753,13 +811,56 @@ class Awg:
         if self.version < 0x0003_0008:
             raise AwgError("Arb: нужен битстрим v3.8+")
 
+    def arb_fits(self, n, iq, rate=None):
+        """Поместится ли запись n отсчётов с частотой rate в буфер (z010 —
+        после пересчёта к fs/2^k)."""
+        if rate and not self.features & FEAT_RESAMP and self.features & FEAT_CIC:
+            import cicresamp
+            try:
+                p = cicresamp.plan(rate, self.fs)
+            except ValueError:
+                return False
+            n = n * p["fc"] / p["rate"]
+        return n * (2 if iq else 1) * 2 <= self.arb_size
+
     def _need_arb_rs(self):
         if self.version < 0x0003_0009:
             raise AwgError("Arb: пересчёт частоты и I/Q — нужен битстрим v3.9+")
 
+    def _arb_step_hw(self, rate):
+        """(rs, STEP) для частоты в PL; CIC (z010) — только fs/2^k."""
+        rs, step = self._arb_step(rate)
+        if rs and not self.features & FEAT_RESAMP and step & (step - 1):
+            raise AwgError("Arb: частота %g Гц — в этом битстриме только fs/2^k" % rate)
+        return rs, step
+
+    def _arb_src(self, w, start, n, g, rate, iq, periodic):
+        """Форма для буфера: (chunks(), отсчётов, частота в PL, план CIC или None).
+
+        С полифазным ресемплером (z020) — как есть, PL пересчитывает любую
+        частоту. Профиль z010 (CIC ×2^k): программа пересчитывает запись к
+        Fc = fs/2^k (cicresamp, с компенсацией спада CIC), PL — Fc -> fs."""
+        rate = float(self.fs if rate is None else rate)
+        chunks = lambda: (c * g if g != 1.0 else c for c in w.chunks(start, n))  # noqa: E731
+        if self.features & FEAT_RESAMP or abs(rate - self.fs) <= 1e-6 * self.fs \
+                or not self.features & FEAT_CIC:
+            return chunks, n, rate, None
+        import numpy as np
+        import cicresamp
+
+        def read(s, c):
+            a = np.concatenate([np.asarray(x) for x in w.chunks(start + s, c)]) if c else np.zeros(0)
+            return a * g if g != 1.0 else a
+        try:
+            st = cicresamp.Stream(read, n, rate, self.fs, iq, periodic)
+        except ValueError as e:
+            raise AwgError("Arb: %s" % e)
+        p = dict(st.p, src_rate=rate, n_out=st.n_out)
+        return st.chunks, st.n_out, p["fc"], p
+
     def _arb_load_coef(self):
         """Коэффициенты интерполятора (resamp.py) — в BRAM отводов PL."""
-        if self._arb_coef:
+        if self._arb_coef or not self.features & FEAT_RESAMP:
             return
         import resamp
         q = resamp.tables()
@@ -820,41 +921,45 @@ class Awg:
         if pad:
             self.arbbuf.write(off, np.zeros(pad * wps, "<i2"))
 
-    def _arb_put(self, chunks, iq, n, rate, periodic):
-        """Записать форму в буфер DDR потоком. chunks() — итератор кусков
-        (float ±1 / complex / целые коды); n — отсчётов. Возвращает длину
-        в буфере (отсчётов)."""
+    def _arb_put(self, w, start, n, g, rate, periodic):
+        """Записать форму в буфер DDR потоком. w — источник (arbfile.Wave /
+        _ArrWave: chunks(start, count), iq), n — отсчётов с start, g —
+        множитель. Возвращает длину в буфере (отсчётов)."""
         self._need_arb()
-        rs, step = self._arb_step(rate)
+        iq = w.iq
+        chunks, n_hw, rate_hw, cic = self._arb_src(w, start, n, g, rate, iq, periodic)
+        rs, step = self._arb_step_hw(rate_hw)
         if iq or rs:
             self._need_arb_rs()
-        layout = self._arb_layout(n, iq, periodic)
+        layout = self._arb_layout(n_hw, iq, periodic)
         rep, keep, pad = layout
         wps = 2 if iq else 1                        # слов на отсчёт
         total = keep * rep + pad
-        if total * wps * 2 > ARB_BUF_SIZE:
+        if total * wps * 2 > self.arb_size:
             raise AwgError("Arb: %d отсчётов не помещается в буфер (%d)"
-                           % (total, ARB_BUF_SIZE // 2 // wps))
+                           % (total, self.arb_size // 2 // wps))
         with self.arb_lock:
             with self.lock:
                 self.regs.write(R_ARB_CTRL, 0)
                 if rs:
                     self._arb_load_coef()
             self.seq = None                         # сегменты секвенсора затёрты
+            self.arb_cic = None
             self._arb_write(0, chunks, iq, layout)
             with self.lock:
-                self.regs.write(R_ARB_BASE, ARB_BUF_BASE)
+                self.regs.write(R_ARB_BASE, self.arb_base)
                 self.regs.write(R_ARB_LEN, total * wps)
                 if self.version >= 0x0003_0009:
                     self.regs.write(R_ARB_STEP, step & 0xFFFF_FFFF if rs else 0x8000_0000)
                     self.regs.write(R_ARB_CTRL, (ARB_CTL_IQ if iq else 0) | (ARB_CTL_RS if rs else 0)
                                     | self._arb_dual())
-                self.arb_src_len = n
+                self.arb_src_len = n_hw
+                self.arb_cic = cic
         return total
 
     # ---- секвенсор (v3.12+) ----------------------------------------------------
     def _need_seq(self):
-        if self.version < 0x0003_000C:
+        if not self.features & FEAT_SEQ:
             raise AwgError("Arb: секвенсор — нужен битстрим v3.12+")
 
     def arb_seq_load(self, segs, rate=None, normalize=True, gain=1.0, periodic=False):
@@ -909,40 +1014,45 @@ class Awg:
         for r in rates:
             if abs(r - rate) > 1e-9 * rate:
                 raise AwgError("Arb: у сегментов разная частота отсчётов (%g и %g Гц)" % (rate, r))
-        rs, step = self._arb_step(rate)
         iq = any(w.iq for w, _, _, _ in waves)
-        if iq or rs:
-            self._need_arb_rs()
         g = float(gain)
         if normalize:
             pk = max(w.peak(st, n) for w, st, n, _ in waves)
             if pk > 0:
                 g *= ARB_NORM / pk
+        # z010: каждый сегмент пересчитывается программой к fs/2^k (план общий)
+        hw = [self._arb_src(w, st, n, g, rate, w.iq, periodic) for w, st, n, _ in waves]
+        rate_hw, cic = hw[0][2], hw[0][3]
+        rs, step = self._arb_step_hw(rate_hw)
+        if iq or rs:
+            self._need_arb_rs()
         wps = 2 if iq else 1
-        lays = [self._arb_layout(n, iq, periodic) for _, _, n, _ in waves]
+        lays = [self._arb_layout(h[1], iq, periodic) for h in hw]
         lens = [k * r + p for r, k, p in lays]
-        if sum(lens) * wps * 2 > ARB_BUF_SIZE:
+        if sum(lens) * wps * 2 > self.arb_size:
             raise AwgError("Arb: %d отсчётов не помещается в буфер (%d)"
-                           % (sum(lens), ARB_BUF_SIZE // 2 // wps))
+                           % (sum(lens), self.arb_size // 2 // wps))
         with self.arb_lock:
             with self.lock:
                 self.regs.write(R_ARB_CTRL, 0)
                 if rs:
                     self._arb_load_coef()
             off, info = 0, []
-            for i, ((w, st, n, _), lay, ln) in enumerate(zip(waves, lays, lens)):
-                self._arb_write(off, lambda w=w, st=st, n=n: (c * g for c in w.chunks(st, n)), iq, lay)
+            self.arb_cic = None
+            for i, ((w, st, n, _), h, lay, ln) in enumerate(zip(waves, hw, lays, lens)):
+                self._arb_write(off, h[0], iq, lay)
                 info.append({"name": srcs[i]["name"] if srcs[i] else "seg%d" % i,
-                             "off": off, "len": ln, "src_len": n, "duration": ln / rate})
+                             "off": off, "len": ln, "src_len": n, "duration": ln / rate_hw})
                 off += ln * wps * 2
             self.seq = {"segs": info, "iq": iq, "rate": rate, "steps": None}
             with self.lock:
-                self.regs.write(R_ARB_BASE, ARB_BUF_BASE)
+                self.regs.write(R_ARB_BASE, self.arb_base)
                 self.regs.write(R_ARB_LEN, lens[0] * wps)
                 self.regs.write(R_ARB_STEP, step & 0xFFFF_FFFF if rs else 0x8000_0000)
                 self.regs.write(R_ARB_CTRL, (ARB_CTL_IQ if iq else 0) | (ARB_CTL_RS if rs else 0)
                                     | self._arb_dual())
                 self.arb_src_len = lens[0]
+                self.arb_cic = cic
         self.arb_seq_set([{"seg": i} for i in range(len(info))], _save=False)
         if all(srcs):
             self._arb_src_set({"seq": {"segs": srcs, "rate": rate_arg, "normalize": bool(normalize),
@@ -1004,7 +1114,7 @@ class Awg:
             self.regs.write(R_SEQ_ADDR, 0)
             for st in steps:
                 sg = segs[st["seg"]]
-                for v in (ARB_BUF_BASE + sg["off"], sg["len"] * wps, st["loops"],
+                for v in (self.arb_base + sg["off"], sg["len"] * wps, st["loops"],
                           st["next"] | (SEQ_WAIT if st["wait"] else 0)
                           | (SEQ_MARK if st["mark"] else 0) | (SEQ_STOP if st["stop"] else 0)):
                     self.regs.write(R_SEQ_DATA, v)
@@ -1027,7 +1137,8 @@ class Awg:
         частота несущей = FREQ, при 0 Гц выход = I).
         rate — частота отсчётов формы, Гц (None — fs); при rate < fs PL
         пересчитывает её полифазным фильтром (полоса 0.4·rate, подавление
-        образов ~95 дБ).
+        образов ~95 дБ); в профиле z010 запись пересчитывается программой
+        к fs/2^k, дальше — CIC в PL (cicresamp, те же полоса и подавление).
         Длина приводится к кратной 64 словам: periodic — форма повторяется
         целое число раз (по кругу без шва; запись длиннее 1M отсчётов —
         обрезается хвост), иначе дополняется нулями.
@@ -1036,9 +1147,7 @@ class Awg:
         перезапуска буфер пуст) — для этого arb_load_file()."""
         import numpy as np
         a = np.asarray(x).ravel()
-        ch = 1 << 22
-        n = self._arb_put(lambda: (a[i:i + ch] for i in range(0, a.size, ch)),
-                          a.dtype.kind == "c", a.size, rate, periodic)
+        n = self._arb_put(_ArrWave(a), 0, a.size, 1.0, rate, periodic)
         self._arb_src_set(None)
         return n
 
@@ -1067,7 +1176,7 @@ class Awg:
             pk = w.peak(start, n)
             if pk > 0:
                 g *= ARB_NORM / pk
-        self._arb_put(lambda: (c * g for c in w.chunks(start, n)), w.iq, n, w.rate, periodic)
+        self._arb_put(w, start, n, g, w.rate, periodic)
         info = w.info()
         src = {"path": os.path.abspath(path), "fmt": fmt or None, "rate": float(rate) if rate else None,
                "normalize": bool(normalize), "gain": float(gain), "start": start,
@@ -1119,7 +1228,7 @@ class Awg:
         elif self.seq:                                 # первый сегмент как одна форма
             wps = 2 if self.seq["iq"] else 1
             with self.lock:
-                self.regs.write(R_ARB_BASE, ARB_BUF_BASE)
+                self.regs.write(R_ARB_BASE, self.arb_base)
                 self.regs.write(R_ARB_LEN, self.seq["segs"][0]["len"] * wps)
         with self.lock:
             fmt = self.regs.read(R_ARB_CTRL) & (ARB_CTL_IQ | ARB_CTL_RS | ARB_CTL_DUAL)
@@ -1138,12 +1247,15 @@ class Awg:
         rate = rd(R_ARB_STEP) / 2 ** 32 * self.fs if rs else float(self.fs)
         ns = n // (2 if iq else 1)
         st_ = {}
-        if self.version >= 0x0003_000C:
+        if self.features & FEAT_SEQ:
             st_ = {"arb_armed": bool(st & 8), "arb_done": bool(st & 16),
                    "arb_step": st >> 8 & 0xFF, "arb_seq": self.seq}
         return dict(st_, **{"arb_on": bool(c & 1),
                 "arb_mode": "seq" if c & ARB_CTL_SEQ else ARB_MODES[c >> 1 & 1],
-                "arb_iq": iq, "arb_dual": bool(c & ARB_CTL_DUAL), "arb_rate": rate, "arb_src": self.arb_source(),
+                "arb_iq": iq, "arb_dual": bool(c & ARB_CTL_DUAL), "arb_src": self.arb_source(),
+                # z010: rate — частота записи (пересчитана программой), hw_rate — в PL (fs/2^k)
+                "arb_rate": self.arb_cic["rate"] if rs and self.arb_cic else rate,
+                "arb_hw_rate": rate, "arb_cic": self.arb_cic,
                 "arb_len": ns, "arb_src_len": self.arb_src_len,
                 "arb_duration": ns / rate, "arb_ready": bool(st & 1),
                 "arb_playing": bool(st & 2), "arb_underrun": bool(st & 4),
@@ -1204,7 +1316,7 @@ class Awg:
     def _load_mt(self):
         """Параметры мультитона из регистров (если форма — мультитон)."""
         rd = self.regs.read
-        if self.version < 0x0003_000A:
+        if not self.features & FEAT_MT:
             return
         w = rd(R_WAVE)
         if w & 7 != _W_TWO or not w & WAVE_TAG_MT:
@@ -1341,7 +1453,7 @@ class Awg:
 
     def _load_invs(self):
         """Состояние inv-sinc из коэффициентов (δ — выключен)."""
-        if self.version < 0x0003_000B:
+        if not self.features & FEAT_INVSINC:
             self.invs["invsinc"] = False
             return
         q = self._invs_read()
@@ -1363,7 +1475,7 @@ class Awg:
         v["invsinc"] = bool(v["invsinc"])
         v["invsinc_fmax"] = _clamp(float(v["invsinc_fmax"]), invsinc.FMAX_MIN * self.fs,
                                    invsinc.FMAX_MAX * self.fs)
-        if v["invsinc"] and self.version < 0x0003_000B:
+        if v["invsinc"] and not self.features & FEAT_INVSINC:
             raise AwgError("inv-sinc: нужен битстрим v3.11+")
         return v
 
@@ -1494,7 +1606,7 @@ class Awg:
             st.update(copy.deepcopy(self.mt))
             self._load_invs()
             st.update(self.invs, invsinc_loss=self._invs_loss(),
-                      invsinc_avail=self.version >= 0x0003_000B)
+                      invsinc_avail=bool(self.features & FEAT_INVSINC))
             self._load_trig()
             st.update(self.trg)
             ts = rd(R_TRG_STAT)
@@ -1535,7 +1647,9 @@ class Awg:
         st.update(dac_phase_steps=DACPH_STEPS,
                   dac_phase_step_ps=1e12 / (self.fs * DACPH_STEPS))
         st.update(fs=self.fs, version="%d.%d" % (self.version >> 16, self.version & 0xFFFF),
-                  sim=self.sim, freq_max=self.fmax)
+                  sim=self.sim, freq_max=self.fmax, profile=self.profile,
+                  features=[nm for b, nm in sorted(FEAT_NAMES.items()) if self.features & b],
+                  arb_buf_size=self.arb_size)
         return st
 
     # ---- второй канал ------------------------------------------------------
@@ -1549,7 +1663,7 @@ class Awg:
     CH2_SET_KEYS = CH2_KEYS + ("ch2_level", "ch2_copy")
 
     def _ch2_avail(self):
-        return self.version >= 0x0003_000F
+        return bool(self.features & FEAT_CH2)
 
     def _att_owner(self):
         """Канал, чей выход идёт через PE4302 (разъём DAC1): 1 или 2."""
@@ -1813,7 +1927,7 @@ class Awg:
                 two, mt = wave == "twotone", wave == "multitone"
             else:
                 two, mt = cur_two, cur_mt
-            if mt and self.version < 0x0003_000A:
+            if mt and not self.features & FEAT_MT:
                 raise AwgError("мультитон: нужен битстрим v3.10+")
             mtp = self.mt
             mt_new = any(k in MT_DEFAULTS for k in kw) or comb is not None
@@ -1863,7 +1977,7 @@ class Awg:
                 wr(R_TT_FTW + 4, ftw2 >> 32)
                 wr(R_TT_POFF, int(round(tt["tt_phase"] / 360.0 * 2**32)) & 0xFFFF_FFFF)
                 wr(R_TT_AMP, (a2 & 0xFFFF) << 16 | (a1 & 0xFFFF))
-                if self.version >= 0x0003_000A:   # тоны 2..7 банка MT — выключить
+                if self.features & FEAT_MT:   # тоны 2..7 банка MT — выключить
                     for k in range(2, MT_N):
                         wr(R_MT + 16 * k + 12, 0)
                 self.tt = tt

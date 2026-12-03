@@ -505,6 +505,9 @@ def _err_next(s, a):
 cmd("SYSTem:ERRor:[NEXT]", query=_err_next)
 cmd("SYSTem:ERRor:COUNt", query=lambda s, a: (_none(a), str(len(s.err)))[1])
 cmd("SYSTem:VERSion", query=lambda s, a: (_none(a), "1999.0")[1])
+# профиль битстрима и что в нём есть: "z010,cic,ch2,multitone,…"
+cmd("SYSTem:FEATures", query=lambda s, a: (_none(a), '"%s"' % ",".join(
+    [s.st().get("profile", "z020")] + s.st().get("features", [])))[1])
 cmd("STATus:PRESet", set=lambda s, a: _none(a))
 
 

@@ -265,7 +265,8 @@ module tb_awg_regs;
         check("mod_dev", mod_dev, 32'hF000_0001);
         axi_write(16'h40, 32'h0);
         axi_write(16'h0C, 32'd1);
-        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_000F);
+        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_0010);
+        axi_read (16'hC8, r);  check("FEATURES", r, 32'h0000_00FD);
 
         // PE4302: после сброса передан 0; запись 0x2D (22.5 дБ), две подряд — передаётся последняя
         wait (!att_busy);

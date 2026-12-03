@@ -12,7 +12,18 @@
 //   led[1] — выход включён (CTRL.enable или CH2_CTRL.enable)
 //   led[2] — было насыщение (STATUS.clip, любой канал)
 //   led[3] — MMCM такта ЦАП захвачен (LOCKED)
-module awg_top (
+//
+// Профиль сборки (build_awg.tcl): z020 — всё; z010 (XC7Z010: 80 DSP) — вместо
+// полифазного arb_resamp (126 DSP) CIC-интерполятор ×2^k (arb_cic, 0 DSP).
+// Регистр FEATURES (0xC8) говорит программе, что есть в битстриме:
+//   [0] RESAMP — полифазный пересчёт Arb (любой STEP, коэффициенты)
+//   [1] CIC    — CIC ×2^k (STEP = 2^(32-k), k = 1…16)
+//   [2] CH2  [3] мультитон  [4] BLEP  [5] инв-синк  [6] секвенсор  [7] опора 10 МГц
+//   [31:28] профиль: 0 — z020, 1 — z010
+module awg_top #(
+    parameter bit HAS_RESAMP = 1'b1,
+    parameter int PROFILE    = 0
+) (
     inout  wire  [14:0] DDR_addr,
     inout  wire  [2:0]  DDR_ba,
     inout  wire         DDR_cas_n,
@@ -187,7 +198,10 @@ module awg_top (
     logic [8:0] dacph, dacph_pos;
     logic       dacph_locked, clk_dac;
 
-    awg_regs u_regs (
+    localparam logic [31:0] FEATURES = {4'(PROFILE), 20'd0, 8'hFC}
+                                     | (HAS_RESAMP ? 32'd1 : 32'd2);
+
+    awg_regs #(.FEATURES(FEATURES)) u_regs (
         .clk, .rstn,
         .s_awaddr(awaddr[15:0]), .s_awvalid(awvalid), .s_awready(awready),
         .s_wdata(wdata), .s_wstrb(wstrb), .s_wvalid(wvalid), .s_wready(wready),
@@ -323,11 +337,19 @@ module awg_top (
         .m_rready(hp_rready)
     );
 
-    arb_resamp u_rs (
-        .clk, .bypass_i(!arb_rs), .hold_i(arb_armed), .step_i(arb_step),
-        .adv_o(arb_adv), .xi_i(arb_xi), .xq_i(arb_xq), .yi_o(arb_yi), .yq_o(arb_yq),
-        .coef_we_i(coef_we), .coef_addr_i(coef_addr), .coef_data_i(coef_data)
-    );
+    if (HAS_RESAMP) begin : g_rs
+        arb_resamp u_rs (
+            .clk, .bypass_i(!arb_rs), .hold_i(arb_armed), .step_i(arb_step),
+            .adv_o(arb_adv), .xi_i(arb_xi), .xq_i(arb_xq), .yi_o(arb_yi), .yq_o(arb_yq),
+            .coef_we_i(coef_we), .coef_addr_i(coef_addr), .coef_data_i(coef_data)
+        );
+    end else begin : g_cic
+        // z010: CIC ×2^k, запись коэффициентов игнорируется
+        arb_cic u_rs (
+            .clk, .bypass_i(!arb_rs), .hold_i(arb_armed), .step_i(arb_step),
+            .adv_o(arb_adv), .xi_i(arb_xi), .xq_i(arb_xq), .yi_o(arb_yi), .yq_o(arb_yq)
+        );
+    end
 
     // триггер
     trig_unit u_trg (

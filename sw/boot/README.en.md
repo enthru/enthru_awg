@@ -27,5 +27,16 @@ Install (on the board):
     sudo cp devicetree_awg.dtb /mnt/p1/devicetree.dtb && sync
     sudo umount /mnt/p1 && sudo reboot
 
+Another board (a stock 7Z010, 512 MB or 1 GB) needs its own DT: take its
+`devicetree.dtb` from the FAT partition and add the buffer with the script
+(size by RAM: 1 GB → 512 MB @ 0x2000_0000, 512 MB → 128 MB @ 0x1800_0000; the
+driver reads base and size from the DT):
+
+    sudo apt install device-tree-compiler
+    sudo mount /dev/mmcblk0p1 /mnt/p1
+    ./mk_awg_dtb.sh /mnt/p1/devicetree.dtb devicetree_awg.dtb   # on that board
+    sudo cp /mnt/p1/devicetree.dtb /mnt/p1/devicetree.dtb.orig
+    sudo cp devicetree_awg.dtb /mnt/p1/devicetree.dtb && sync
+
 Rollback if the board does not boot: put the SD card into a computer and copy
 `devicetree.dtb.orig` over `devicetree.dtb` on the FAT partition.

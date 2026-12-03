@@ -272,6 +272,7 @@ q("ARB:SRAT 1e6;SEQ:LOAD;:ARB:MODE SEQ;RUN;:FUNC ARB;:OUTP:SYNC:SOUR AMAR;*OPC?"
 | `SYSTem:ERRor[:NEXT]?` | `<код>,"<текст>"`, `0,"No error"` — пусто |
 | `SYSTem:ERRor:COUNt?` | число ошибок в очереди |
 | `SYSTem:VERSion?` | `1999.0` |
+| `SYSTem:FEATures?` | профиль битстрима и что в нём есть: `"z010,cic,ch2,multitone,blep,invsinc,seq,ref"` (z020 — `resamp` вместо `cic`) |
 | `STATus:PRESet` | ничего не делает (для совместимости) |
 
 Коды: −102 синтаксис, −104 тип данных, −108/−109 лишний/нет параметра,
