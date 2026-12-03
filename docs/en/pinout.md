@@ -88,6 +88,7 @@ left (triangle). Checked against a photo of the wiring.
 | Y3 pad (100 MHz, NC) | N18 (L13P_MRCC_34) via R51 | free |
 | TP1 CLOCK_OUT | K18 (L12N_MRCC_35) | test point (clock/debug output to a scope) |
 | LED D7/D5/D6/D8 | F16 / M19 / M17 / L19 | status (active low) |
+| LED D3 (bicolor) | PS MIO38 green / MIO37 red (through 2N7002) | green — output on (CH1 or CH2); set by the web service through sysfs GPIO (`led.py`), clearing TRI_ENABLE of these MIOs in the SLCR (the FSBL leaves them as pulled-up inputs — D3 lit in both colors). MIO39 is the buzzer |
 
 ## PE4302 module ("数控程控衰减器 DC-4GHz V1.0", +5 V supply)
 

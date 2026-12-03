@@ -354,6 +354,9 @@ def main():
     if Handler.awg._ref_avail():                  # опора 10 МГц: петля подстройки VCXO
         import refloop
         refloop.RefLoop(Handler.awg).start()
+    if not a.sim:                                 # D3: зелёный — выход включён
+        import led
+        led.run(Handler.awg)
     if a.scpi_port:
         try:
             scpi.serve(Handler.awg, a.bind, a.scpi_port, Handler.arb_dir)

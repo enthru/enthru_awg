@@ -18,6 +18,7 @@ CATALOG = {
     "битстрим v%d.%d устарел — нужен v3.6+": "bitstream v%d.%d is too old — v3.6+ required",
     "%s: неизвестное значение %r": "%s: unknown value %r",
     "Arb: нужен битстрим v3.8+": "Arb: bitstream v3.8+ required",
+    "Arb: нет буфера awg_buf в device tree (или он вне ОЗУ) — sw/boot/mk_awg_dtb.sh": "Arb: no awg_buf buffer in the device tree (or it is outside RAM) — sw/boot/mk_awg_dtb.sh",
     "Arb: пересчёт частоты и I/Q — нужен битстрим v3.9+": "Arb: resampling and I/Q require bitstream v3.9+",
     "Arb: частота отсчётов %g Гц вне 0…%g": "Arb: sample rate %g Hz is outside 0…%g",
     "Arb: частота отсчётов %g Гц слишком мала": "Arb: sample rate %g Hz is too low",

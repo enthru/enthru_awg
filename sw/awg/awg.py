@@ -81,19 +81,28 @@ _FEAT_SINCE = [(FEAT_BLEP, 0x0003_0006), (FEAT_RESAMP, 0x0003_0009), (FEAT_MT, 0
 
 
 def arb_buf_region():
-    """(база, размер) буфера Arb из DT, иначе по умолчанию."""
+    """(база, размер) буфера Arb из DT; (0, 0) — буфера нет или он вне ОЗУ
+    платы (DT от платы с 1 ГБ на плате с 512 МБ: обращение повесило бы PS)."""
     import glob
-    for p in sorted(glob.glob(os.path.join(ARB_BUF_DT, "awg_buf@*", "reg"))):
+
+    def reg(p):
         try:
             with open(p, "rb") as f:
                 d = f.read()
         except OSError:
-            continue
+            return None
         if len(d) == 8:
             return struct.unpack(">II", d)
         if len(d) == 16:                             # #address-cells = 2
             return struct.unpack(">QQ", d)
-    return ARB_BUF_BASE, ARB_BUF_SIZE
+        return None
+    mem = [reg(p) for p in glob.glob(os.path.join(os.path.dirname(ARB_BUF_DT), "memory@*", "reg"))]
+    mem = [m for m in mem if m]
+    for p in sorted(glob.glob(os.path.join(ARB_BUF_DT, "awg_buf@*", "reg"))):
+        r = reg(p)
+        if r and r[1] and (not mem or any(b <= r[0] and r[0] + r[1] <= b + n for b, n in mem)):
+            return r
+    return 0, 0
 ARB_MODES = ["loop", "single", "seq"]  # по кругу / проход на триггер / секвенсор
 ARB_DIR = "/var/lib/enthru_awg/arb"             # файлы форм (веб-загрузка)
 ARB_SRC_FILE = "/var/lib/enthru_awg/arb_src.json"  # источник формы в буфере
@@ -810,6 +819,15 @@ class Awg:
     def _need_arb(self):
         if self.version < 0x0003_0008:
             raise AwgError("Arb: нужен битстрим v3.8+")
+        if not self.arb_size:
+            raise AwgError("Arb: нет буфера awg_buf в device tree (или он вне ОЗУ) — sw/boot/mk_awg_dtb.sh")
+
+    def output_on(self):
+        """Включён ли выход хоть одного канала (индикация D3)."""
+        on = bool(self.regs.read(R_CTRL) & 1)
+        if not on and self._ch2_avail():
+            on = bool(self.regs.read(R_CH2 + R_CTRL) & 1)
+        return on
 
     def arb_fits(self, n, iq, rate=None):
         """Поместится ли запись n отсчётов с частотой rate в буфер (z010 —

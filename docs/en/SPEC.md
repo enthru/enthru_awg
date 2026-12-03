@@ -346,7 +346,8 @@ Russian/English (switch in the header, default — the browser language).
                                      SI units)
 ```
 
-- **Tabs:** Signal (waveform, frequency, level, preview), Modulation, Sweep,
+- **Tabs:** Channel 1 (waveform, frequency, level, preview, outputs — connector
+  and channel combining), Channel 2, Modulation, Sweep,
   Burst (trigger, sync), Arb/IQ (files, envelope and spectrum preview,
   playback), Settings (level as one number, BLEP, DAC clock phase, clock
   measurement).

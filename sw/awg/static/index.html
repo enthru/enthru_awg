@@ -600,6 +600,22 @@ body[data-tab="ch2"]     section[data-tab="ch2"] { display: block; }
       </div>
     </section>
 
+    <section data-tab="signal" class="card full" id="route_card">
+      <h2>Выходы</h2>
+      <div class="frow">
+        <label for="route_ch1">Канал 1 на разъём</label>
+        <select id="route_ch1" class="span2">
+          <option value="dac1">DAC1 — через аттенюатор PE4302</option>
+          <option value="dac2">DAC2 — без аттенюатора, DC</option>
+        </select>
+      </div>
+      <label class="toggle"><input type="checkbox" id="combine"><span>Сложение: на разъёме канала 1 — сумма каналов 1 и 2</span></label>
+      <div class="kv" id="route_info"></div>
+      <div class="note">Канал 2 идёт на другой разъём. DAC1 проходит через PE4302: полный размах ЦАП и низкие
+        уровни без потери разрядов, но модуль аттенюатора не пропускает постоянную составляющую. DAC2 — без
+        аттенюатора, со связью по постоянному току (DC, смещение). Уровень в dBFS у канала на DAC1 учитывает аттенюатор.</div>
+    </section>
+
     <section data-tab="settings" class="card full">
       <h2>Режимы</h2>
       <div class="opts">
@@ -679,24 +695,8 @@ body[data-tab="ch2"]     section[data-tab="ch2"] { display: block; }
         <button class="btn clip" id="ch2_clip" title="Сбросить">CLIP</button></div>
       <div class="note">Канал 2 — упрощённый тракт: свои форма, частота, модуляции, свип и бурст (на вкладках
         функций — переключатель «Канал 2»). Мультитона, Arb с пересчётом частоты и BLEP у него нет — они есть у
-        канала 1, а его можно вывести на любой разъём (Настройки → Выходы). Фаза своего DDS сбрасывается вместе
+        канала 1, а его можно вывести на любой разъём (карточка «Выходы» на вкладке «Канал 1»). Фаза своего DDS сбрасывается вместе
         с каналом 1 (кнопка «Сброс фазы»). Копирование переносит частоту, форму, уровень, модуляцию, свип и бурст.</div>
-    </section>
-
-    <section data-tab="settings" class="card full" id="route_card">
-      <h2>Выходы</h2>
-      <div class="frow">
-        <label for="route_ch1">Канал 1 на разъём</label>
-        <select id="route_ch1" class="span2">
-          <option value="dac1">DAC1 — через аттенюатор PE4302</option>
-          <option value="dac2">DAC2 — без аттенюатора, DC</option>
-        </select>
-      </div>
-      <label class="toggle"><input type="checkbox" id="combine"><span>Сложение: на разъёме канала 1 — сумма каналов 1 и 2</span></label>
-      <div class="kv" id="route_info"></div>
-      <div class="note">Канал 2 идёт на другой разъём. DAC1 проходит через PE4302: полный размах ЦАП и низкие
-        уровни без потери разрядов, но модуль аттенюатора не пропускает постоянную составляющую. DAC2 — без
-        аттенюатора, со связью по постоянному току (DC, смещение). Уровень в dBFS у канала на DAC1 учитывает аттенюатор.</div>
     </section>
 
     <section data-tab="settings" class="card full" id="ref_card">
@@ -914,8 +914,8 @@ const EN = {
   "Канал 1": "Channel 1", "Связь с каналом 1": "Coupling with channel 1", "Нет": "None", "Отношение": "Ratio",
   "Сдвиг": "Offset", "Амплитуда и смещение — как у канала 1": "Amplitude and offset — same as channel 1",
   "Копировать настройки канала 1": "Copy channel 1 settings", "Модуляция": "Modulation",
-  "Канал 2 — упрощённый тракт: свои форма, частота, модуляции, свип и бурст (на вкладках функций — переключатель «Канал 2»). Мультитона, Arb с пересчётом частоты и BLEP у него нет — они есть у канала 1, а его можно вывести на любой разъём (Настройки → Выходы). Фаза своего DDS сбрасывается вместе с каналом 1 (кнопка «Сброс фазы»). Копирование переносит частоту, форму, уровень, модуляцию, свип и бурст.":
-    "Channel 2 is a simplified path: its own waveform, frequency, modulation, sweep and burst (on the function tabs — the “Channel 2” switch). It has no multitone, resampled Arb or BLEP — channel 1 has them, and channel 1 can go to either connector (Settings → Outputs). The own DDS phase resets together with channel 1 (Reset phase button). Copying transfers frequency, waveform, level, modulation, sweep and burst.",
+  "Канал 2 — упрощённый тракт: свои форма, частота, модуляции, свип и бурст (на вкладках функций — переключатель «Канал 2»). Мультитона, Arb с пересчётом частоты и BLEP у него нет — они есть у канала 1, а его можно вывести на любой разъём (карточка «Выходы» на вкладке «Канал 1»). Фаза своего DDS сбрасывается вместе с каналом 1 (кнопка «Сброс фазы»). Копирование переносит частоту, форму, уровень, модуляцию, свип и бурст.":
+    "Channel 2 is a simplified path: its own waveform, frequency, modulation, sweep and burst (on the function tabs — the “Channel 2” switch). It has no multitone, resampled Arb or BLEP — channel 1 has them, and channel 1 can go to either connector (the Outputs card on the Channel 1 tab). The own DDS phase resets together with channel 1 (Reset phase button). Copying transfers frequency, waveform, level, modulation, sweep and burst.",
   "Выходы": "Outputs", "Канал 1 на разъём": "Channel 1 to connector",
   "DAC1 — через аттенюатор PE4302": "DAC1 — through the PE4302 attenuator", "DAC2 — без аттенюатора, DC": "DAC2 — no attenuator, DC",
   "Сложение: на разъёме канала 1 — сумма каналов 1 и 2": "Combine: channel 1 connector outputs the sum of channels 1 and 2",
@@ -1226,6 +1226,7 @@ function renderDest(s) {
     $("fndest").innerHTML = t("Канал {0} → {1}", c, destText(s, c)) +
       (c === 2 ? t(CH2_FN_NOTE[s.ch2_mode] || "") : "");
   }
+  $("route_card").classList.toggle("hidden", !s.ch2_avail);
   if (!s.ch2_avail) return;
   $("dest2").innerHTML = t("Канал 2 → {0}", destText(s, 2));
   setIfIdle($("route_ch1"), s.route_ch1);
