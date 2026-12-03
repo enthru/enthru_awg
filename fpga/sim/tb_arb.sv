@@ -3,12 +3,17 @@
 //   2) перезапуск с другой длиной и базой посреди прохода;
 //   3) проход на запуск: ровно N отсчётов, между проходами 0;
 //   4) I/Q: пары слов (I, Q), отсчёт в такт, по кругу.
+//   5) секвенсор: цепочка записей с повторами, маркер, по кругу — поток бит в бит;
+//   6) WAIT + STOP: последовательность один раз по запуску, затем done и 0;
+//   7) «до запуска» (LOOPS = 0): переход по запуску без пропусков, ровно один раз.
 `timescale 1ns/1ps
 module tb_arb;
     logic clk = 0, rstn = 0;
     always #4.069 clk = ~clk;
 
-    logic        en = 0, mode = 0, restart = 0, trig = 0, iq = 0;
+    logic        en = 0, mode = 0, restart = 0, trig = 0, iq = 0, seq = 0;
+    logic        seq_we = 0;  logic [9:0] seq_waddr = 0;  logic [31:0] seq_wdata = 0;
+    logic        done, mark;  logic [7:0] entry;
     logic [31:0] base = 0;
     logic [27:0] len = 0;
     logic signed [15:0] sample, sample_q;
@@ -24,8 +29,11 @@ module tb_arb;
     logic        rlast = 0, rvalid = 0, rready;
 
     arb_engine u (
-        .clk, .rstn, .en_i(en), .mode_i(mode), .iq_i(iq), .base_i(base), .len_i(len),
+        .clk, .rstn, .en_i(en), .mode_i(mode), .iq_i(iq), .seq_i(seq),
+        .base_i(base), .len_i(len),
         .restart_i(restart), .trig_i(trig), .adv_i(1'b1),
+        .seq_we_i(seq_we), .seq_waddr_i(seq_waddr), .seq_wdata_i(seq_wdata),
+        .done_o(done), .mark_o(mark), .entry_o(entry),
         .sample_o(sample), .sample_q_o(sample_q), .armed_o(armed),
         .pass_o(pass), .play_o(play), .ready_o(ready),
         .underrun_o(underrun), .pos_o(pos),
@@ -85,8 +93,16 @@ module tb_arb;
     logic v_d = 0;  logic [27:0] pos_d;  logic [31:0] base_d;
     int errs = 0, nsamp = 0, nunder = 0, npass = 0, nzero_err = 0;
     logic check_zero = 0;
+    logic seqchk = 0;                      // секвенсор: копить поток в got
+    logic signed [15:0] got [$];
+    logic               got_mark [$];
+    logic mark_d = 0;
     always @(posedge clk) begin
-        if (v_d) begin
+        if (v_d && seqchk) begin
+            nsamp++;
+            got.push_back(sample);
+            got_mark.push_back(mark_d);
+        end else if (v_d && !seq) begin
             nsamp++;
             if (sample !== signed'(f((base_d >> 1) + pos_d)) ||
                 sample_q !== (u.iq_q ? signed'(f((base_d >> 1) + pos_d + 1)) : 16'sd0)) begin
@@ -94,15 +110,46 @@ module tb_arb;
                 errs++;
             end
         end else if (check_zero && sample !== 0) nzero_err++;
-        v_d    <= (u.ps == u.P_PLAY) && u.cur_v && (u.rs == u.R_RUN) && !u.flush;
+        v_d    <= (u.ps == u.P_PLAY) && u.cur_v && u.active && !u.flush;
+        mark_d <= mark;
         pos_d  <= pos;
-        base_d <= u.base_q;
+        base_d <= {u.base0_q, 7'd0};
         if (underrun) nunder++;
         if (pass) npass++;
     end
 
     task pulse_restart; @(posedge clk) restart <= 1; @(posedge clk) restart <= 0; endtask
     task pulse_trig;    @(posedge clk) trig    <= 1; @(posedge clk) trig    <= 0; endtask
+
+    task wr_entry(input int i, input logic [31:0] b, l, loops, ctl);
+        logic [31:0] v [4];
+        v[0] = b;  v[1] = l;  v[2] = loops;  v[3] = ctl;
+        for (int w = 0; w < 4; w++) begin
+            @(posedge clk) seq_we <= 1;  seq_waddr <= 10'(i * 4 + w);  seq_wdata <= v[w];
+        end
+        @(posedge clk) seq_we <= 0;
+    endtask
+    localparam logic [31:0] WAIT = 32'h100, MARK = 32'h200, STOP = 32'h400;
+
+    // ожидаемый поток: отсчёты сегмента (база b, n слов)
+    logic signed [15:0] expq [$];
+    logic               expm [$];
+    task exp_seg(input logic [31:0] b, input int n, input logic m);
+        for (int k = 0; k < n; k++) begin
+            expq.push_back(signed'(f((b >> 1) + k)));  expm.push_back(m);
+        end
+    endtask
+    task cmp_stream(input string what);
+        int n, e = 0;
+        n = (got.size() < expq.size()) ? got.size() : expq.size();
+        for (int k = 0; k < n; k++)
+            if (got[k] !== expq[k] || got_mark[k] !== expm[k]) begin
+                if (e < 5) $display("ERR %s k=%0d got %h/%0d exp %h/%0d", what, k, got[k], got_mark[k], expq[k], expm[k]);
+                e++;
+            end
+        $display("%s: got=%0d exp=%0d mismatches=%0d", what, got.size(), expq.size(), e);
+        if (e) errs++;
+    endtask
 
     int s0, p0, plen;
     initial begin
@@ -111,7 +158,9 @@ module tb_arb;
 
         // 1) по кругу: 640 отсчётов (10 пакетов), ~20 проходов
         base <= 32'h0000_1000;  len <= 28'd640;  mode <= 0;  en <= 1;
-        repeat (14000) @(posedge clk);
+        repeat (6000) @(posedge clk);
+        pulse_trig;                          // по кругу запуск ничего не меняет
+        repeat (8000) @(posedge clk);
         $display("loop: samples=%0d passes=%0d underruns=%0d errs=%0d", nsamp, npass, nunder, errs);
         if (npass < 15 || nunder != 0) errs++;
 
@@ -149,6 +198,72 @@ module tb_arb;
         repeat (8000) @(posedge clk);
         $display("iq: samples=%0d passes=%0d underruns=%0d errs=%0d", nsamp - s0, npass - p0, nunder, errs);
         if (npass - p0 < 15 || nunder != 0 || nsamp - s0 < 7000) errs++;
+
+        // 5) секвенсор по кругу: 0: A×3 (128) -> 1: B×2 (64, MARK) -> 2: C×1 (192) -> 0
+        en <= 0;  iq <= 0;  repeat (200) @(posedge clk);
+        wr_entry(0, 32'h0001_0000, 128, 3, 1);
+        wr_entry(1, 32'h0002_0000,  64, 2, 2 | MARK);
+        wr_entry(2, 32'h0003_0080, 192, 1, 0);
+        got.delete();  got_mark.delete();  expq.delete();  expm.delete();
+        for (int r = 0; r < 10; r++) begin
+            repeat (3) exp_seg(32'h0001_0000, 128, 0);
+            repeat (2) exp_seg(32'h0002_0000,  64, 1);
+            exp_seg(32'h0003_0080, 192, 0);
+        end
+        seqchk <= 1;  seq <= 1;  mode <= 0;  en <= 1;
+        repeat (6000) @(posedge clk);
+        seqchk <= 0;
+        cmp_stream("seq loop");
+        if (got.size() < 4000 || nunder != 0) errs++;
+
+        // 6) WAIT + STOP: 0: A×2 (64, WAIT) -> 1: B×1 (128, STOP)
+        en <= 0;  repeat (200) @(posedge clk);
+        wr_entry(0, 32'h0004_0000,  64, 2, 1 | WAIT);
+        wr_entry(1, 32'h0005_0000, 128, 1, STOP);
+        got.delete();  got_mark.delete();  expq.delete();  expm.delete();
+        repeat (2) exp_seg(32'h0004_0000, 64, 0);
+        exp_seg(32'h0005_0000, 128, 0);
+        seqchk <= 1;  en <= 1;
+        wait (armed);
+        repeat (300) @(posedge clk);
+        if (got.size() != 0) begin $display("ERR played before trigger"); errs++; end
+        pulse_trig;
+        repeat (600) @(posedge clk);
+        pulse_trig;                          // после STOP — ничего
+        repeat (300) @(posedge clk);
+        seqchk <= 0;
+        cmp_stream("seq wait/stop");
+        if (got.size() != 256) errs++;
+        if (done !== 1'b1 || sample !== 0) begin $display("ERR done_o/sample after STOP"); errs++; end
+
+        // 7) «до запуска»: 0: A (64, LOOPS 0) -> 1: B×1 (128, MARK) -> 0
+        en <= 0;  repeat (200) @(posedge clk);
+        wr_entry(0, 32'h0006_0000,  64, 0, 1);
+        wr_entry(1, 32'h0007_0000, 128, 1, 0 | MARK);
+        got.delete();  got_mark.delete();
+        seqchk <= 1;  en <= 1;
+        repeat (3000) @(posedge clk);
+        pulse_trig;                          // B — после проходов, уже лежащих в FIFO
+        repeat (7000) @(posedge clk);
+        seqchk <= 0;
+        begin
+            int k = 0, na = 0, nb = 0, bad = 0, nmb = 0;
+            logic signed [15:0] a0, b0;
+            a0 = signed'(f(32'h0006_0000 >> 1));  b0 = signed'(f(32'h0007_0000 >> 1));
+            while (k + 128 <= got.size()) begin
+                if (got[k] === a0) begin
+                    for (int j = 0; j < 64; j++)
+                        if (got[k+j] !== signed'(f((32'h0006_0000 >> 1) + j)) || got_mark[k+j]) bad++;
+                    na++;  k += 64;
+                end else if (got[k] === b0) begin
+                    for (int j = 0; j < 128; j++)
+                        if (got[k+j] !== signed'(f((32'h0007_0000 >> 1) + j)) || !got_mark[k+j]) bad++;
+                    nb++;  k += 128;
+                end else begin bad++;  k += 1; end
+            end
+            $display("seq until-trig: A passes=%0d B passes=%0d bad=%0d underruns=%0d", na, nb, bad, nunder);
+            if (nb != 1 || na < 60 || bad || nunder) errs++;
+        end
 
         if (errs == 0) $display("PASS");
         else           $display("FAIL errs=%0d", errs);

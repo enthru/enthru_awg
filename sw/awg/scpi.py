@@ -255,6 +255,7 @@ MEM_DEFAULTS = {
     "spacing": "lin", "bmode": "trig", "binf": False,
     "arb_fmt": None, "arb_rate": None, "arb_gain": 1.0, "arb_norm": True,
     "arb_start": 0, "arb_count": None, "arb_mode": "loop",
+    "seq_steps": [],   # ARB:SEQ:STEP: {file, loops, wait, mark, stop, next (0-based|None)}
 }
 
 
@@ -550,7 +551,8 @@ cmd("OUTPut:ATTenuation", set=lambda s, a: s.a.set_atten(number(_one(a), "DB", 0
 cmd("OUTPut:CLIP", query=lambda s, a: (_none(a), nb(s.st()["clip"]))[1])
 cmd("OUTPut:CLIP:CLEar", set=lambda s, a: (_none(a), s.a.clear_clip())[1])
 SYNC_T = [("OFF", "off"), ("CARRier", "carrier"), ("BURSt", "burst"), ("TRIGger", "trigger"),
-          ("MARKer", "marker"), ("SWEep", "sweep"), ("ASTart", "arb_start"), ("APLay", "arb_play")]
+          ("MARKer", "marker"), ("SWEep", "sweep"), ("ASTart", "arb_start"), ("APLay", "arb_play"),
+          ("AMARker", "arb_mark")]
 POL_T = [("NORMal", False), ("INVerted", True)]
 setting("OUTPut:SYNC:SOURce", "sync_src", kw(SYNC_T), kwr(SYNC_T))
 setting("OUTPut:SYNC:POLarity", "sync_inv", kw(POL_T), kwr(POL_T))
@@ -785,7 +787,7 @@ cmd("[SOURce]:MTONe:COMB", set=_mt_comb)
 cmd("[SOURce]:MTONe:COUNt", query=lambda s, a: (_none(a), str(sum(t["on"] for t in s.st()["mt_tones"])))[1])
 
 # ---- Arb ---------------------------------------------------------------------------
-AMODE_T = [("LOOP", "loop"), ("SINGle", "single")]
+AMODE_T = [("LOOP", "loop"), ("SINGle", "single"), ("SEQuence", "seq")]
 
 
 def _mem(key, parse, fmt):
@@ -873,6 +875,70 @@ cmd("[SOURce]:ARB:DURation", query=lambda s, a: (_none(a), nr(_arb_st(s)["arb_du
 cmd("[SOURce]:ARB:IQ", query=lambda s, a: (_none(a), nb(_arb_st(s)["arb_iq"]))[1])
 cmd("[SOURce]:ARB:UNDerrun", query=lambda s, a: (_none(a), nb(_arb_st(s)["arb_underrun"]))[1])
 cmd("[SOURce]:ARB:CENTer", query=_center_q)
+
+# ---- секвенсор: шаги копятся в Device.mem, ARB:SEQ:LOAD — в прибор ----------------
+def _seq_step(s, a):
+    if len(a) < 2:
+        raise ScpiError(-109)
+    if len(a) > 6:
+        raise ScpiError(-108)
+    steps = s.dev.mem["seq_steps"]
+    if len(steps) >= 256:
+        raise ScpiError(-223, "max 256 steps")
+    st = {"file": os.path.basename(s.dev.path(string(a[0]))),
+          "loops": integer(a[1], 0, 2**32 - 1, {"INF": 0, "INFINITY": 0, "TRIG": 0, "TRIGGER": 0})}
+    for k, p in zip(("wait", "mark", "stop"), a[2:5]):
+        st[k] = boolean(p)
+    st["next"] = integer(a[5], 1, 256) - 1 if len(a) > 5 else None
+    s.dev.mem["seq_steps"] = steps + [dict({"wait": False, "mark": False, "stop": False}, **st)]
+
+
+def _seq_step_q(s, a):
+    n = integer(_one(a), 1, 256)
+    steps = s.dev.mem["seq_steps"]
+    if n > len(steps):
+        raise ScpiError(-222, str(n))
+    x = steps[n - 1]
+    return ",".join([qs(x["file"]), str(x["loops"]), nb(x["wait"]), nb(x["mark"]), nb(x["stop"]),
+                     str((n % len(steps)) + 1 if x["next"] is None else x["next"] + 1)])
+
+
+def _seq_load(s, a):
+    _none(a)
+    steps = s.dev.mem["seq_steps"]
+    if not steps:
+        raise ScpiError(-221, "no steps")
+    files, out = [], []
+    for x in steps:
+        path = s.dev.path(x["file"])
+        if not os.path.isfile(path):
+            raise ScpiError(-256, x["file"])
+        if path not in files:
+            files.append(path)
+        out.append(dict(x, seg=files.index(path)))
+    for x in out:
+        if x["next"] is not None and x["next"] >= len(out):
+            raise ScpiError(-222, "next step %d" % (x["next"] + 1))
+    m = s.dev.mem
+    s.a.arb_seq_load([{"path": f, "fmt": m["arb_fmt"]} for f in files], m["arb_rate"],
+                     m["arb_norm"], m["arb_gain"])
+    s.a.arb_seq_set(out)
+
+
+def _seq_st(s):
+    st = _arb_st(s)
+    if "arb_step" not in st:
+        raise ScpiError(-200, "Arb: sequencer requires bitstream v3.12+")
+    return st
+
+
+cmd("[SOURce]:ARB:SEQuence:CLEar", set=lambda s, a: (_none(a), s.dev.mem.update(seq_steps=[]))[1])
+cmd("[SOURce]:ARB:SEQuence:STEP", set=_seq_step, query=_seq_step_q)
+cmd("[SOURce]:ARB:SEQuence:COUNt", query=lambda s, a: (_none(a), str(len(s.dev.mem["seq_steps"])))[1])
+cmd("[SOURce]:ARB:SEQuence:LOAD", set=_seq_load)
+cmd("[SOURce]:ARB:SEQuence:CURRent", query=lambda s, a: (_none(a), str(_seq_st(s)["arb_step"] + 1))[1])
+cmd("[SOURce]:ARB:SEQuence:WAITing", query=lambda s, a: (_none(a), nb(_seq_st(s)["arb_armed"]))[1])
+cmd("[SOURce]:ARB:SEQuence:DONE", query=lambda s, a: (_none(a), nb(_seq_st(s)["arb_done"]))[1])
 
 # ---- MMEMory: файлы форм в каталоге Arb ----------------------------------------------
 

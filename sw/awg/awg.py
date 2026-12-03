@@ -50,10 +50,20 @@ def _hw_wave(name):
 R_ARB_CTRL, R_ARB_BASE, R_ARB_LEN, R_ARB_STAT, R_ARB_POS = 0xD0, 0xD4, 0xD8, 0xDC, 0xE0
 R_ARB_STEP, R_ARB_CADDR, R_ARB_CDATA = 0xE4, 0xE8, 0xEC
 ARB_CTL_IQ, ARB_CTL_RS = 4, 8   # ARB_CTRL: пары I/Q; пересчёт частоты (STEP)
+ARB_CTL_SEQ = 16                # ARB_CTRL: по таблице сегментов (v3.12+)
+# Секвенсор (битстрим v3.12+): сегменты лежат в буфере подряд, таблица до 256
+# шагов {BASE, LEN, LOOPS, CTRL} — SEQ_ADDR (шаг·4 + слово), SEQ_DATA с
+# автоинкрементом. CTRL: [7:0] следующий шаг, [8] ждать запуска перед первым
+# проходом, [9] маркер (sync arb_mark), [10] стоп после шага. LOOPS = 0 —
+# повторять до запуска, затем следующий шаг.
+R_SEQ_ADDR, R_SEQ_DATA = 0xF8, 0xFC
+SEQ_N = 256
+SEQ_WAIT, SEQ_MARK, SEQ_STOP = 0x100, 0x200, 0x400
+SEQ_LOOPS_MAX = 2**32 - 1
 ARB_BUF_BASE = 0x2000_0000
 ARB_BUF_SIZE = 0x2000_0000      # 512 МБ = 256M отсчётов
 ARB_ALIGN = 64
-ARB_MODES = ["loop", "single"]  # по кругу / один проход на триггер
+ARB_MODES = ["loop", "single", "seq"]  # по кругу / проход на триггер / секвенсор
 ARB_DIR = "/var/lib/enthru_awg/arb"             # файлы форм (веб-загрузка)
 ARB_SRC_FILE = "/var/lib/enthru_awg/arb_src.json"  # источник формы в буфере
 ARB_NORM = 0.95      # нормировка: пик |x| (|z| для I/Q) -> 0.95 полной шкалы
@@ -70,7 +80,8 @@ R_TRG_DELAY, R_TRG_CMD, R_SYNC_CTRL, R_TRG_STAT = 0xB0, 0xB4, 0xB8, 0xBC
 # (inf) или пока внешний вход активен (gated). Вне пачки на выходе — offset.
 BURST_TYPES = ["off", "ncyc", "inf", "gated"]
 TRIG_SOURCES = ["manual", "timer", "ext"]
-SYNC_SOURCES = ["off", "carrier", "burst", "trigger", "marker", "sweep", "arb_start", "arb_play"]
+SYNC_SOURCES = ["off", "carrier", "burst", "trigger", "marker", "sweep", "arb_start", "arb_play",
+                "arb_mark"]   # arb_mark — шаг секвенсора с маркером (v3.12+)
 TRIG_DEFAULTS = {
     "burst": "off", "bst_cycles": 1,
     "trig_src": "manual", "trig_edge": "rise", "trig_period": 1e-3, "trig_delay": 0.0,
@@ -154,7 +165,7 @@ class _SimRegs:
     """Модель регистров для отладки без платы (поведение как у awg_regs)."""
 
     def __init__(self):
-        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_000B,
+        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_000C, R_SEQ_ADDR: 0,
                   R_ARB_STEP: 0x8000_0000, R_ARB_CADDR: 0, R_ARB_CTRL: 0, R_ARB_BASE: ARB_BUF_BASE, R_ARB_LEN: 64, R_ARB_STAT: 0, R_ARB_POS: 0, R_ATT: 0, R_BST_NCYC: 1, R_TRG_PERIOD: 122880,
                   R_BST_CTRL: 0, R_TRG_CTRL: 0, R_TRG_DELAY: 0, R_SYNC_CTRL: 0, R_TRG_STAT: 0,
                   R_TT_FTW: 0, R_TT_FTW + 4: 0, R_TT_POFF: 0, R_TT_AMP: 0x4000_4000, R_MOD_FTW_HI: 0, R_CTRL: 0,
@@ -166,6 +177,7 @@ class _SimRegs:
             for j in range(4):
                 self.r[R_MT + 16 * k + 4 * j] = 0x4000 if j == 3 and k < 2 else 0
         self.invs = [0] * 8 + [0x10000]
+        self.seq_tab = [0] * (4 * SEQ_N)
         self.r[R_INVS_CADDR] = 0
         self.t0 = time.monotonic()
 
@@ -233,8 +245,13 @@ class _SimRegs:
             self.r[off] = val & 0x1F7
         elif off == R_DACPH:
             self.r[off] = val & 0x1FF
+        elif off == R_SEQ_ADDR:
+            self.r[off] = val & 0x3FF
+        elif off == R_SEQ_DATA:
+            self.seq_tab[self.r[R_SEQ_ADDR]] = val & 0xFFFF_FFFF
+            self.r[R_SEQ_ADDR] = (self.r[R_SEQ_ADDR] + 1) & 0x3FF
         elif off == R_ARB_CTRL:
-            self.r[off] = val & 15
+            self.r[off] = val & 31
             self.r[R_ARB_STAT] = (self.r[R_ARB_STAT] & 4) | (1 if val & 1 else 0)
         elif off == R_ARB_STAT:
             if val & 4:
@@ -268,6 +285,24 @@ def _to_i16(a, iq, chunk=1 << 22):
         else:
             out[i:i + c.size] = np.clip(c, -32768, 32767)
     return out
+
+
+class _ArrWave:
+    """Массив как arbfile.Wave (для arb_seq_load): chunks/peak/n/iq."""
+
+    def __init__(self, a):
+        self.a, self.n, self.iq = a, a.size, a.dtype.kind == "c"
+        self.scale = 1.0 / 32767 if a.dtype.kind in "iu" else 1.0   # коды -> ±1
+
+    def chunks(self, start=0, count=None, size=1 << 21):
+        end = self.n if count is None else min(self.n, start + count)
+        for i in range(start, end, size):
+            c = self.a[i:min(end, i + size)]
+            yield c * self.scale if self.scale != 1.0 else c
+
+    def peak(self, start=0, count=None):
+        import numpy as np
+        return max((float(np.abs(c).max()) for c in self.chunks(start, count) if c.size), default=0.0)
 
 
 class _ArbBuf:
@@ -387,6 +422,7 @@ class Awg:
         self.arb_lock = threading.Lock()   # одна загрузка буфера за раз
         self.arb_src_file = None if sim else ARB_SRC_FILE
         self._arb_src_sim = None
+        self.seq = None          # секвенсор: {"segs", "iq", "rate", "steps"} после arb_seq_load
 
     def _load_mod(self):
         """Восстановить параметры модуляции из регистров (после перезапуска)."""
@@ -445,7 +481,7 @@ class Awg:
         t["trig_period"] = rd(R_TRG_PERIOD) / self.fs
         t["trig_delay"] = rd(R_TRG_DELAY) / self.fs
         y = rd(R_SYNC_CTRL)
-        t["sync_src"] = SYNC_SOURCES[y & 7] if y & 7 < len(SYNC_SOURCES) else "off"
+        t["sync_src"] = SYNC_SOURCES[y & 15] if y & 15 < len(SYNC_SOURCES) else "off"
         t["sync_inv"] = bool(y & 0x100)
 
     def _check_trig(self, t):
@@ -453,6 +489,8 @@ class Awg:
                        ("trig_edge", ["rise", "fall"]), ("sync_src", SYNC_SOURCES)):
             if t[k] not in lst:
                 raise AwgError("%s: неизвестное значение %r" % (k, t[k]))
+        if t["sync_src"] == "arb_mark" and self.version < 0x0003_000C:
+            raise AwgError("Arb: секвенсор — нужен битстрим v3.12+")
         t["bst_cycles"] = int(_clamp(int(t["bst_cycles"]), 1, _TICKS_MAX))
         t["trig_period"] = _clamp(float(t["trig_period"]), 2 / self.fs, _TICKS_MAX / self.fs)
         t["trig_delay"] = _clamp(float(t["trig_delay"]), 0.0, _TICKS_MAX / self.fs)
@@ -499,13 +537,20 @@ class Awg:
         if arb and arb.get("src") and self.version >= 0x0003_0008:
             src = arb["src"]
             try:                     # буфер DDR после перезагрузки пуст — загрузить снова
-                self.arb_load_file(**{k: src.get(k) for k in
-                                      ("path", "fmt", "rate", "normalize", "gain",
-                                       "start", "count", "periodic") if k in src})
+                if "seq" in src:
+                    q = src["seq"]
+                    self.arb_seq_load(q["segs"], q.get("rate"), q.get("normalize", True),
+                                      q.get("gain", 1.0), q.get("periodic", False))
+                    if src.get("steps"):
+                        self.arb_seq_set(src["steps"])
+                else:
+                    self.arb_load_file(**{k: src.get(k) for k in
+                                          ("path", "fmt", "rate", "normalize", "gain",
+                                           "start", "count", "periodic") if k in src})
                 if arb.get("on"):
                     self.arb_start(arb.get("mode", "loop"))
-            except (AwgError, OSError, TypeError) as e:
-                print("Arb: не удалось восстановить %s: %s" % (src.get("path"), e), flush=True)
+            except (AwgError, OSError, TypeError, KeyError) as e:
+                print("Arb: не удалось восстановить %s: %s" % (src.get("path") or "seq", e), flush=True)
         self.level_auto = bool(d.pop("level_auto", False))
         params = {k: v for k, v in d.items() if k in self._SNAP_KEYS or k == "freq"}
         if params.get("wave") in ("twotone", "multitone"):   # сначала выйти из модуляции/свипа
@@ -539,25 +584,24 @@ class Awg:
                 w(R_ARB_CDATA, v & 0x3FFFF)
         self._arb_coef = True
 
-    def _arb_put(self, chunks, iq, n, rate, periodic):
-        """Записать форму в буфер DDR потоком. chunks() — итератор кусков
-        (float ±1 / complex / целые коды); n — отсчётов. Возвращает длину
-        в буфере (отсчётов)."""
-        import numpy as np
-        self._need_arb()
+    def _arb_step(self, rate):
+        """(rs, STEP) для частоты отсчётов rate (None — fs)."""
         rate = float(self.fs if rate is None else rate)
         rs = abs(rate - self.fs) > 1e-6 * self.fs
-        if iq or rs:
-            self._need_arb_rs()
         if not 0 < rate <= self.fs * (1 + 1e-6):
             raise AwgError("Arb: частота отсчётов %g Гц вне 0…%g" % (rate, self.fs))
         step = int(round(rate / self.fs * 2 ** 32))
         if rs and not 1 <= step < 2 ** 32:
             raise AwgError("Arb: частота отсчётов %g Гц слишком мала" % rate)
+        return rs, step
+
+    @staticmethod
+    def _arb_layout(n, iq, periodic):
+        """Длина n отсчётов -> (повторов, взять, дополнить нулями): в буфере
+        rep·keep + pad, кратно 64 словам."""
         if n <= 0:
             raise AwgError("Arb: пустая форма")
         g = ARB_ALIGN // 2 if iq else ARB_ALIGN     # кратность в отсчётах
-        wps = 2 if iq else 1                        # слов на отсчёт
         rep, keep, pad = 1, n, 0
         if n % g:
             if periodic and n <= ARB_TILE_MAX:
@@ -566,6 +610,41 @@ class Awg:
                 keep = n - n % g                    # длинная запись: хвост < 64 слов
             else:
                 pad = g - n % g
+        return rep, keep, pad
+
+    def _arb_write(self, off, chunks, iq, layout):
+        """Записать форму в буфер с байтового смещения off потоком."""
+        import numpy as np
+        rep, keep, pad = layout
+        wps = 2 if iq else 1
+        conv = (lambda c: _to_i16(c if c.dtype.kind == "c" else c.astype(np.complex64), True)) \
+            if iq else (lambda c: _to_i16(c, False))
+        if rep > 1:
+            a = np.concatenate([conv(np.asarray(c)) for c in chunks()])[:keep * wps]
+            self.arbbuf.write(off, np.tile(a, rep))
+            return
+        left = keep * wps
+        for c in chunks():
+            a = conv(np.asarray(c))[:left]
+            self.arbbuf.write(off, a)
+            off += a.nbytes
+            left -= a.size
+            if left <= 0:
+                break
+        if pad:
+            self.arbbuf.write(off, np.zeros(pad * wps, "<i2"))
+
+    def _arb_put(self, chunks, iq, n, rate, periodic):
+        """Записать форму в буфер DDR потоком. chunks() — итератор кусков
+        (float ±1 / complex / целые коды); n — отсчётов. Возвращает длину
+        в буфере (отсчётов)."""
+        self._need_arb()
+        rs, step = self._arb_step(rate)
+        if iq or rs:
+            self._need_arb_rs()
+        layout = self._arb_layout(n, iq, periodic)
+        rep, keep, pad = layout
+        wps = 2 if iq else 1                        # слов на отсчёт
         total = keep * rep + pad
         if total * wps * 2 > ARB_BUF_SIZE:
             raise AwgError("Arb: %d отсчётов не помещается в буфер (%d)"
@@ -575,20 +654,8 @@ class Awg:
                 self.regs.write(R_ARB_CTRL, 0)
                 if rs:
                     self._arb_load_coef()
-            if rep > 1:
-                a = np.concatenate([_to_i16(np.asarray(c), iq) for c in chunks()])
-                self.arbbuf.write(0, np.tile(a, rep))
-            else:
-                off, left = 0, keep * wps
-                for c in chunks():
-                    a = _to_i16(np.asarray(c), iq)[:left]
-                    self.arbbuf.write(off, a)
-                    off += a.nbytes
-                    left -= a.size
-                    if left <= 0:
-                        break
-                if pad:
-                    self.arbbuf.write(off, np.zeros(pad * wps, "<i2"))
+            self.seq = None                         # сегменты секвенсора затёрты
+            self._arb_write(0, chunks, iq, layout)
             with self.lock:
                 self.regs.write(R_ARB_BASE, ARB_BUF_BASE)
                 self.regs.write(R_ARB_LEN, total * wps)
@@ -597,6 +664,172 @@ class Awg:
                     self.regs.write(R_ARB_CTRL, (ARB_CTL_IQ if iq else 0) | (ARB_CTL_RS if rs else 0))
                 self.arb_src_len = n
         return total
+
+    # ---- секвенсор (v3.12+) ----------------------------------------------------
+    def _need_seq(self):
+        if self.version < 0x0003_000C:
+            raise AwgError("Arb: секвенсор — нужен битстрим v3.12+")
+
+    def arb_seq_load(self, segs, rate=None, normalize=True, gain=1.0, periodic=False):
+        """Загрузить сегменты секвенсора в буфер подряд.
+
+        segs — список: путь к файлу, dict {path, fmt, rate, start, count, name}
+        (как arb_load_file) или массив (как arb_load; частота — rate).
+        Частота отсчётов у всех сегментов должна совпадать (один пересчёт на
+        всё); если хоть один сегмент I/Q — все играются как I/Q (вещественные
+        — I, Q = 0). normalize — общий пик всех сегментов к 0.95 полной шкалы
+        (соотношение уровней сохраняется), затем × gain. Длина сегмента
+        дополняется нулями до кратной 64 словам (periodic — повторяется целое
+        число раз, как в arb_load). Шаги — по одному на сегмент по порядку,
+        по кругу; задать свои — arb_seq_set(). Воспроизведение
+        останавливается; запуск — arb_start("seq"). Источник сохраняется,
+        если все сегменты — файлы."""
+        import arbfile
+        import numpy as np
+        self._need_seq()
+        if not segs:
+            raise AwgError("Arb: нет сегментов")
+        if len(segs) > SEQ_N:
+            raise AwgError("Arb: сегментов больше %d" % SEQ_N)
+        waves, srcs = [], []
+        for i, sg in enumerate(segs):
+            if isinstance(sg, str):
+                sg = {"path": sg}
+            if isinstance(sg, dict):
+                try:
+                    w = arbfile.open_wave(sg["path"], sg.get("fmt"), sg.get("rate"))
+                except arbfile.ArbFileError as e:
+                    raise AwgError("Arb: %s" % e)
+                start = max(0, int(sg.get("start") or 0))
+                cnt = sg.get("count")
+                n = w.n - start if cnt is None else min(int(cnt), w.n - start)
+                if n <= 0:
+                    raise AwgError("Arb: участок вне файла (%d отсчётов)" % w.n)
+                srcs.append({"path": os.path.abspath(sg["path"]), "fmt": sg.get("fmt") or None,
+                             "rate": float(sg["rate"]) if sg.get("rate") else None,
+                             "start": start, "count": int(cnt) if cnt is not None else None,
+                             "name": sg.get("name") or os.path.basename(sg["path"])})
+                waves.append((w, start, n, w.rate))
+            else:
+                a = np.asarray(sg).ravel()
+                srcs.append(None)
+                waves.append((_ArrWave(a), 0, a.size, rate))
+        rate_arg = float(rate) if rate else None
+        rates = [r for _, _, _, r in waves if r]
+        if rate is None and not rates:
+            rate = float(self.fs)
+        rate = float(rate) if rate is not None else float(rates[0])
+        for r in rates:
+            if abs(r - rate) > 1e-9 * rate:
+                raise AwgError("Arb: у сегментов разная частота отсчётов (%g и %g Гц)" % (rate, r))
+        rs, step = self._arb_step(rate)
+        iq = any(w.iq for w, _, _, _ in waves)
+        if iq or rs:
+            self._need_arb_rs()
+        g = float(gain)
+        if normalize:
+            pk = max(w.peak(st, n) for w, st, n, _ in waves)
+            if pk > 0:
+                g *= ARB_NORM / pk
+        wps = 2 if iq else 1
+        lays = [self._arb_layout(n, iq, periodic) for _, _, n, _ in waves]
+        lens = [k * r + p for r, k, p in lays]
+        if sum(lens) * wps * 2 > ARB_BUF_SIZE:
+            raise AwgError("Arb: %d отсчётов не помещается в буфер (%d)"
+                           % (sum(lens), ARB_BUF_SIZE // 2 // wps))
+        with self.arb_lock:
+            with self.lock:
+                self.regs.write(R_ARB_CTRL, 0)
+                if rs:
+                    self._arb_load_coef()
+            off, info = 0, []
+            for i, ((w, st, n, _), lay, ln) in enumerate(zip(waves, lays, lens)):
+                self._arb_write(off, lambda w=w, st=st, n=n: (c * g for c in w.chunks(st, n)), iq, lay)
+                info.append({"name": srcs[i]["name"] if srcs[i] else "seg%d" % i,
+                             "off": off, "len": ln, "src_len": n, "duration": ln / rate})
+                off += ln * wps * 2
+            self.seq = {"segs": info, "iq": iq, "rate": rate, "steps": None}
+            with self.lock:
+                self.regs.write(R_ARB_BASE, ARB_BUF_BASE)
+                self.regs.write(R_ARB_LEN, lens[0] * wps)
+                self.regs.write(R_ARB_STEP, step & 0xFFFF_FFFF if rs else 0x8000_0000)
+                self.regs.write(R_ARB_CTRL, (ARB_CTL_IQ if iq else 0) | (ARB_CTL_RS if rs else 0))
+                self.arb_src_len = lens[0]
+        self.arb_seq_set([{"seg": i} for i in range(len(info))], _save=False)
+        if all(srcs):
+            self._arb_src_set({"seq": {"segs": srcs, "rate": rate_arg, "normalize": bool(normalize),
+                "gain": float(gain), "periodic": bool(periodic)},
+                "steps": self.seq["steps"], "info": {"iq": iq, "rate": rate, "gain_eff": g}})
+        else:
+            self._arb_src_set(None)
+        return self.seq
+
+    def _seq_check(self, steps):
+        segs = self.seq["segs"]
+        names = {sg["name"]: i for i, sg in enumerate(segs)}
+        if not steps:
+            raise AwgError("Arb: нет шагов")
+        if len(steps) > SEQ_N:
+            raise AwgError("Arb: шагов больше %d" % SEQ_N)
+        out = []
+        for i, st in enumerate(steps):
+            st = dict(st)
+            sg = st.get("seg", 0)
+            if isinstance(sg, str) and sg in names:
+                sg = names[sg]
+            try:
+                sg = int(sg)
+            except (TypeError, ValueError):
+                raise AwgError("Arb: шаг %d — нет сегмента %r" % (i + 1, st.get("seg")))
+            if not 0 <= sg < len(segs):
+                raise AwgError("Arb: шаг %d — нет сегмента %r" % (i + 1, st.get("seg")))
+            nx = st.get("next")
+            nx = (i + 1) % len(steps) if nx is None else int(nx)
+            if not 0 <= nx < len(steps):
+                raise AwgError("Arb: шаг %d — переход на несуществующий шаг %d" % (i + 1, nx + 1))
+            loops = int(st.get("loops", 1))
+            if not 0 <= loops <= SEQ_LOOPS_MAX:
+                raise AwgError("Arb: шаг %d — повторов %d вне 0…%d" % (i + 1, loops, SEQ_LOOPS_MAX))
+            out.append({"seg": sg, "loops": loops, "wait": bool(st.get("wait", False)),
+                        "mark": bool(st.get("mark", False)), "stop": bool(st.get("stop", False)),
+                        "next": nx})
+        return out
+
+    def arb_seq_set(self, steps, _save=True):
+        """Таблица шагов секвенсора: список dict
+          seg   — номер сегмента (или имя),
+          loops — повторов (0 — повторять до запуска, затем следующий шаг;
+                  переход на границе прохода, после уже прочитанных в FIFO
+                  ~4096 отсчётов),
+          wait  — перед первым проходом шага ждать запуска (как у бурста),
+          mark  — маркер на выходе sync (sync_src = arb_mark) во время шага,
+          stop  — после шага остановиться (выход 0, до arb_start),
+          next  — номер следующего шага (по умолчанию следующий, после
+                  последнего — 0).
+        Если секвенсор играет — перезапускается с шага 0."""
+        self._need_seq()
+        if not self.seq:
+            raise AwgError("Arb: сегменты секвенсора не загружены")
+        steps = self._seq_check(steps)
+        segs, wps = self.seq["segs"], 2 if self.seq["iq"] else 1
+        with self.lock:
+            self.regs.write(R_SEQ_ADDR, 0)
+            for st in steps:
+                sg = segs[st["seg"]]
+                for v in (ARB_BUF_BASE + sg["off"], sg["len"] * wps, st["loops"],
+                          st["next"] | (SEQ_WAIT if st["wait"] else 0)
+                          | (SEQ_MARK if st["mark"] else 0) | (SEQ_STOP if st["stop"] else 0)):
+                    self.regs.write(R_SEQ_DATA, v)
+            c = self.regs.read(R_ARB_CTRL)
+            if c & ARB_CTL_SEQ and c & 1:
+                self.regs.write(R_ARB_CTRL, c)         # перезапуск с шага 0
+        self.seq["steps"] = steps
+        if _save:
+            src = self.arb_source()
+            if src and "seq" in src:
+                src["steps"] = steps
+                self._arb_src_set(src)
+        return steps
 
     def arb_load(self, x, rate=None, periodic=True):
         """Загрузить форму из массива в буфер DDR.
@@ -685,13 +918,25 @@ class Awg:
 
     def arb_start(self, mode="loop"):
         """Запустить воспроизведение буфера: loop — по кругу, single — один
-        проход на каждый триггер (источник — как у бурста, trigger())."""
+        проход на каждый триггер (источник — как у бурста, trigger()),
+        seq — по шагам секвенсора (arb_seq_load / arb_seq_set). Повторный
+        запуск — с начала."""
         self._need_arb()
         if mode not in ARB_MODES:
             raise AwgError("Arb: неизвестный режим %r" % (mode,))
+        if mode == "seq":
+            self._need_seq()
+            if not self.seq or not self.seq.get("steps"):
+                raise AwgError("Arb: сегменты секвенсора не загружены")
+        elif self.seq:                                 # первый сегмент как одна форма
+            wps = 2 if self.seq["iq"] else 1
+            with self.lock:
+                self.regs.write(R_ARB_BASE, ARB_BUF_BASE)
+                self.regs.write(R_ARB_LEN, self.seq["segs"][0]["len"] * wps)
         with self.lock:
             fmt = self.regs.read(R_ARB_CTRL) & (ARB_CTL_IQ | ARB_CTL_RS)
-            self.regs.write(R_ARB_CTRL, fmt | 1 | (2 if mode == "single" else 0))
+            self.regs.write(R_ARB_CTRL, fmt | 1 | (2 if mode == "single" else 0)
+                            | (ARB_CTL_SEQ if mode == "seq" else 0))
 
     def arb_stop(self):
         with self.lock:
@@ -704,12 +949,17 @@ class Awg:
         iq, rs = bool(c & ARB_CTL_IQ), bool(c & ARB_CTL_RS)
         rate = rd(R_ARB_STEP) / 2 ** 32 * self.fs if rs else float(self.fs)
         ns = n // (2 if iq else 1)
-        return {"arb_on": bool(c & 1), "arb_mode": ARB_MODES[c >> 1 & 1],
+        st_ = {}
+        if self.version >= 0x0003_000C:
+            st_ = {"arb_armed": bool(st & 8), "arb_done": bool(st & 16),
+                   "arb_step": st >> 8 & 0xFF, "arb_seq": self.seq}
+        return dict(st_, **{"arb_on": bool(c & 1),
+                "arb_mode": "seq" if c & ARB_CTL_SEQ else ARB_MODES[c >> 1 & 1],
                 "arb_iq": iq, "arb_rate": rate, "arb_src": self.arb_source(),
                 "arb_len": ns, "arb_src_len": self.arb_src_len,
                 "arb_duration": ns / rate, "arb_ready": bool(st & 1),
                 "arb_playing": bool(st & 2), "arb_underrun": bool(st & 4),
-                "arb_pos": rd(R_ARB_POS) // (2 if iq else 1)}
+                "arb_pos": rd(R_ARB_POS) // (2 if iq else 1)})
 
     def set_atten(self, db):
         """Аттенюатор PE4302, 0..31.5 дБ, округление до 0.5 дБ. Сразу."""

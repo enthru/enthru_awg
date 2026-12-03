@@ -22,7 +22,9 @@ module tb_arb_rs;
     localparam int NS = 1000;                         // отсчётов в буфере (100 периодов)
 
     arb_engine u (
-        .clk, .rstn, .en_i(en), .mode_i(1'b0), .iq_i(1'b1),
+        .clk, .rstn, .en_i(en), .mode_i(1'b0), .iq_i(1'b1), .seq_i(1'b0),
+        .seq_we_i(1'b0), .seq_waddr_i(10'd0), .seq_wdata_i(32'd0),
+        .done_o(), .mark_o(), .entry_o(),
         .base_i(32'h0), .len_i(28'(2 * NS)), .restart_i(1'b0), .trig_i(1'b0), .adv_i(adv),
         .sample_o(xi), .sample_q_o(xq), .pass_o(pass), .play_o(play), .ready_o(ready),
         .armed_o(armed), .underrun_o(underrun), .pos_o(pos),

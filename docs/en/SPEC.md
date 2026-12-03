@@ -180,8 +180,10 @@ Everything runs at 122.88 MHz, 1 sample per clock.
 - **Modes:** loop, one pass per trigger; sync — pass start / pass active.
 - **Files:** SigMF, WAV, raw, CSV, NPY — parsed on the board (numpy).
 - BRAM Arb and the table DDS mode were not built: the DDR buffer with the
-  interpolator covers them. **Sequencer (v2):** a list of segments {address,
-  length, repeats, wait for trigger, jump} — not yet.
+  interpolator covers them.
+- **Sequencer — done (v3.12):** up to 256 steps {segment, loops (0 — until a
+  trigger), wait for trigger, marker, stop, jump}, gapless transitions (pass
+  descriptors in a FIFO next to the data). Details — `docs/arb.md`.
 
 ### 4.4 Output processing
 
@@ -409,7 +411,7 @@ sw/
 | M3 | Functions | AM/FM/PM/FSK/PSK/PWM modulation — done (M3a); lin/log sweep — done (M3b); two-tone (IMD3), burst, trigger, sync — done (M3c); PE4302 attenuator — done; ILI9341 display link — done, status screen — next; SCPI — done |
 | M3d | Arb / IQ | DDR buffer + HP0 reader, interpolator, I/Q, file formats, web, CLI — done |
 | M3e | Languages | web, CLI and docs in Russian and English — done |
-| M4 | Bells and whistles | multitone (8 tones), inv-sinc — done; sequencer, 10 MHz reference |
+| M4 | Bells and whistles | multitone (8 tones), inv-sinc, sequencer — done; 10 MHz reference |
 | M5 | Analog v2 | attenuator, offset, **calibration in volts (Vpp / dBm)**, DAC clock phase tuning — postponed: functionality first, accuracy later |
 
 ---

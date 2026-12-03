@@ -24,7 +24,11 @@ Arb (файлы форм — в --arb-dir, по умолчанию /var/lib/enth
                              -> сведения о файле и превью (буфер не трогается)
   POST /api/arb/load         те же поля + "periodic", "mode", "play" — загрузить
                              в буфер; play — запустить и выбрать форму Arb
-  POST /api/arb/start        {"mode": "loop"|"single"}
+  POST /api/arb/seq          {"steps": [{"file","loops","wait","mark","stop","next"}],
+                              "rate", "normalize", "play"} — секвенсор: файлы шагов
+                             -> сегменты в буфере (загружаются, только если набор
+                             файлов/частота изменились), таблица шагов; play — запуск
+  POST /api/arb/start        {"mode": "loop"|"single"|"seq"}
   POST /api/arb/stop
   GET  /api/arb/preview      превью загруженной формы
 
@@ -109,6 +113,34 @@ class Handler(BaseHTTPRequestHandler):
             self._pv_cache[key] = out
         return out
 
+    def _arb_seq(self, req):
+        """Секвенсор из веба: шаги ссылаются на файлы каталога Arb; одинаковые
+        файлы — один сегмент."""
+        a = self.awg
+        steps = req.get("steps") or []
+        files, out = [], []
+        for st in steps:
+            path = self._arb_path(st.get("file"))
+            if path not in files:
+                files.append(path)
+            out.append({"seg": files.index(path), "loops": _num(st.get("loops"), int) or 0,
+                        "wait": bool(st.get("wait")), "mark": bool(st.get("mark")),
+                        "stop": bool(st.get("stop")), "next": _num(st.get("next"), int)})
+        if not out:
+            raise ValueError("нет шагов")
+        rate, norm = _num(req.get("rate")), bool(req.get("normalize", True))
+        src = a.arb_source() or {}
+        q = src.get("seq") or {}
+        same = (a.seq is not None and [x["path"] for x in q.get("segs", [])] == files
+                and q.get("rate") == rate and q.get("normalize") == norm)
+        if not same:
+            a.arb_seq_load([{"path": f} for f in files], rate, norm)
+        a.arb_seq_set(out)
+        if req.get("play"):
+            a.arb_start("seq")
+            a.set(wave="arb")
+        return a.state()
+
     @staticmethod
     def awg_buf_bytes():
         from awg import ARB_BUF_SIZE
@@ -184,6 +216,13 @@ class Handler(BaseHTTPRequestHandler):
                 src = self.awg.arb_source()
                 if not src:
                     return self._json({"info": None, "preview": None})
+                gain = None
+                if "seq" in src:          # секвенсор — первый сегмент первого шага
+                    q, steps = src["seq"], src.get("steps") or [{"seg": 0}]
+                    sg = q["segs"][steps[0]["seg"]]
+                    gain = (src.get("info") or {}).get("gain_eff")
+                    src = dict(sg, rate=sg.get("rate") or q.get("rate"), normalize=gain is None,
+                               gain=gain or q.get("gain"))
                 p = {k: src.get(k) for k in ARB_KEYS}
                 p["gain"] = p["gain"] or 1.0
                 p["start"] = p["start"] or 0
@@ -249,6 +288,8 @@ class Handler(BaseHTTPRequestHandler):
             st = a.state()
             st["arb_info"] = info
             return self._json(st)
+        if cmd == "seq":
+            return self._json(self._arb_seq(req))
         if cmd == "start":
             a.arb_start(req.get("mode", "loop"))
         elif cmd == "stop":

@@ -38,7 +38,7 @@ def q(cmd):
     f.write(cmd.encode() + b"\n"); f.flush()
     return f.readline().decode().strip()
 
-print(q("*IDN?"))                     # enthru,AWG1,0,3.11
+print(q("*IDN?"))                     # enthru,AWG1,0,3.12
 q("*RST;:FREQ 7.1 MHz;:POW -20;:OUTP ON;*OPC?")
 q("FREQ:STAR 1kHz;STOP 10MHz;:SWE:SPAC LOG;TIME 2;STAT ON;*OPC?")
 print(q("SYST:ERR?"))                 # 0,"No error"
@@ -69,7 +69,7 @@ pyvisa: ресурс `TCPIP::192.168.100.21::5025::SOCKET`,
 | `[SOURce:]POWer[:LEVel][:IMMediate][:AMPLitude]` | −100…0 dBFS | итоговый уровень: аттенюатор + ЦАП |
 | `OUTPut:ATTenuation` | 0…31.5 дБ | PE4302, шаг 0.5 |
 | `OUTPut:CLIP?`, `OUTPut:CLIP:CLEar` | | признак клипа |
-| `OUTPut:SYNC:SOURce` | `OFF CARRier BURSt TRIGger MARKer SWEep ASTart APLay` | выход J6.15 (ASTart/APLay — начало прохода Arb / идёт проход) |
+| `OUTPut:SYNC:SOURce` | `OFF CARRier BURSt TRIGger MARKer SWEep ASTart APLay AMARker` | выход J6.15 (ASTart/APLay — начало прохода Arb / идёт проход, AMARker — шаг секвенсора с маркером) |
 | `OUTPut:SYNC:POLarity` | `NORMal INVerted` | |
 
 ## Форма и частота
@@ -187,10 +187,16 @@ pyvisa: ресурс `TCPIP::192.168.100.21::5025::SOCKET`,
 | `[SOURce:]ARB:GAIN`, `ARB:NORMalize ON\|OFF` | усиление; нормировка пика к 95 % |
 | `[SOURce:]ARB:RANGe <начало>,<число>\|ALL` | участок файла, отсчёты |
 | `[SOURce:]ARB:LOAD "имя"` | загрузить в буфер с параметрами выше; запрос — имя загруженного |
-| `[SOURce:]ARB:MODE` | `LOOP SINGle` (один проход на триггер) |
+| `[SOURce:]ARB:MODE` | `LOOP SINGle SEQuence` (один проход на триггер / секвенсор) |
 | `[SOURce:]ARB:RUN`, `ARB:STOP`, `ARB:RUN?` | пуск / стоп / играет ли |
 | `[SOURce:]ARB:POINts?`, `ARB:DURation?`, `ARB:IQ?`, `ARB:UNDerrun?` | длина, с, I/Q ли, был ли недобор данных |
 | `[SOURce:]ARB:CENTer?` | несущая из файла (0 — нет) |
+| `[SOURce:]ARB:SEQuence:CLEar` | очистить список шагов (в сеансе SCPI) |
+| `[SOURce:]ARB:SEQuence:STEP "имя",<повторов>[,<ждать>,<маркер>,<стоп>[,<далее>]]` | добавить шаг: повторов `0`/`TRIGger` — до триггера; флаги `0/1`; далее — номер шага с 1 (по умолчанию следующий) |
+| `[SOURce:]ARB:SEQuence:STEP? <n>` | шаг n: `"имя",повторов,ждать,маркер,стоп,далее` |
+| `[SOURce:]ARB:SEQuence:COUNt?` | шагов в списке |
+| `[SOURce:]ARB:SEQuence:LOAD` | загрузить сегменты (FORM, SRAT, GAIN, NORM — как у LOAD) и таблицу в прибор |
+| `[SOURce:]ARB:SEQuence:CURRent?`, `WAITing?`, `DONE?` | играющий шаг (с 1), ждёт ли триггер, остановлен ли шагом «стоп» |
 
 Чтобы форма шла на выход — `FUNC ARB`; несущая I/Q — `FREQ`.
 
@@ -201,6 +207,14 @@ f.write(b'MMEM:DOWN:FNAM "wefax.wav"\n')
 f.write(b"MMEM:DOWN:DATA #" + str(len(n)).encode() + n + data + b"\n"); f.flush()
 q('ARB:SRAT AUTO;FORM AUTO;LOAD "wefax.wav";MODE SING;RUN;:FUNC ARB;*OPC?')
 q("FREQ %s;:OUTP ON;:TRIG;*OPC?" % q("ARB:CENT?"))
+```
+
+Секвенсор (битстрим v3.12+, подробно — `docs/arb.md`): преамбула по триггеру,
+10 повторов данных, затем пауза до следующего триггера:
+
+```python
+q('ARB:SEQ:CLE;STEP "pre.cs16",1,1;STEP "data.cs16",10;STEP "idle.cs16",0,0,1')
+q("ARB:SRAT 1e6;SEQ:LOAD;:ARB:MODE SEQ;RUN;:FUNC ARB;:OUTP:SYNC:SOUR AMAR;*OPC?")
 ```
 
 ## Системные

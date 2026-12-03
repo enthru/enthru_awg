@@ -39,7 +39,7 @@ def q(cmd):
     f.write(cmd.encode() + b"\n"); f.flush()
     return f.readline().decode().strip()
 
-print(q("*IDN?"))                     # enthru,AWG1,0,3.11
+print(q("*IDN?"))                     # enthru,AWG1,0,3.12
 q("*RST;:FREQ 7.1 MHz;:POW -20;:OUTP ON;*OPC?")
 q("FREQ:STAR 1kHz;STOP 10MHz;:SWE:SPAC LOG;TIME 2;STAT ON;*OPC?")
 print(q("SYST:ERR?"))                 # 0,"No error"
@@ -70,7 +70,7 @@ pyvisa: resource `TCPIP::192.168.100.21::5025::SOCKET`,
 | `[SOURce:]POWer[:LEVel][:IMMediate][:AMPLitude]` | −100…0 dBFS | total level: attenuator + DAC |
 | `OUTPut:ATTenuation` | 0…31.5 dB | PE4302, 0.5 dB step |
 | `OUTPut:CLIP?`, `OUTPut:CLIP:CLEar` | | clip flag |
-| `OUTPut:SYNC:SOURce` | `OFF CARRier BURSt TRIGger MARKer SWEep ASTart APLay` | J6.15 output (ASTart/APLay — Arb pass start / pass in progress) |
+| `OUTPut:SYNC:SOURce` | `OFF CARRier BURSt TRIGger MARKer SWEep ASTart APLay AMARker` | J6.15 output (ASTart/APLay — Arb pass start / pass in progress, AMARker — sequencer step with marker) |
 | `OUTPut:SYNC:POLarity` | `NORMal INVerted` | |
 
 ## Waveform and frequency
@@ -189,10 +189,16 @@ web UI uses). Formats and parameters are as in [Arb/IQ](arb.md).
 | `[SOURce:]ARB:GAIN`, `ARB:NORMalize ON\|OFF` | gain; peak normalization to 95 % |
 | `[SOURce:]ARB:RANGe <start>,<count>\|ALL` | part of the file, in samples |
 | `[SOURce:]ARB:LOAD "name"` | load into the buffer with the settings above; the query returns the loaded name |
-| `[SOURce:]ARB:MODE` | `LOOP SINGle` (one pass per trigger) |
+| `[SOURce:]ARB:MODE` | `LOOP SINGle SEQuence` (one pass per trigger / sequencer) |
 | `[SOURce:]ARB:RUN`, `ARB:STOP`, `ARB:RUN?` | start / stop / is it playing |
 | `[SOURce:]ARB:POINts?`, `ARB:DURation?`, `ARB:IQ?`, `ARB:UNDerrun?` | length, s, I/Q or not, data underrun seen |
 | `[SOURce:]ARB:CENTer?` | carrier stored in the file (0 — none) |
+| `[SOURce:]ARB:SEQuence:CLEar` | clear the step list (per SCPI session) |
+| `[SOURce:]ARB:SEQuence:STEP "name",<loops>[,<wait>,<marker>,<stop>[,<next>]]` | append a step: loops `0`/`TRIGger` — until a trigger; flags `0/1`; next — step number from 1 (default — the following one) |
+| `[SOURce:]ARB:SEQuence:STEP? <n>` | step n: `"name",loops,wait,marker,stop,next` |
+| `[SOURce:]ARB:SEQuence:COUNt?` | steps in the list |
+| `[SOURce:]ARB:SEQuence:LOAD` | load the segments (FORM, SRAT, GAIN, NORM — as for LOAD) and the table into the instrument |
+| `[SOURce:]ARB:SEQuence:CURRent?`, `WAITing?`, `DONE?` | playing step (from 1), waiting for a trigger, stopped by a "stop" step |
 
 To send the waveform to the output use `FUNC ARB`; the I/Q carrier is `FREQ`.
 
@@ -203,6 +209,14 @@ f.write(b'MMEM:DOWN:FNAM "wefax.wav"\n')
 f.write(b"MMEM:DOWN:DATA #" + str(len(n)).encode() + n + data + b"\n"); f.flush()
 q('ARB:SRAT AUTO;FORM AUTO;LOAD "wefax.wav";MODE SING;RUN;:FUNC ARB;*OPC?')
 q("FREQ %s;:OUTP ON;:TRIG;*OPC?" % q("ARB:CENT?"))
+```
+
+Sequencer (bitstream v3.12+, details — `docs/arb.md`): a preamble on a
+trigger, 10 loops of data, then idle until the next trigger:
+
+```python
+q('ARB:SEQ:CLE;STEP "pre.cs16",1,1;STEP "data.cs16",10;STEP "idle.cs16",0,0,1')
+q("ARB:SRAT 1e6;SEQ:LOAD;:ARB:MODE SEQ;RUN;:FUNC ARB;:OUTP:SYNC:SOUR AMAR;*OPC?")
 ```
 
 ## System

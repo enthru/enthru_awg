@@ -1,4 +1,4 @@
-# AWG register map (v3.11)
+# AWG register map (v3.12)
 
 **English** · [Русский](../regmap.md)
 
@@ -54,20 +54,22 @@ shadow value) and moved to the working registers atomically by writing
 | 0xAC | TRG_PERIOD | RW* | timer period, clocks (reset 122880 = 1 ms) |
 | 0xB0 | TRG_DELAY | RW* | delay from event to start, clocks |
 | 0xB4 | TRG_CMD | W | bit 0 — software trigger (with any source), bit 1 — stop burst. Immediate, no APPLY |
-| 0xB8 | SYNC_CTRL | RW* | J6.15 output: `[2:0]` 0 — 0, 1 carrier square, 2 burst gate, 3 trigger (1 µs), 4 sweep marker, 5 sweep pass start (1 µs), 6 Arb pass start (1 µs), 7 Arb pass active; `[8]` invert |
+| 0xB8 | SYNC_CTRL | RW* | J6.15 output: `[3:0]` 0 — 0, 1 carrier square, 2 burst gate, 3 trigger (1 µs), 4 sweep marker, 5 sweep pass start (1 µs), 6 Arb pass start (1 µs), 7 Arb pass active, 8 sequencer step with MARK active; `[8]` invert |
 | 0xBC | TRG_STAT | R | bit 0 — J6.5 level, bit 1 — burst running, `[31:16]` trigger counter |
 | 0xC0 | ATT | RW | PE4302 attenuator: `[5:0]` code, 0.5 dB/LSB (0…31.5 dB). A write starts the transfer at once (~15 µs); a write during a transfer — the last code is sent. Read: `[31]` transfer in progress. 0 is sent after reset |
 | 0xC4 | LCD | RW | ILI9341 display control lines (immediate, no APPLY): `[0]` DC, `[1]` RST (pin level, 0 — reset), `[2]` backlight. 0 after reset. The SPI itself is PS SPI0 via EMIO (/dev/spidevN.0) |
-| 0xD0 | ARB_CTRL | RW | Arb, immediate (no APPLY): `[0]` enable, `[1]` mode: 0 — loop, 1 — one pass per trigger (source — TRG_CTRL), `[2]` I/Q — word pairs (I, Q), `[3]` resampling (ARB_STEP; 0 — one sample per clock). Any write restarts reading from ARB_BASE (BASE/LEN are latched at that moment) |
+| 0xD0 | ARB_CTRL | RW | Arb, immediate (no APPLY): `[0]` enable, `[1]` mode: 0 — loop, 1 — one pass per trigger (source — TRG_CTRL), `[2]` I/Q — word pairs (I, Q), `[3]` resampling (ARB_STEP; 0 — one sample per clock), `[4]` sequencer — play the SEQ table (mode `[1]` ignored). Any write restarts reading from ARB_BASE (BASE/LEN are latched at that moment) |
 | 0xD4 | ARB_BASE | RW | buffer byte address in DDR, `[6:0]` = 0 (multiple of 128). 0x2000_0000 after reset |
 | 0xD8 | ARB_LEN | RW | pass length in 16-bit words (I/Q — 2 words per sample), `[5:0]` = 0 (multiple of 64), up to 2^28−64 |
-| 0xDC | ARB_STAT | R/W1C | `[0]` FIFO filled (ready), `[1]` pass active, `[2]` underrun occurred (write 1 to clear) |
+| 0xDC | ARB_STAT | R/W1C | `[0]` FIFO filled (ready), `[1]` pass active, `[2]` underrun occurred (write 1 to clear), `[3]` waiting for a trigger, `[4]` sequence stopped (STOP), `[15:8]` playing step |
 | 0xE0 | ARB_POS | R | current word index within the pass |
 | 0xE4 | ARB_STEP | RW | waveform sample rate: Fin/fs·2^32 (with ARB_CTRL[3]). 0x8000_0000 after reset |
 | 0xE8 | ARB_CADDR | RW | interpolator coefficient address: `[14:10]` tap 0…31, `[9:0]` entry 0…512 |
 | 0xEC | ARB_CDATA | W | Q2.16 coefficient (`[17:0]`), written at ARB_CADDR, then ARB_CADDR + 1 |
 | 0xF0 | INVS_CADDR | RW | inv-sinc: coefficient number 0…8 for INVS_CDATA (immediate) |
 | 0xF4 | INVS_CDATA | RW* | Q2.16 coefficient (`[17:0]`, 65536 = 1.0) at INVS_CADDR, then INVS_CADDR + 1; read — at INVS_CADDR. c[k] (k < 8) — taps ±(8−k), c[8] — center. After reset δ (c[8] = 1.0) — no correction |
+| 0xF8 | SEQ_ADDR | RW | sequencer: table word for SEQ_DATA, `[9:2]` step 0…255, `[1:0]` word (immediate) |
+| 0xFC | SEQ_DATA | W | write the word at SEQ_ADDR, then SEQ_ADDR + 1. Step words: 0 BASE (byte, multiple of 128), 1 LEN (words, multiple of 64), 2 LOOPS (0 — until a trigger), 3 CTRL: `[7:0]` next step, `[8]` WAIT, `[9]` MARK, `[10]` STOP. Takes effect on restart (ARB_CTRL write) |
 | 0x100 + 0x10·k | MTk_FTW_LO | RW* | multitone, tone k = 0…7: frequency [31:0]. Tone 0 uses FTW (write ignored, reads 0) |
 | 0x104 + 0x10·k | MTk_FTW_HI | RW* | tone k frequency [47:32] |
 | 0x108 + 0x10·k | MTk_POFF | RW* | tone k phase, 2^32 = 360°. Tone 0 uses POFF (write ignored, reads 0) |
@@ -165,5 +167,15 @@ I/Q (ARB_CTRL[2]): y = I·cos(φ) − Q·sin(φ) >> 15 with saturation, φ — t
 DDS carrier phase (FTW, POFF, FM/PM, sweep), cos — the second sine (the
 two-tone one). With FTW = 0 the output is I. Then the common chain (AM, AMPL,
 OFFS).
+
+Sequencer (ARB_CTRL[4]): starts at step 0; a step is LOOPS passes of the segment
+{BASE, LEN}, then step NEXT (STOP — stop, output 0, ARB_STAT[4]). WAIT — wait
+for a trigger before the first pass. LOOPS = 0 — repeat until a trigger arrives
+during the step; the switch happens at the nearest pass boundary not yet fetched
+from DDR (after the passes in the FIFO, up to 4096 samples). The DDR reader walks
+the table ahead and puts a descriptor of every pass (length, WAIT, MARK, step
+number) into a 64-entry FIFO — no gaps between passes. Without the sequencer —
+one virtual entry from ARB_BASE/LEN: mode 0 — LOOPS = 0, mode 1 — LOOPS = 1 + WAIT.
+Test — tb_arb (tests 5–7).
 
 An unknown address reads as `0xDEADBEEF` (including 0x180…0xFFFF).

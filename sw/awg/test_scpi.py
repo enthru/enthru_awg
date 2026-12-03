@@ -43,7 +43,7 @@ def main():
     def err():
         return q("SYST:ERR?")
 
-    check("*IDN?", q("*IDN?"), "enthru,AWG1,0,3.11")
+    check("*IDN?", q("*IDN?"), "enthru,AWG1,0,3.12")
     q("*RST")
     check("*RST -> output off", q("OUTP?"), "0")
     close("*RST -> 1 MHz", q("FREQ?"), 1e6)
@@ -181,6 +181,25 @@ def main():
     check("FUNC ARB", tq("FUNC ARB;FUNC?"), "ARB")
     check("stop", tq("ARB:STOP;RUN?"), "0")
     check("missing file -> -256", tq('ARB:LOAD "nope.cs16";:SYST:ERR?').split(",")[0], "-256")
+    # секвенсор: второй файл (тот же формат), шаги, загрузка, таблица в регистрах
+    f.write(b'MMEM:DOWN:FNAM "sq2.cs16"\n')
+    f.write(b"MMEM:DOWN:DATA #" + str(len(ln)).encode() + ln + data + b"\n")
+    f.flush()
+    check("seq steps", tq('ARB:SEQ:CLE;STEP "sq.cs16",3,1;STEP "sq2.cs16",TRIG,0,1;'
+                          'STEP "sq.cs16",1,0,0,1,1;COUN?'), "3")
+    check("seq STEP? 1", tq("ARB:SEQ:STEP? 1"), '"sq.cs16",3,1,0,0,2')
+    check("seq STEP? 2", tq("ARB:SEQ:STEP? 2"), '"sq2.cs16",0,0,1,0,3')
+    check("seq STEP? 3", tq("ARB:SEQ:STEP? 3"), '"sq.cs16",1,0,0,1,1')
+    check("seq load", tq("ARB:SEQ:LOAD;:SYST:ERR?"), '0,"No error"')
+    tab = aw.regs.seq_tab
+    check("seq table step 1", tab[0:4], [0x2000_0000, 2 * n, 3, 1 | 0x100])
+    check("seq table step 2", tab[4:8], [0x2000_0000 + 4 * n, 2 * n, 0, 2 | 0x200])
+    check("seq table step 3", tab[8:12], [0x2000_0000, 2 * n, 1, 0 | 0x400])
+    check("seq run", tq("ARB:MODE SEQ;RUN;RUN?;MODE?;SEQ:CURR?;DONE?"), "1;SEQ;1;0")
+    check("sync AMARker", tq("OUTP:SYNC:SOUR AMAR;SOUR?"), "AMAR")
+    check("seq bad next -> -222", tq('ARB:SEQ:CLE;STEP "sq.cs16",1,0,0,0,5;LOAD;:SYST:ERR?').split(",")[0], "-222")
+    check("seq empty -> -221", tq("ARB:SEQ:CLE;LOAD;:SYST:ERR?").split(",")[0], "-221")
+    tq("ARB:STOP;MODE LOOP;:OUTP:SYNC:SOUR OFF;*OPC?")
     check("bad name -> -257", tq('MMEM:DEL ".hidden";:SYST:ERR?').split(",")[0], "-257")
     check("delete", tq('MMEM:DEL "sq.cs16";:MMEM:CAT?').count("sq.cs16"), 0)
     check("errors do not stop the message", tq('FREQ 1 V;FREQ?'), "7100000")

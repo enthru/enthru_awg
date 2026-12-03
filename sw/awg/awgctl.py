@@ -25,7 +25,12 @@ Arb (SigMF, WAV, raw .cu8/.cs8/.cs16/.cf32/.cfile, CSV, NPY — см. arbfile.py
   sudo ./awgctl.py arb load FILE [fmt=..] [rate=..] [gain=1] [norm=1] [start=0]
                    [count=..] [periodic=1] [play=1] [mode=loop|single] [freq=Гц|center]
       play — запустить и выбрать форму Arb; freq — несущая I/Q (center — из файла)
-  sudo ./awgctl.py arb start [loop|single] | arb stop
+  sudo ./awgctl.py arb start [loop|single|seq] | arb stop
+  sudo ./awgctl.py arb seq FILE,повторов[,флаги[,следующий]] ... [rate=..] [norm=1] [gain=1] [play=1]
+      секвенсор (v3.12+): шаги по порядку, повторов 0 — до триггера; флаги — буквы
+      w (ждать триггер), m (маркер, sync_src=arb_mark), s (стоп после шага);
+      следующий — номер шага с 1 (по умолчанию — следующий, после последнего — 1).
+      Пример: arb seq pulse.npy,1,w idle.npy,0,m pulse.npy,5,s play=1
 
 Язык: AWG_LANG=ru|en (по умолчанию — из LANG).
 """
@@ -58,7 +63,12 @@ Arb (SigMF, WAV, raw .cu8/.cs8/.cs16/.cf32/.cfile, CSV, NPY — see arbfile.py):
   sudo ./awgctl.py arb load FILE [fmt=..] [rate=..] [gain=1] [norm=1] [start=0]
                    [count=..] [periodic=1] [play=1] [mode=loop|single] [freq=Hz|center]
       play — start and select the Arb waveform; freq — I/Q carrier (center — from the file)
-  sudo ./awgctl.py arb start [loop|single] | arb stop
+  sudo ./awgctl.py arb start [loop|single|seq] | arb stop
+  sudo ./awgctl.py arb seq FILE,loops[,flags[,next]] ... [rate=..] [norm=1] [gain=1] [play=1]
+      sequencer (v3.12+): steps in order, loops 0 — until a trigger; flags are letters
+      w (wait for trigger), m (marker, sync_src=arb_mark), s (stop after the step);
+      next — step number from 1 (default — the following one, after the last — 1).
+      Example: arb seq pulse.npy,1,w idle.npy,0,m pulse.npy,5,s play=1
 
 Language: AWG_LANG=ru|en (default — from LANG).
 """
@@ -127,7 +137,19 @@ def show_arb(st):
     print("%-14s %d (%.6g s)" % ("arb_len", st["arb_len"], st["arb_duration"]))
     print("%-14s ready=%s playing=%s underrun=%s" % ("arb_status", st["arb_ready"],
                                                      st["arb_playing"], st["arb_underrun"]))
-    if src:
+    if src and "seq" in src:
+        segs = src["seq"]["segs"]
+        print("%-14s %d, gain %.4g" % ("arb_seq_segs", len(segs), src.get("info", {}).get("gain_eff", 1)))
+        cur = st.get("arb_step") if st["arb_mode"] == "seq" and st["arb_on"] else None
+        for i, x in enumerate(src.get("steps") or []):
+            fl = "".join(c for c, k in (("w", "wait"), ("m", "mark"), ("s", "stop")) if x[k])
+            print("%s %3d  %-24s loops=%-6s %-3s -> %d" % (">" if i == cur else " ", i + 1,
+                  os.path.basename(segs[x["seg"]]["path"]), x["loops"] or "trig", fl, x["next"] + 1))
+        if st.get("arb_done"):
+            print("%-14s %s" % ("arb_seq", "done (stop)"))
+        elif st.get("arb_armed"):
+            print("%-14s %s" % ("arb_seq", "waiting for trigger"))
+    elif src:
         i = src.get("info", {})
         print("%-14s %s (%s, gain %.4g%s)" % ("arb_file", src["path"], i.get("fmt"),
                                               i.get("gain_eff", 1),
@@ -145,6 +167,33 @@ def arb_cmd(awg, args):
         return
     if sub == "start":
         awg.arb_start(args[1] if len(args) > 1 else "loop")
+        show_arb(awg.state())
+        return
+    if sub == "seq":
+        kv = dict(x.split("=", 1) for x in args[1:] if "=" in x and "," not in x)
+        steps, files = [], []
+        for x in args[1:]:
+            if "=" in x and "," not in x:
+                continue
+            p = x.split(",")
+            path = os.path.abspath(p[0])
+            if path not in files:
+                files.append(path)
+            fl = p[2] if len(p) > 2 else ""
+            if set(fl) - set("wms"):
+                die("флаги шага: w, m, s")
+            steps.append({"seg": files.index(path), "loops": int(p[1]) if len(p) > 1 else 1,
+                          "wait": "w" in fl, "mark": "m" in fl, "stop": "s" in fl,
+                          "next": int(p[3]) - 1 if len(p) > 3 else None})
+        if not steps:
+            usage()
+        on = lambda k, d: kv.get(k, d) not in ("0", "false", "off", "no", False)  # noqa: E731
+        awg.arb_seq_load(files, float(kv["rate"]) if "rate" in kv else None,
+                         on("norm", True), float(kv.get("gain", 1.0)))
+        awg.arb_seq_set(steps)
+        if on("play", False):
+            awg.arb_start("seq")
+            awg.set(wave="arb")
         show_arb(awg.state())
         return
     if sub not in ("info", "load") or len(args) < 2:

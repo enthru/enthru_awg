@@ -48,7 +48,16 @@ module tb_awg_regs;
     logic [27:0]        arb_len;
     int                 n_restart = 0;
     always @(posedge clk) if (arb_restart) n_restart++;
-    logic               arb_iq, arb_rs, coef_we;
+    logic               arb_iq, arb_rs, coef_we, arb_seq, seq_we;
+    logic [9:0]         seq_waddr;
+    logic [31:0]        seq_wdata;
+    int                 n_sw = 0;
+    logic [9:0]         sw_addr [3];
+    logic [31:0]        sw_data [3];
+    always @(posedge clk) if (seq_we) begin
+        if (n_sw < 3) begin sw_addr[n_sw] = seq_waddr; sw_data[n_sw] = seq_wdata; end
+        n_sw++;
+    end
     logic [31:0]        arb_step;
     logic [14:0]        coef_addr;
     logic signed [17:0] coef_data;
@@ -86,6 +95,8 @@ module tb_awg_regs;
         .arb_en_o(arb_en), .arb_mode_o(arb_mode), .arb_base_o(arb_base),
         .arb_len_o(arb_len), .arb_restart_o(arb_restart),
         .arb_iq_o(arb_iq), .arb_rs_o(arb_rs), .arb_step_o(arb_step),
+        .arb_seq_o(arb_seq), .seq_we_o(seq_we), .seq_waddr_o(seq_waddr), .seq_wdata_o(seq_wdata),
+        .arb_armed_i(1'b1), .arb_done_i(1'b0), .arb_entry_i(8'hA5),
         .coef_we_o(coef_we), .coef_addr_o(coef_addr), .coef_data_o(coef_data),
         .arb_ready_i(1'b1), .arb_play_i(1'b0), .arb_underrun_i(arb_under),
         .arb_pos_i(28'h123_4567),
@@ -221,7 +232,7 @@ module tb_awg_regs;
         check("mod_dev", mod_dev, 32'hF000_0001);
         axi_write(16'h40, 32'h0);
         axi_write(16'h0C, 32'd1);
-        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_000B);
+        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_000C);
 
         // PE4302: после сброса передан 0; запись 0x2D (22.5 дБ), две подряд — передаётся последняя
         wait (!att_busy);
@@ -253,12 +264,24 @@ module tb_awg_regs;
         check("ARB en/mode", {30'd0, arb_mode, arb_en}, 32'h3);
         check("ARB restart pulses", n_restart, 1);
         @(posedge clk) arb_under <= 1;  @(posedge clk) arb_under <= 0;
-        axi_read (16'hDC, r);  check("ARB_STAT underrun", r, 32'h5);
+        axi_read (16'hDC, r);  check("ARB_STAT underrun", r, 32'hA50D);
         axi_write(16'hDC, 32'h4);
-        axi_read (16'hDC, r);  check("ARB_STAT cleared", r, 32'h1);
+        axi_read (16'hDC, r);  check("ARB_STAT cleared", r, 32'hA509);
         axi_read (16'hE0, r);  check("ARB_POS", r, 32'h0123_4567);
-        axi_write(16'hD0, 32'hD);
-        axi_read (16'hD0, r);  check("ARB_CTRL iq/rs", r, 32'hD);
+        axi_write(16'hD0, 32'h1D);
+        axi_read (16'hD0, r);  check("ARB_CTRL iq/rs/seq", r, 32'h1D);
+        check("ARB seq out", {31'd0, arb_seq}, 32'h1);
+        // таблица секвенсора: SEQ_ADDR, SEQ_DATA с автоинкрементом
+        axi_write(16'hF8, 32'hFFFF_F3FE);
+        axi_read (16'hF8, r);  check("SEQ_ADDR", r, 32'h3FE);
+        axi_write(16'hFC, 32'h1111_1111);
+        axi_write(16'hFC, 32'h2222_2222);
+        axi_write(16'hFC, 32'h3333_3333);
+        axi_read (16'hF8, r);  check("SEQ_ADDR wrap", r, 32'h001);
+        check("seq writes", n_sw, 3);
+        check("seq0 a", sw_addr[0], 10'h3FE);  check("seq0 d", sw_data[0], 32'h1111_1111);
+        check("seq1 a", sw_addr[1], 10'h3FF);  check("seq1 d", sw_data[1], 32'h2222_2222);
+        check("seq2 a", sw_addr[2], 10'h000);  check("seq2 d", sw_data[2], 32'h3333_3333);
         check("ARB iq/rs out", {30'd0, arb_rs, arb_iq}, 32'h3);
         axi_read (16'hE4, r);  check("ARB_STEP reset", r, 32'h8000_0000);
         axi_write(16'hE4, 32'h1234_5678);

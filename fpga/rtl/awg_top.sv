@@ -147,13 +147,17 @@ module awg_top (
     logic [1:0]         trg_src;
     logic               trg_edge, trg_sweep, trg_sw, trg, gate, trg_ext;
     logic [15:0]        trg_count;
-    logic [2:0]         sync_src;
+    logic [3:0]         sync_src;
     logic               sync_inv, ph_msb, cyc;
     logic [5:0]         att_code;
     logic               att_load, att_busy;
     logic [2:0]         lcd_ctl;
     logic               arb_en, arb_mode, arb_restart, arb_ready, arb_play, arb_under, arb_pass;
     logic               arb_iq, arb_rs, arb_armed, arb_adv, coef_we;
+    logic               arb_seq, arb_done, arb_mark, seq_we;
+    logic [7:0]         arb_entry;
+    logic [9:0]         seq_waddr;
+    logic [31:0]        seq_wdata;
     logic [31:0]        arb_base, arb_step;
     logic [27:0]        arb_len, arb_pos;
     logic [14:0]        coef_addr;
@@ -193,10 +197,12 @@ module awg_top (
         .lcd_ctl_o(lcd_ctl),
         .arb_en_o(arb_en), .arb_mode_o(arb_mode), .arb_base_o(arb_base),
         .arb_iq_o(arb_iq), .arb_rs_o(arb_rs), .arb_step_o(arb_step),
+        .arb_seq_o(arb_seq), .seq_we_o(seq_we), .seq_waddr_o(seq_waddr), .seq_wdata_o(seq_wdata),
         .coef_we_o(coef_we), .coef_addr_o(coef_addr), .coef_data_o(coef_data),
         .arb_len_o(arb_len), .arb_restart_o(arb_restart),
         .arb_ready_i(arb_ready), .arb_play_i(arb_play),
         .arb_underrun_i(arb_under), .arb_pos_i(arb_pos),
+        .arb_armed_i(arb_armed), .arb_done_i(arb_done), .arb_entry_i(arb_entry),
         .dacph_o(dacph), .dacph_pos_i(dacph_pos), .dacph_locked_i(dacph_locked)
     );
 
@@ -235,9 +241,11 @@ module awg_top (
     // Arb: отсчёты из DDR через HP0 -> пересчёт частоты -> dds_core
     // (вещественный — как форма, I/Q — перенос на несущую DDS)
     arb_engine u_arb (
-        .clk, .rstn, .en_i(arb_en), .mode_i(arb_mode), .iq_i(arb_iq),
+        .clk, .rstn, .en_i(arb_en), .mode_i(arb_mode), .iq_i(arb_iq), .seq_i(arb_seq),
         .base_i(arb_base), .len_i(arb_len), .restart_i(arb_restart),
         .trig_i(trg), .adv_i(arb_adv),
+        .seq_we_i(seq_we), .seq_waddr_i(seq_waddr), .seq_wdata_i(seq_wdata),
+        .done_o(arb_done), .mark_o(arb_mark), .entry_o(arb_entry),
         .sample_o(arb_xi), .sample_q_o(arb_xq), .pass_o(arb_pass), .play_o(arb_play),
         .ready_o(arb_ready), .armed_o(arb_armed), .underrun_o(arb_under), .pos_o(arb_pos),
         .m_araddr(hp_araddr), .m_arlen(hp_arlen), .m_arsize(hp_arsize),
@@ -275,13 +283,14 @@ module awg_top (
         sp <= swp_sync ? 8'(PULSE) : (sp != 0 ? sp - 8'd1 : 8'd0);
         ap <= arb_pass ? 8'(PULSE) : (ap != 0 ? ap - 8'd1 : 8'd0);
         unique case (sync_src)
-            3'd1:    sync_r <= !ph_d[D_PH-1];          // несущая: 1 в первой половине периода
-            3'd2:    sync_r <= run_d[D_RUN-1] && bst_en; // пачка бурста
-            3'd3:    sync_r <= (tp != 0);              // событие триггера
-            3'd4:    sync_r <= swp_marker;             // маркер свипа
-            3'd5:    sync_r <= (sp != 0);              // начало прохода свипа
-            3'd6:    sync_r <= (ap != 0);              // начало прохода Arb (1 мкс)
-            3'd7:    sync_r <= arb_play;               // идёт проход Arb
+            4'd1:    sync_r <= !ph_d[D_PH-1];          // несущая: 1 в первой половине периода
+            4'd2:    sync_r <= run_d[D_RUN-1] && bst_en; // пачка бурста
+            4'd3:    sync_r <= (tp != 0);              // событие триггера
+            4'd4:    sync_r <= swp_marker;             // маркер свипа
+            4'd5:    sync_r <= (sp != 0);              // начало прохода свипа
+            4'd6:    sync_r <= (ap != 0);              // начало прохода Arb (1 мкс)
+            4'd7:    sync_r <= arb_play;               // идёт проход Arb
+            4'd8:    sync_r <= arb_mark;               // идёт сегмент с MARK (секвенсор)
             default: sync_r <= 1'b0;
         endcase
         sync_o <= sync_r ^ sync_inv;

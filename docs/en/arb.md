@@ -15,8 +15,8 @@ HP0 and feeds the DAC. Registers and the signal chain — `docs/en/regmap.md`.
 - **Any sample rate** up to 122.88 Msps: a polyphase interpolator in the PL
   (32 taps × 512 phases), passband 0.4·Fin, images −95 dB (−90…−93 dBc at the
   output in simulation). Exactly 122.88 Msps plays without resampling.
-- **Modes**: loop; one pass per trigger (source — Burst tab). Sync J6.15:
-  pass start / pass active.
+- **Modes**: loop; one pass per trigger (source — Burst tab); sequencer (see
+  below). Sync J6.15: pass start / pass active / step with marker.
 - The waveform source is remembered (`/var/lib/enthru_awg/arb_src.json`): after
   a service or board restart the file is loaded into the buffer again.
 
@@ -40,12 +40,50 @@ Length: I/Q — up to 128M samples, real — up to 256M. Lengths are padded to a
 multiple of 64 words: a short waveform is repeated a whole number of times (no
 seam), a long recording is trimmed by < 64 words.
 
+## Sequencer (bitstream v3.12+)
+
+Several waveforms (segments) sit in the buffer back to back; a table of up to
+256 steps says what to play and how many times. A step:
+
+| Field | |
+|---|---|
+| segment | which file to play |
+| loops | how many times in a row (no gaps, up to 2³²−1); **0 — until a trigger**: the segment repeats until a trigger arrives, then the next step |
+| wait | wait for a trigger before the first pass of the step (output — the offset) |
+| marker | while the step plays, sync J6.15 is 1 (source "sequencer step with marker", `arb_mark`) |
+| stop | stop after the step: output — the offset, until the next start |
+| next | number of the next step; default — the following one, after the last — the first |
+
+Steps and loops follow each other without dropping samples: the DDR reader
+walks the table ahead of the player and puts a descriptor of every pass
+(length, wait, marker) into a FIFO next to the data. Because of that "until a
+trigger" does not switch instantly: the passes already fetched play out first
+(up to 4096 samples in the FIFO — 33 µs at 122.88 Msps, longer at low sample
+rates), then the next step. "Wait" works like "on trigger": the start latency
+is constant.
+
+Typical uses:
+- a burst per trigger — one step with "wait", "next" pointing to itself;
+- preamble + data + idle until an event — `pre ×1 → data ×N → idle ×0 (until trigger) → pre…`;
+- play once and stop — the last step has "stop".
+
+Limits: the sample rate and the type (I/Q or real) are common to all segments
+(one interpolator). If any file is I/Q, real ones play as I (Q = 0).
+Normalization is common: the peak over all segments → 95 % of full scale, the
+level ratios are kept. A segment is zero-padded to a multiple of 64 words (64
+samples, I/Q — 32) — for seamless loops make the file length a multiple.
+Steps and segments are stored in `arb_src.json` and restored after a restart.
+
 ## Web — Arb/IQ tab
 
 Upload files to the board (`/var/lib/enthru_awg/arb`), select one, set the
 format and sample rate, a range (start / number of samples), normalization and
 gain; preview the envelope and spectrum before loading the buffer; "Load and
-play", mode, start/stop, trigger, "Carrier from file".
+play", mode, start/stop, trigger, "Carrier from file". The Sequencer card:
+steps (file from the list, loops, wait, marker, stop, next), a common sample
+rate and normalization; "Load and play" reloads the buffer only when the set of
+files has changed, otherwise it rewrites just the table. The playing step is
+highlighted.
 
 ## Command line
 
@@ -53,11 +91,18 @@ play", mode, start/stop, trigger, "Carrier from file".
     sudo ./awgctl.py arb load rec.sigmf-meta play=1 freq=center
     sudo ./awgctl.py arb load qpsk.cs16 rate=1e6 play=1 mode=single
     sudo ./awgctl.py arb start loop | arb stop | arb
+    sudo ./awgctl.py arb seq pre.cs16,1,w data.cs16,10 idle.cs16,0,m rate=1e6 play=1
+
+A sequencer step is `FILE,loops[,flags[,next]]`: flags are the letters `w` (wait),
+`m` (marker), `s` (stop), next is a step number from 1.
 
 Messages are in English unless `LANG`/`AWG_LANG` starts with `ru`.
 
 From Python: `Awg.arb_load(x, rate=…)` (array; complex — I/Q),
 `Awg.arb_load_file(path, fmt, rate, normalize, gain, start, count)`,
-`arb_start(mode)`, `arb_stop()`, `arb_state()`.
+`arb_start(mode)`, `arb_stop()`, `arb_state()`; sequencer —
+`arb_seq_load(segs, rate, normalize, gain)` (files, dicts or arrays),
+`arb_seq_set([{"seg", "loops", "wait", "mark", "stop", "next"}, …])`,
+`arb_start("seq")`.
 
 File reader self-test: `python3 sw/awg/test_arbfile.py`.

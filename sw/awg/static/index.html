@@ -124,6 +124,13 @@ section.card.off { display: none !important; }
 .err { color: var(--warn); font-size: 13px; }
 .err:not(:empty) { margin: -4px 0 10px; }
 .files { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+.sq td.c { text-align: center; width: 3.5em; }
+.sq td.lp { width: 7em; }
+.sq td.nx { width: 7em; }
+.sq td select.f { width: 100%; min-width: 0; }
+.sq tr.now td.n { color: var(--on); font-weight: 600; }
+.sq td.x { width: 28px; text-align: center; color: var(--muted); cursor: pointer; }
+.sq td.x:hover { color: var(--warn); }
 .files td { padding: 6px 4px; border-top: 1px solid var(--line); }
 .files tr { cursor: pointer; }
 .files tr:hover td { background: var(--panel2); }
@@ -459,6 +466,7 @@ body[data-tab="arb"]     section[data-tab="arb"] { display: block; }
           <option value="burst">пачка бурста</option><option value="trigger">триггер (1 мкс)</option>
           <option value="marker">маркер свипа</option><option value="sweep">начало прохода свипа (1 мкс)</option>
           <option value="arb_start">начало прохода Arb (1 мкс)</option><option value="arb_play">идёт проход Arb</option>
+          <option value="arb_mark">шаг секвенсора с маркером</option>
         </select>
       </div>
       <label class="toggle"><input type="checkbox" id="sync_inv"><span>Инверсия</span></label>
@@ -521,6 +529,31 @@ body[data-tab="arb"]     section[data-tab="arb"] { display: block; }
       <canvas class="pv" id="a_env" width="880" height="150"></canvas>
       <canvas class="pv" id="a_spec" width="880" height="150"></canvas>
       <div class="note" id="a_pvnote"></div>
+    </section>
+
+    <section data-tab="arb" class="card full" id="q_card">
+      <h2>Секвенсор</h2>
+      <table class="mt sq" id="q_tab"></table>
+      <div class="status">
+        <button class="btn" id="q_add">+ шаг</button>
+        <div class="frow" style="margin:0">
+          <label for="q_rate">Частота отсчётов</label>
+          <input id="q_rate" type="number" min="0" step="any" placeholder="из файлов">
+          <select id="q_rate_u"><option value="1">Hz</option><option value="1e3">kHz</option><option value="1e6" selected>MHz</option></select>
+        </div>
+        <label class="toggle"><input type="checkbox" id="q_norm" checked><span>Нормировать</span></label>
+      </div>
+      <div class="status">
+        <button class="btn" id="q_play">Загрузить и играть</button>
+        <button class="btn" id="q_load">Только загрузить</button>
+        <span class="pill" id="q_stat">—</span>
+      </div>
+      <div class="note">Шаг — файл из списка выше, сыгранный N раз подряд без пауз; 0 повторов — до триггера
+        (переход после уже прочитанных ~4096 отсчётов). «Ждать» — перед шагом ждать триггер,
+        «Маркер» — sync J6.15 «шаг секвенсора с маркером», «Стоп» — после шага остановиться.
+        Частота отсчётов у всех файлов одна; нормировка — общая (соотношение уровней сохраняется).
+        Длина файла дополняется нулями до кратной 64 отсчётам (I/Q — 32) — для повторов без шва
+        берите кратную.</div>
     </section>
 
     <section data-tab="arb" class="card full">
@@ -709,6 +742,17 @@ const EN = {
   "Форма Arb": "Arb waveform", "выбрана": "selected", "не выбрана (вкладка «Сигнал»)": "not selected (Signal tab)",
   "стоп": "stopped", "играет": "playing", "ждёт триггер": "waiting for trigger", "готов": "ready", "заполнение…": "filling…",
   " отсч.": " samples", "относительно несущей": "relative to carrier", "буфер Arb пуст — вкладка «Arb/IQ»": "Arb buffer is empty — Arb/IQ tab",
+  // секвенсор
+  "Секвенсор": "Sequencer", "+ шаг": "+ step", "из файлов": "from files", "Нормировать": "Normalize",
+  "шаг секвенсора с маркером": "sequencer step with marker", "По шагам": "Sequence", "по шагам": "sequence",
+  "Файл шага": "Step file", "Повт.": "Loops", "Ждать": "Wait", "Далее": "Next",
+  "след.": "next", "шаг {0}": "step {0}", "шагов нет — добавьте": "no steps — add some",
+  "Секвенсор: {0} шагов, {1} сегм.": "Sequencer: {0} steps, {1} segm.", "шаг {0} из {1}": "step {0} of {1}",
+  "ждёт триггер (шаг {0})": "waiting for trigger (step {0})", "закончен (стоп)": "finished (stop)",
+  "не загружен": "not loaded", "загружен": "loaded", "до триггера": "until trigger",
+  "Шаг — файл из списка выше, сыгранный N раз подряд без пауз; 0 повторов — до триггера (переход после уже прочитанных ~4096 отсчётов). «Ждать» — перед шагом ждать триггер, «Маркер» — sync J6.15 «шаг секвенсора с маркером», «Стоп» — после шага остановиться. Частота отсчётов у всех файлов одна; нормировка — общая (соотношение уровней сохраняется). Длина файла дополняется нулями до кратной 64 отсчётам (I/Q — 32) — для повторов без шва берите кратную.":
+    "A step is a file from the list above played N times back to back; 0 loops — until a trigger (the switch comes after the ~4096 samples already fetched). “Wait” — wait for a trigger before the step, “Marker” — sync J6.15 “sequencer step with marker”, “Stop” — stop after the step. All files must have the same sample rate; normalization is common (level ratios are kept). A file is zero-padded to a multiple of 64 samples (I/Q — 32) — use a multiple for seamless loops.",
+  "секвенсор, {0} шагов": "sequencer, {0} steps",
   // превью, настройки
   "Превью": "Preview", "Сбросить": "Clear", "Режимы": "Modes",
   "Уровень одним числом — аттенюатор PE4302 и ЦАП вместе. В карточке «Уровень» вместо амплитуды и аттенюатора будет один ползунок в dBFS":
@@ -1315,6 +1359,7 @@ async function arbFiles() {
   } catch (e) { setErr(e.message); }
 }
 function renderFiles() {
+  renderSeq();
   const t = $("a_files"); t.innerHTML = "";
   const cur = st && st.arb_src ? base(st.arb_src.path) : null;
   if (!A.files.length) { t.innerHTML = '<tr class="empty"><td>' + tx("файлов нет — загрузите") + '</td></tr>'; return; }
@@ -1397,20 +1442,102 @@ function renderArb(s) {
   if (!A.mode) A.mode = s.arb_mode;
   for (const b of $("a_modes").children) b.classList.toggle("sel", b.dataset.v === A.mode);
   const src = s.arb_src, inf = src && src.info;
-  kv("a_buf", [[t("Файл"), src ? base(src.path) : t("— (массив из API или пусто)")],
+  kv("a_buf", [[t("Файл"), src && src.seq ? t("секвенсор, {0} шагов", (src.steps || []).length) :
+                           src ? base(src.path) : t("— (массив из API или пусто)")],
                [t("Тип"), s.arb_iq ? t("I/Q → несущая {0}", fmtFreq(s.freq)) : t("вещественный")],
                [t("Частота отсч."), fmtFreq(s.arb_rate) + (Math.abs(s.arb_rate - s.fs) < 1 ? t(" (без пересчёта)") : "")],
                [t("Длина"), s.arb_len.toLocaleString(LOC) + " · " + fmtDur(s.arb_duration)],
-               [t("Режим"), s.arb_mode === "single" ? t("по триггеру") : t("по кругу")],
+               [t("Режим"), s.arb_mode === "single" ? t("по триггеру") : s.arb_mode === "seq" ? t("по шагам") : t("по кругу")],
                [t("Форма Arb"), s.wave === "arb" ? t("выбрана") : t("не выбрана (вкладка «Сигнал»)")]]);
   $("a_stat").textContent = A.busy ? t("загрузка в буфер…") : !s.arb_on ? t("стоп") : s.arb_underrun ? "UNDERRUN" :
-    s.arb_playing ? t("играет") : s.arb_ready ? (s.arb_mode === "single" ? t("ждёт триггер") : t("готов")) : t("заполнение…");
+    s.arb_done ? t("закончен (стоп)") : s.arb_playing ? t("играет") :
+    s.arb_ready ? (s.arb_armed ? t("ждёт триггер") : t("готов")) : t("заполнение…");
   $("a_stat").classList.toggle("bad", !!s.arb_underrun);
   const c = inf && inf.center;
   $("a_center").classList.toggle("hidden", !(s.arb_iq && c && c <= s.fs / 2));
   if (c) $("a_center").textContent = t("Несущая из файла: {0}", fmtFreq(c));
   if (document.body.dataset.tab === "arb" && !A.init) arbFiles();
   arbPreviewCur(s);
+  renderSeqStat(s);
+}
+// ---------- секвенсор ----------
+const Q = { steps: null, busy: false };   // шаги: {file, loops, wait, mark, stop, next ("" — след.)}
+function seqFromState(s) {               // шаги из загруженного источника
+  const src = s.arb_src;
+  if (!src || !src.seq || !src.steps) return [];
+  const segs = src.seq.segs;
+  if (src.seq.rate) { $("q_rate_u").value = "1"; $("q_rate").value = src.seq.rate; }
+  $("q_norm").checked = src.seq.normalize !== false;
+  return src.steps.map((x, i) => ({ file: base(segs[x.seg].path), loops: x.loops, wait: x.wait, mark: x.mark,
+    stop: x.stop, next: x.next === (i + 1) % src.steps.length ? "" : String(x.next) }));
+}
+function renderSeq() {
+  const tb = $("q_tab"); tb.innerHTML = "";
+  if (Q.steps === null) { if (!st) return; Q.steps = seqFromState(st); }
+  if (!Q.steps.length) { tb.innerHTML = '<tr><td class="n">' + tx("шагов нет — добавьте") + '</td></tr>'; return; }
+  const hd = document.createElement("tr");
+  for (const [h, c] of [["#", ""], ["Файл шага", ""], ["Повт.", ""], ["Ждать", "c"], ["Маркер", "c"], ["Стоп", "c"], ["Далее", ""], ["", ""]]) {
+    const th = document.createElement("th"); th.textContent = tx(h); if (c) th.className = c; hd.appendChild(th);
+  }
+  tb.appendChild(hd);
+  const names = A.files.filter(f => f.known !== false).map(f => f.name);
+  const now = st && st.arb_mode === "seq" && st.arb_on ? st.arb_step : -1;
+  Q.steps.forEach((x, i) => {
+    const tr = document.createElement("tr");
+    tr.classList.toggle("now", i === now);
+    const td = (cls) => { const d = document.createElement("td"); if (cls) d.className = cls; tr.appendChild(d); return d; };
+    td("n").textContent = i + 1;
+    const fs = document.createElement("select"); fs.className = "f";
+    for (const n of names.includes(x.file) || !x.file ? names : [x.file, ...names]) {
+      const o = document.createElement("option"); o.value = o.textContent = n; fs.appendChild(o);
+    }
+    fs.value = x.file || names[0] || ""; x.file = fs.value;
+    fs.onchange = () => { x.file = fs.value; };
+    td().appendChild(fs);
+    const lp = document.createElement("input"); lp.type = "number"; lp.min = 0; lp.step = 1; lp.value = x.loops;
+    lp.title = tx("до триггера"); lp.onchange = () => { x.loops = Math.max(0, Math.round(+lp.value || 0)); lp.value = x.loops; };
+    td("lp").appendChild(lp);
+    for (const k of ["wait", "mark", "stop"]) {
+      const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = !!x[k];
+      cb.onchange = () => { x[k] = cb.checked; };
+      td("c").appendChild(cb);
+    }
+    const nx = document.createElement("select");
+    const o0 = document.createElement("option"); o0.value = ""; o0.textContent = tx("след."); nx.appendChild(o0);
+    Q.steps.forEach((_, j) => { const o = document.createElement("option"); o.value = String(j); o.textContent = tx("шаг {0}", j + 1); nx.appendChild(o); });
+    nx.value = x.next || ""; nx.onchange = () => { x.next = nx.value; };
+    td("nx").appendChild(nx);
+    const del = td("x"); del.textContent = "×"; del.title = tx("Удалить");
+    del.onclick = () => { Q.steps.splice(i, 1); for (const y of Q.steps) if (y.next !== "" && +y.next >= Q.steps.length) y.next = ""; renderSeq(); };
+    tb.appendChild(tr);
+  });
+}
+function renderSeqStat(s) {
+  if (s.arb_seq === undefined) { $("q_card").classList.add("hidden"); return; }
+  $("q_card").classList.remove("hidden");
+  const q = s.arb_seq, run = s.arb_on && s.arb_mode === "seq";
+  $("q_stat").textContent = Q.busy ? t("загрузка в буфер…") : !q ? t("не загружен") :
+    !run ? t("Секвенсор: {0} шагов, {1} сегм.", (q.steps || []).length, q.segs.length) :
+    s.arb_done ? t("закончен (стоп)") : s.arb_underrun ? "UNDERRUN" :
+    s.arb_armed ? t("ждёт триггер (шаг {0})", s.arb_step + 1) : t("шаг {0} из {1}", s.arb_step + 1, (q.steps || []).length);
+  $("q_play").disabled = $("q_load").disabled = Q.busy || !(Q.steps && Q.steps.length);
+  for (const tr of $("q_tab").querySelectorAll("tr")) {
+    const n = tr.firstChild && +tr.firstChild.textContent;
+    if (n) tr.classList.toggle("now", run && n - 1 === s.arb_step);
+  }
+}
+async function seqLoad(play) {
+  Q.busy = true; renderSeqStat(st);
+  const rv = $("q_rate").value;
+  try {
+    const r = await api("/api/arb/seq", { play, normalize: $("q_norm").checked,
+      rate: rv === "" ? null : +rv * +$("q_rate_u").value,
+      steps: Q.steps.map(x => ({ file: x.file, loops: x.loops, wait: x.wait, mark: x.mark, stop: x.stop,
+                                 next: x.next === "" ? null : +x.next })) });
+    if (play) A.mode = "seq";
+    render(r); setErr("");
+  } catch (e) { setErr(e.message); }
+  Q.busy = false; renderSeqStat(st); renderFiles();
 }
 function prepCanvas(id) {
   const c = $(id), g = c.getContext("2d"), dpr = window.devicePixelRatio || 1;
@@ -1494,7 +1621,7 @@ function drawArbScope(g, W, y) {
   }
   drawEnv(g, W, y, Object.assign({}, pv, { iq: false }), st.ampl, st.offset);   // I/Q — только I
 }
-for (const [id, name] of [["loop", "По кругу"], ["single", "По триггеру"]]) {
+for (const [id, name] of [["loop", "По кругу"], ["single", "По триггеру"], ["seq", "По шагам"]]) {
   const b = document.createElement("button");
   b.dataset.v = id; b.textContent = t(name);
   b.onclick = async () => {
@@ -1507,6 +1634,14 @@ for (const [id, name] of [["loop", "По кругу"], ["single", "По триг
 for (const id of ["a_fmt", "a_rate", "a_rate_u", "a_start", "a_count", "a_gain", "a_norm"])
   $(id).onchange = arbProbeSoon;
 $("a_play").onclick = () => arbLoad(true);
+$("q_add").onclick = () => {
+  if (Q.steps === null) Q.steps = [];
+  const last = Q.steps[Q.steps.length - 1];
+  Q.steps.push({ file: last ? last.file : (A.sel || ""), loops: 1, wait: false, mark: false, stop: false, next: "" });
+  renderSeq(); renderSeqStat(st);
+};
+$("q_play").onclick = () => seqLoad(true);
+$("q_load").onclick = () => seqLoad(false);
 $("a_load").onclick = () => arbLoad(false);
 $("a_start_b").onclick = async () => {
   try { render(await api("/api/arb/start", { mode: A.mode || "loop" })); if (st.wave !== "arb") push({ wave: "arb" }); }
