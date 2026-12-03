@@ -81,7 +81,8 @@ R_TRG_DELAY, R_TRG_CMD, R_SYNC_CTRL, R_TRG_STAT = 0xB0, 0xB4, 0xB8, 0xBC
 BURST_TYPES = ["off", "ncyc", "inf", "gated"]
 TRIG_SOURCES = ["manual", "timer", "ext"]
 SYNC_SOURCES = ["off", "carrier", "burst", "trigger", "marker", "sweep", "arb_start", "arb_play",
-                "arb_mark"]   # arb_mark — шаг секвенсора с маркером (v3.12+)
+                "arb_mark",   # arb_mark — шаг секвенсора с маркером (v3.12+)
+                "ch2_carrier", "ch2_burst", "ch2_marker", "ch2_sweep"]   # CH2 (v3.15+)
 TRIG_DEFAULTS = {
     "burst": "off", "bst_cycles": 1,
     "trig_src": "manual", "trig_edge": "rise", "trig_period": 1e-3, "trig_delay": 0.0,
@@ -136,17 +137,23 @@ REF_DIV = 3072
 REF_VDD = 3.3
 REF_BW_MIN, REF_BW_MAX = 0.01, 0.5
 
-# Второй канал (битстрим v3.14+): DAC2, ch2_core. CH2_CTRL — сразу, остальное
-# — теневые регистры, применяются общим APPLY вместе с CH1.
-R_CH2_CTRL, R_CH2_CFG, R_CH2_FTW, R_CH2_POFF = 0x1A0, 0x1A4, 0x1A8, 0x1B0   # FTW: LO, HI (+4)
-R_CH2_DUTY, R_CH2_AMPL, R_CH2_OFFS = 0x1B4, 0x1B8, 0x1BC
+# Второй канал (битстрим v3.15+): DAC2, ch2_core. Банк CH2 = адрес CH1 + 0x200
+# (FTW, POFF, WAVE, DUTY, AMPL, OFFS, MOD*, SWP*, BST*); CTRL, ROUTE, SWP_TRIG —
+# сразу, остальное — общим APPLY вместе с CH1.
+R_CH2 = 0x200
+R_CH2_MODE, R_ROUTE = 0x200, 0x204   # ROUTE: [0] CH1 на DAC2 (CH2 на DAC1), [1] сложение
 ARB_CTL_DUAL = 32               # ARB_CTRL: пары -> I на CH1, Q на CH2 (без переноса)
-# dds — свой DDS; track — фаза CH1 (свип/FM/PM/бурст) + ch2_phase; copy — форма
-# CH1 со своим уровнем (ch2_ampl < 0 — инверсия); arb — Q (правый канал) пар Arb
+# dds — свой DDS (свои модуляции, свип, бурст); track — фаза CH1 (свип/FM/PM/бурст)
+# + ch2_phase; copy — форма CH1 со своим уровнем (ch2_ampl < 0 — инверсия);
+# arb — Q (правый канал) пар Arb
 CH2_MODES = ["dds", "track", "copy", "arb"]
 CH2_WAVES = ["sine", "square", "triangle", "saw", "noise", "dc"]   # меандр/пила без BLEP
 CH2_DEFAULTS = {"ch2_on": False, "ch2_mode": "dds", "ch2_wave": "sine", "ch2_freq": 1e6,
                 "ch2_ampl": 1.0, "ch2_offset": 0.0, "ch2_phase": 0.0, "ch2_duty": 0.5}
+ROUTE_DEFAULTS = {"route_ch1": "dac1", "combine": False}    # dac1 — через PE4302, dac2 — DC
+COUPLE_DEFAULTS = {"ch2_fcouple": "off", "ch2_fratio": 1.0, "ch2_foffset": 0.0,
+                   "ch2_acouple": False}                    # связь частоты / амплитуды (ПО)
+FCOUPLE_TYPES = ["off", "ratio", "offset"]
 MT_NORMS = ["sum", "peak"]
 MT_PHASES = ["zero", "schroeder", "random"]
 MT_LEVEL_MIN = -80.0
@@ -195,7 +202,7 @@ class _SimRegs:
     """Модель регистров для отладки без платы (поведение как у awg_regs)."""
 
     def __init__(self):
-        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_000E, R_SEQ_ADDR: 0,
+        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_000F, R_SEQ_ADDR: 0,
                   R_ARB_STEP: 0x8000_0000, R_ARB_CADDR: 0, R_ARB_CTRL: 0, R_ARB_BASE: ARB_BUF_BASE, R_ARB_LEN: 64, R_ARB_STAT: 0, R_ARB_POS: 0, R_ATT: 0, R_BST_NCYC: 1, R_TRG_PERIOD: 122880,
                   R_BST_CTRL: 0, R_TRG_CTRL: 0, R_TRG_DELAY: 0, R_SYNC_CTRL: 0, R_TRG_STAT: 0,
                   R_TT_FTW: 0, R_TT_FTW + 4: 0, R_TT_POFF: 0, R_TT_AMP: 0x4000_4000, R_MOD_FTW_HI: 0, R_CTRL: 0,
@@ -211,11 +218,40 @@ class _SimRegs:
         self.r.update({R_REF_CTRL: 0, R_REF_DAC: 0x80_0000, R_REF_GATE: 4000, R_REF_STAT: 0,
                        R_REF_NCLK: 0, R_REF_PHSUM: 0, R_REF_BW: 100})
         self.r[R_INVS_CADDR] = 0
-        self.r.update({R_CH2_CTRL: 0, R_CH2_CFG: 0, R_CH2_FTW: 0, R_CH2_FTW + 4: 0,
-                       R_CH2_POFF: 0, R_CH2_DUTY: 0x8000_0000, R_CH2_AMPL: 0x7FFF, R_CH2_OFFS: 0})
+        # банк CH2 (0x200 + адрес CH1)
+        self.r2 = {0x00: 0, 0x04: 0, R_CTRL: 0, R_FTW_LO: 0, R_FTW_HI: 0, R_POFF: 0, R_WAVE: 0,
+                   R_DUTY: 0x8000_0000, R_AMPL: 0x7FFF, R_OFFS: 0, R_MOD: 0, R_MOD_FTW: 0,
+                   R_MOD_FTW_HI: 0, R_MOD_DEV: 0, R_MOD_AMC: 0x7FFF, R_BST_CTRL: 0, R_BST_NCYC: 1}
+        for o in self._SWP_REGS:
+            self.r2[o] = 0
         self.t0 = time.monotonic()
 
     _TT_ALIAS = {R_TT_FTW: R_MT + 0x10, R_TT_FTW + 4: R_MT + 0x14, R_TT_POFF: R_MT + 0x18}
+    _SWP_REGS = tuple(range(R_SWP_CTRL, R_SWP_MARK + 4, 4))
+    _MASK2 = {0x00: 3, 0x04: 3, R_CTRL: 1, R_FTW_HI: 0xFFFF, R_WAVE: 7, R_AMPL: 0xFFFF,
+              R_OFFS: 0xFFFF, R_MOD: 0x707, R_MOD_FTW_HI: 0xFFFF, R_MOD_AMC: 0xFFFF,
+              R_SWP_CTRL: 0x13, R_SWP_START + 4: 0xFFFF, R_SWP_STOP + 4: 0xFFFF, R_BST_CTRL: 3}
+
+    def _read2(self, o):
+        if o == R_STATUS:
+            return self.r[R_STATUS] >> 1 & 1
+        if o == R_SWP_STAT:
+            return 1 if self.r2[R_SWP_CTRL] & 3 else 0
+        if o == R_SWP_CUR:
+            return self.r2[R_SWP_START + 4] << 16 | self.r2[R_SWP_START] >> 16
+        if o == R_TRG_STAT:
+            return 0
+        v = self.r2.get(o, 0xDEAD_BEEF)
+        if o in (R_AMPL, R_OFFS, R_MOD_AMC) and v & 0x8000:
+            v |= 0xFFFF_0000
+        return v
+
+    def _write2(self, o, val):
+        if o == R_STATUS:
+            if val & 1:
+                self.r[R_STATUS] &= ~2
+        elif o in self.r2:
+            self.r2[o] = val & self._MASK2.get(o, 0xFFFF_FFFF)
 
     def read(self, off):
         off = self._TT_ALIAS.get(off, off)
@@ -237,10 +273,10 @@ class _SimRegs:
             return self.r.get(R_SWP_START + 4, 0) << 16 | self.r.get(R_SWP_START, 0) >> 16
         if off == R_CLKCNT:
             return int((time.monotonic() - self.t0) * 122_880_000) & 0xFFFF_FFFF
+        if R_CH2 <= off < R_CH2 + 0x100:
+            return self._read2(off - R_CH2)
         v = self.r.get(off, 0xDEAD_BEEF)
-        if off == R_CH2_CTRL:
-            v = v & 1 | (self.r[R_STATUS] & 2) << 1
-        if off in (R_AMPL, R_OFFS, R_MOD_AMC, R_CH2_AMPL, R_CH2_OFFS) and v & 0x8000:
+        if off in (R_AMPL, R_OFFS, R_MOD_AMC) and v & 0x8000:
             v |= 0xFFFF_0000
         return v
 
@@ -264,10 +300,8 @@ class _SimRegs:
             self.r[R_CTRL] = val & 1
         elif off == R_STATUS:
             self.r[R_STATUS] &= ~val & 3
-        elif off == R_CH2_CTRL:
-            self.r[off] = val & 1
-        elif off == R_CH2_CFG:
-            self.r[off] = val & 0x37
+        elif R_CH2 <= off < R_CH2 + 0x100:
+            self._write2(off - R_CH2, val)
         elif off in (R_APPLY, R_SWP_TRIG, R_TRG_CMD):
             pass
         elif off in (R_SWP_START + 4, R_SWP_STOP + 4):
@@ -278,8 +312,7 @@ class _SimRegs:
             self.r[off] = val & 0x3F
         elif off == R_MOD:
             self.r[off] = val & 0x707
-        elif off in (R_FTW_HI, R_AMPL, R_OFFS, R_MOD_AMC, R_MOD_FTW_HI,
-                     R_CH2_FTW + 4, R_CH2_AMPL, R_CH2_OFFS):
+        elif off in (R_FTW_HI, R_AMPL, R_OFFS, R_MOD_AMC, R_MOD_FTW_HI):
             self.r[off] = val & 0xFFFF
         elif off == R_WAVE:
             self.r[off] = val & 0x1F7
@@ -475,10 +508,22 @@ class Awg:
         self.ref_loop = None     # refloop.RefLoop, если петля запущена (веб-сервис)
         self._load_ref()
         self.seq = None          # секвенсор: {"segs", "iq", "rate", "steps"} после arb_seq_load
+        # второй канал (v3.15+): параметры, модуляция, свип, бурст, маршрут, связки (ПО)
+        self.ch2 = dict(CH2_DEFAULTS)
+        self.mod2 = dict(MOD_DEFAULTS)
+        self.swp2 = dict(SWEEP_DEFAULTS)
+        self._swp2_last = (None, None)
+        self.bst2 = {"burst": "off", "bst_cycles": 1}
+        self.route = dict(ROUTE_DEFAULTS)
+        self.couple = dict(COUPLE_DEFAULTS)
+        if self._ch2_avail():
+            self._ch2_load()
 
-    def _load_mod(self):
-        """Восстановить параметры модуляции из регистров (после перезапуска)."""
-        rd, m = self.regs.read, self.mod
+    def _load_mod(self, b=0, m=None):
+        """Восстановить параметры модуляции из регистров (после перезапуска).
+        b — база банка (0 — CH1, R_CH2 — CH2), m — словарь для результата."""
+        rd = lambda off: self.regs.read(off + b)  # noqa: E731
+        m = self.mod if m is None else m
         v = rd(R_MOD)
         t, sh = v & 7, v >> 8 & 7
         dev = _s32(rd(R_MOD_DEV))
@@ -541,6 +586,8 @@ class Awg:
                        ("trig_edge", ["rise", "fall"]), ("sync_src", SYNC_SOURCES)):
             if t[k] not in lst:
                 raise AwgError("%s: неизвестное значение %r" % (k, t[k]))
+        if t["sync_src"].startswith("ch2_") and not self._ch2_avail():
+            raise AwgError("второй канал: нужен битстрим v3.15+")
         if t["sync_src"] == "arb_mark" and self.version < 0x0003_000C:
             raise AwgError("Arb: секвенсор — нужен битстрим v3.12+")
         t["bst_cycles"] = int(_clamp(int(t["bst_cycles"]), 1, _TICKS_MAX))
@@ -647,7 +694,7 @@ class Awg:
                 d["ref"]["ref_vc"] = st["ref_vc_now"]
             d["ref"]["ref_kv"] = self.ref_kv
         if st.get("ch2_avail"):
-            d["ch2"] = {k: st[k] for k in CH2_DEFAULTS}
+            d["ch2"] = {k: st[k] for k in self.CH2_KEYS}
         if "arb_on" in st:
             src = st.get("arb_src")
             d["arb"] = {"on": st["arb_on"], "mode": st["arb_mode"],
@@ -692,7 +739,7 @@ class Awg:
         self.set(**params)
         if ch2 and self._ch2_avail():
             try:
-                self.set(**{k: v for k, v in ch2.items() if k in CH2_DEFAULTS})
+                self.set(**{k: v for k, v in ch2.items() if k in self.CH2_KEYS})
             except (AwgError, TypeError, ValueError) as e:
                 print("CH2: не удалось восстановить: %s" % e, flush=True)
         if att is not None:
@@ -1327,12 +1374,13 @@ class Awg:
             self.regs.write(R_INVS_CDATA, c & 0x3FFFF)
         self._invs_q = q
 
-    def _load_sweep(self):
-        """Восстановить параметры свипа из регистров."""
-        rd, w = self.regs.read, self.swp
+    def _load_sweep(self, b=0):
+        """Восстановить параметры свипа из регистров (b = R_CH2 — свип CH2)."""
+        attr, last = ("swp2", "_swp2_last") if b else ("swp", "_swp_last")
+        rd, w = (lambda off: self.regs.read(off + b)), getattr(self, attr)
         regs = {off: rd(off) for off in self._SWP_OFFS}
-        if regs == self._swp_last[0]:    # не менялись — точные исходные значения
-            self.swp = dict(self._swp_last[1])
+        if regs == getattr(self, last)[0]:    # не менялись — точные исходные значения
+            setattr(self, attr, dict(getattr(self, last)[1]))
             return
         c = rd(R_SWP_CTRL)
         t = c & 3
@@ -1340,12 +1388,12 @@ class Awg:
             w["sweep"] = "off"
             return
         w["sweep"], w["swp_single"] = SWEEP_TYPES[t], bool(c & 0x10)
-        s, e = self._rd64(R_SWP_START, 0xFFFF), self._rd64(R_SWP_STOP, 0xFFFF)
+        s, e = self._rd64(R_SWP_START + b, 0xFFFF), self._rd64(R_SWP_STOP + b, 0xFFFF)
         dec = (lambda v: 2.0 ** (v / 2**42)) if t == 2 else float  # noqa: E731
         w["swp_start"], w["swp_stop"] = (dec(v) * self.fs / 2**48 for v in (s, e))
         span = abs(e - s) * 2**32
         for key, off in (("swp_time", R_SWP_STEP), ("swp_return", R_SWP_RSTEP)):
-            st = self._rd64(off)
+            st = self._rd64(off + b)
             w[key] = span / st / self.fs if st else 0.0
         w["swp_hold_stop"] = rd(R_SWP_HOLDE) / self.fs
         w["swp_hold_start"] = rd(R_SWP_HOLDS) / self.fs
@@ -1482,7 +1530,8 @@ class Awg:
                       swp_freq=rd(R_SWP_CUR) * self.fs / 2**32,
                       swp_time_min=self.swp_time_min())
         a = abs(st["ampl"])
-        st["level"] = (20 * math.log10(a) if a > 0 else LEVEL_MIN_DB) + st["invsinc_loss"] - st["atten"]
+        att1 = st["atten"] if st.get("route_ch1", "dac1") == "dac1" else 0.0   # PE4302 — на разъёме DAC1
+        st["level"] = (20 * math.log10(a) if a > 0 else LEVEL_MIN_DB) + st["invsinc_loss"] - att1
         st.update(dac_phase_steps=DACPH_STEPS,
                   dac_phase_step_ps=1e12 / (self.fs * DACPH_STEPS))
         st.update(fs=self.fs, version="%d.%d" % (self.version >> 16, self.version & 0xFFFF),
@@ -1490,71 +1539,197 @@ class Awg:
         return st
 
     # ---- второй канал ------------------------------------------------------
+    CH2_MOD_KEYS = tuple("ch2_" + k for k in MOD_DEFAULTS)
+    CH2_SWP_KEYS = tuple("ch2_" + k for k in SWEEP_DEFAULTS)
+    CH2_BST_KEYS = ("ch2_burst", "ch2_bst_cycles")
+    # всё, что сохраняется (snapshot) и читается в state()
+    CH2_KEYS = (tuple(CH2_DEFAULTS) + CH2_MOD_KEYS + CH2_SWP_KEYS + CH2_BST_KEYS
+                + tuple(ROUTE_DEFAULTS) + tuple(COUPLE_DEFAULTS))
+    # плюс команды: ch2_level (dBFS), ch2_copy (настройки CH1 -> CH2)
+    CH2_SET_KEYS = CH2_KEYS + ("ch2_level", "ch2_copy")
+
     def _ch2_avail(self):
-        return self.version >= 0x0003_000E
+        return self.version >= 0x0003_000F
 
-    def _ch2_read(self):
+    def _att_owner(self):
+        """Канал, чей выход идёт через PE4302 (разъём DAC1): 1 или 2."""
+        if self._ch2_avail() and self.regs.read(R_ROUTE) & 1:
+            return 2
+        return 1
+
+    def _ch2_load(self):
         """Параметры CH2 из регистров (теневые = применённые после APPLY)."""
-        rd = self.regs.read
-        cfg = rd(R_CH2_CFG)
-        ftw = rd(R_CH2_FTW) | (rd(R_CH2_FTW + 4) & 0xFFFF) << 32
-        w, m = cfg & 7, cfg >> 4 & 3
-        return {"ch2_on": bool(rd(R_CH2_CTRL) & 1), "ch2_mode": CH2_MODES[m],
-                "ch2_wave": CH2_WAVES[w] if w < len(CH2_WAVES) else "sine",
-                "ch2_freq": ftw * self.fs / 2**48,
-                "ch2_ampl": _s16(rd(R_CH2_AMPL)) / 32767,
-                "ch2_offset": _s16(rd(R_CH2_OFFS)) / 32767,
-                "ch2_phase": rd(R_CH2_POFF) * 360.0 / 2**32,
-                "ch2_duty": rd(R_CH2_DUTY) / 2**32}
+        rd = lambda off: self.regs.read(off + R_CH2)  # noqa: E731
+        ftw = rd(R_FTW_LO) | (rd(R_FTW_HI) & 0xFFFF) << 32
+        w, m = rd(R_WAVE) & 7, self.regs.read(R_CH2_MODE) & 3
+        self._load_mod(R_CH2, self.mod2)
+        self._load_sweep(R_CH2)
+        c = self.ch2
+        c.update({"ch2_on": bool(rd(R_CTRL) & 1), "ch2_mode": CH2_MODES[m],
+                  "ch2_wave": CH2_WAVES[w] if w < len(CH2_WAVES) else "sine",
+                  "ch2_freq": ftw * self.fs / 2**48,
+                  "ch2_ampl": _s16(rd(R_AMPL)) / 32767,
+                  "ch2_offset": _s16(rd(R_OFFS)) / 32767,
+                  "ch2_phase": rd(R_POFF) * 360.0 / 2**32})
+        if self.mod2["mod"] != "pwm":        # в PWM регистр DUTY занят серединой диапазона
+            c["ch2_duty"] = rd(R_DUTY) / 2**32
+        bc, n = rd(R_BST_CTRL), rd(R_BST_NCYC)
+        self.bst2["burst"] = "off" if not bc & 1 else "gated" if bc & 2 else ("ncyc" if n else "inf")
+        if n:
+            self.bst2["bst_cycles"] = n
+        r = self.regs.read(R_ROUTE)
+        self.route = {"route_ch1": "dac2" if r & 1 else "dac1", "combine": bool(r & 2)}
 
-    def _ch2_write(self, c2):
-        """CH2 -> теневые регистры (APPLY — общий, в set()). Возвращает
-        ch2_on, если его меняют (CH2_CTRL пишется после APPLY), иначе None.
-        Вызывать под self.lock."""
+    def _ch1_view(self):
+        """Текущие частота/амплитуда/смещение/фаза/скважность CH1 из регистров."""
+        rd = self.regs.read
+        ftw = rd(R_FTW_LO) | (rd(R_FTW_HI) & 0xFFFF) << 32
+        duty = self._duty_saved if self.mod["mod"] == "pwm" else rd(R_DUTY)
+        return {"freq": ftw * self.fs / 2**48, "ampl": _s16(rd(R_AMPL)) / 32767,
+                "offset": _s16(rd(R_OFFS)) / 32767, "phase": rd(R_POFF) * 360.0 / 2**32,
+                "duty": duty / 2**32}
+
+    def _ch2_write(self, c2, ch1_new):
+        """CH2 -> теневые регистры (APPLY — общий, в set()). ch1_new — какие из
+        freq/ampl/offset CH1 менялись (для связок). Возвращает (ch2_on или None,
+        новый код аттенюатора или None). Вызывать под self.lock."""
         wr, rd = self.regs.write, self.regs.read
+        w2 = lambda off, v: wr(off + R_CH2, v)  # noqa: E731
         c2 = dict(c2)
         lv = c2.pop("ch2_level", None)
-        p = dict(self._ch2_read(), **c2)
-        if p["ch2_mode"] not in CH2_MODES:
-            raise AwgError("%s: неизвестное значение %r" % ("ch2_mode", p["ch2_mode"]))
-        if p["ch2_wave"] not in CH2_WAVES:
-            raise AwgError("%s: неизвестное значение %r" % ("ch2_wave", p["ch2_wave"]))
-        ampl = _clamp(float(p["ch2_ampl"]), -1.0, 1.0)
-        if lv is not None:        # уровень dBFS (аттенюатора у CH2 нет), знак сохраняется
-            loss = self._invs_loss()
-            a = 10 ** ((_clamp(float(lv), LEVEL_MIN_DB, loss) - loss) / 20)
-            ampl = -a if ampl < 0 else a
-        ftw = int(round(_clamp(float(p["ch2_freq"]), 0.0, self.fmax) * 2**48 / self.fs))
-        wr(R_CH2_CFG, CH2_WAVES.index(p["ch2_wave"]) | CH2_MODES.index(p["ch2_mode"]) << 4)
-        wr(R_CH2_FTW, ftw & 0xFFFF_FFFF)
-        wr(R_CH2_FTW + 4, ftw >> 32)
-        wr(R_CH2_POFF, int(round((float(p["ch2_phase"]) % 360.0) / 360.0 * 2**32)) & 0xFFFF_FFFF)
-        wr(R_CH2_DUTY, min(int(round(_clamp(float(p["ch2_duty"]), 0.0, 1.0) * 2**32)), 2**32 - 1))
-        wr(R_CH2_AMPL, int(round(ampl * 32767)) & 0xFFFF)
-        wr(R_CH2_OFFS, int(round(_clamp(float(p["ch2_offset"]), -1.0, 1.0) * 32767)) & 0xFFFF)
+        copy1 = bool(c2.pop("ch2_copy", False))
+        self._ch2_load()
+        rt = dict(self.route, **{k: c2.pop(k) for k in list(c2) if k in ROUTE_DEFAULTS})
+        cp = dict(self.couple, **{k: c2.pop(k) for k in list(c2) if k in COUPLE_DEFAULTS})
+        if rt["route_ch1"] not in ("dac1", "dac2"):
+            raise AwgError("%s: неизвестное значение %r" % ("route_ch1", rt["route_ch1"]))
+        if cp["ch2_fcouple"] not in FCOUPLE_TYPES:
+            raise AwgError("%s: неизвестное значение %r" % ("ch2_fcouple", cp["ch2_fcouple"]))
+        cp["ch2_fratio"] = _clamp(float(cp["ch2_fratio"]), 1e-6, 1e6)
+        cp["ch2_foffset"] = float(cp["ch2_foffset"])
+        cp["ch2_acouple"] = bool(cp["ch2_acouple"])
+        base = dict(self.ch2)
+        mod2, swp2, bst2 = dict(self.mod2), dict(self.swp2), dict(self.bst2)
+        v1 = self._ch1_view()
+        if copy1:                            # настройки CH1 -> CH2 (свой DDS)
+            w1 = rd(R_WAVE) & 7
+            base.update(ch2_mode="dds", ch2_freq=v1["freq"], ch2_ampl=v1["ampl"],
+                        ch2_offset=v1["offset"], ch2_phase=v1["phase"], ch2_duty=v1["duty"])
+            if w1 < len(CH2_WAVES):
+                base["ch2_wave"] = CH2_WAVES[w1]
+            mod2, swp2 = dict(self.mod), dict(self.swp)
+            bst2 = {"burst": self.trg["burst"], "bst_cycles": self.trg["bst_cycles"]}
+        base.update({k: v for k, v in c2.items() if k in CH2_DEFAULTS})
+        mod2.update({k[4:]: v for k, v in c2.items() if k in self.CH2_MOD_KEYS})
+        swp2.update({k[4:]: v for k, v in c2.items() if k in self.CH2_SWP_KEYS})
+        bst2.update({k[4:]: v for k, v in c2.items() if k in self.CH2_BST_KEYS})
+        # связки: частота / амплитуда CH2 следуют за CH1, если их не задали явно
+        if cp["ch2_fcouple"] != "off" and "ch2_freq" not in c2 and (
+                ch1_new.get("freq") or cp != self.couple):
+            f = v1["freq"]
+            base["ch2_freq"] = f * cp["ch2_fratio"] if cp["ch2_fcouple"] == "ratio" else f + cp["ch2_foffset"]
+        if cp["ch2_acouple"] and (ch1_new.get("ampl") or cp != self.couple):
+            if "ch2_ampl" not in c2 and lv is None:
+                base["ch2_ampl"] = v1["ampl"]
+            if "ch2_offset" not in c2:
+                base["ch2_offset"] = v1["offset"]
+        for k, lst in (("ch2_mode", CH2_MODES), ("ch2_wave", CH2_WAVES)):
+            if base[k] not in lst:
+                raise AwgError("%s: неизвестное значение %r" % (k, base[k]))
+        if bst2["burst"] not in BURST_TYPES:
+            raise AwgError("%s: неизвестное значение %r" % ("ch2_burst", bst2["burst"]))
+        bst2["bst_cycles"] = int(_clamp(int(bst2["bst_cycles"]), 1, _TICKS_MAX))
+        prev_mod = self.mod2["mod"]
+        mod2 = self._check_mod(mod2)
+        if mod2["mod"] == "pwm" and prev_mod != "pwm" and "ch2_wave" not in c2:
+            base["ch2_wave"] = "square"
+        ampl = _clamp(float(base["ch2_ampl"]), -1.0, 1.0)
+        att_new = None
+        if lv is not None:        # уровень dBFS; через PE4302 — если CH2 на разъёме DAC1
+            ampl, att_new = self._split_level(lv, -1.0 if ampl < 0 else 1.0, rt["route_ch1"] == "dac2")
+        ftw = int(round(_clamp(float(base["ch2_freq"]), 0.0, self.fmax) * 2**48 / self.fs))
+        d32 = lambda x: min(int(round(_clamp(float(x), 0.0, 1.0) * 2**32)), 2**32 - 1)  # noqa: E731
+        wr(R_CH2_MODE, CH2_MODES.index(base["ch2_mode"]))
+        w2(R_WAVE, CH2_WAVES.index(base["ch2_wave"]))
+        w2(R_FTW_LO, ftw & 0xFFFF_FFFF)
+        w2(R_FTW_HI, ftw >> 32)
+        w2(R_POFF, int(round((float(base["ch2_phase"]) % 360.0) / 360.0 * 2**32)) & 0xFFFF_FFFF)
+        w2(R_DUTY, d32((mod2["pwm_min"] + mod2["pwm_max"]) / 2) if mod2["mod"] == "pwm"
+           else d32(base["ch2_duty"]))
+        w2(R_AMPL, int(round(ampl * 32767)) & 0xFFFF)
+        w2(R_OFFS, int(round(_clamp(float(base["ch2_offset"]), -1.0, 1.0) * 32767)) & 0xFFFF)
+        for off, val in self._mod_regs(mod2, ftw).items():
+            w2(off, val)
+        self.mod2 = mod2
+        if any(k in self.CH2_SWP_KEYS for k in c2) or copy1:
+            swp2 = self._check_sweep(swp2)
+            tmin = self.swp_time_min(swp2)
+            swp2["swp_time"] = max(swp2["swp_time"], tmin)
+            if swp2["swp_return"] > 0:
+                swp2["swp_return"] = max(swp2["swp_return"], tmin)
+            for off, val in self._sweep_regs(swp2).items():
+                w2(off, val)
+            self.swp2 = swp2
+            self._swp2_last = ({o: rd(o + R_CH2) for o in self._SWP_OFFS}, dict(swp2))
+        b = bst2["burst"]
+        w2(R_BST_CTRL, (0 if b == "off" else 1) | (2 if b == "gated" else 0))
+        w2(R_BST_NCYC, 0 if b == "inf" else bst2["bst_cycles"])
+        self.bst2 = bst2
+        # триггер запускает одиночный свип любого канала
+        single = (self.swp["sweep"] != "off" and self.swp["swp_single"]) or (
+            self.swp2["sweep"] != "off" and self.swp2["swp_single"])
+        wr(R_TRG_CTRL, self._trig_regs(self.trg, single)[R_TRG_CTRL])
         # arb: пары Arb выводятся раздельно (I -> CH1, Q -> CH2); запись ARB_CTRL
         # перезапускает воспроизведение — только при смене
         c = rd(R_ARB_CTRL)
-        dual = ARB_CTL_DUAL if p["ch2_mode"] == "arb" else 0
+        dual = ARB_CTL_DUAL if base["ch2_mode"] == "arb" else 0
         if c & ARB_CTL_DUAL != dual:
             wr(R_ARB_CTRL, c & ~ARB_CTL_DUAL | dual)
-        return bool(p["ch2_on"]) if "ch2_on" in c2 else None
+        wr(R_ROUTE, (1 if rt["route_ch1"] == "dac2" else 0) | (2 if rt["combine"] else 0))
+        self.route, self.couple = rt, cp
+        self.ch2.update(base, ch2_ampl=ampl)
+        return (bool(base["ch2_on"]) if "ch2_on" in c2 or copy1 else None), att_new
+
+    def _split_level(self, level, sign, with_att):
+        """Уровень dBFS -> (амплитуда ЦАП, код аттенюатора в дБ или None).
+        С аттенюатором: целые шаги 0.5 дБ (≤ 31.5) — PE4302, остаток — ЦАП."""
+        loss = self._invs_loss()   # inv-sinc: потеря L дБ, уровень не выше L
+        lv = _clamp(float(level), LEVEL_MIN_DB, loss) - loss
+        att = min(ATT_MAX_DB, math.floor(-lv * 2 + 1e-9) / 2) if with_att else None
+        a = sign * 10 ** ((lv + (att or 0.0)) / 20)
+        return _clamp(a, -1.0, 1.0), att
 
     def _arb_dual(self):
         """Бит ARB_CTRL dual: CH2 в режиме arb."""
-        if self._ch2_avail() and self.regs.read(R_CH2_CFG) >> 4 & 3 == CH2_MODES.index("arb"):
+        if self._ch2_avail() and self.regs.read(R_CH2_MODE) & 3 == CH2_MODES.index("arb"):
             return ARB_CTL_DUAL
         return 0
 
     def ch2_state(self):
-        """Состояние CH2 (под self.lock)."""
+        """Состояние CH2, маршрута и связок (под self.lock)."""
         if not self._ch2_avail():
             return {"ch2_avail": False}
-        st = self._ch2_read()
+        self._ch2_load()
+        st = dict(self.ch2)
+        st.update({"ch2_" + k: v for k, v in self.mod2.items()})
+        st.update({"ch2_" + k: v for k, v in self.swp2.items()})
+        st.update({"ch2_" + k: v for k, v in self.bst2.items()})
+        st.update(self.route, **self.couple)
+        rd = self.regs.read
         a = abs(st["ch2_ampl"])
-        st.update(ch2_avail=True, ch2_clip=bool(self.regs.read(R_STATUS) & 2),
-                  ch2_level=(20 * math.log10(a) if a > 0 else LEVEL_MIN_DB) + self._invs_loss())
+        att = (rd(R_ATT) & 0x3F) * 0.5 if self.route["route_ch1"] == "dac2" else 0.0
+        ss = rd(R_CH2 + R_SWP_STAT)
+        st.update(ch2_avail=True, ch2_clip=bool(rd(R_STATUS) & 2), ch2_atten=att,
+                  ch2_level=(20 * math.log10(a) if a > 0 else LEVEL_MIN_DB) + self._invs_loss() - att,
+                  ch2_swp_running=bool(ss & 1), ch2_swp_freq=rd(R_CH2 + R_SWP_CUR) * self.fs / 2**32,
+                  ch2_bst_running=bool(rd(R_CH2 + R_TRG_STAT) & 2),
+                  ch2_swp_time_min=self.swp_time_min(self.swp2))
         return st
+
+    def ch2_sweep_trigger(self):
+        """Запуск / перезапуск свипа CH2."""
+        with self.lock:
+            self.regs.write(R_CH2 + R_SWP_TRIG, 1)
 
     # ---- запись -----------------------------------------------------------
     def set(self, freq=None, wave=None, ampl=None, offset=None, duty=None, phase=None,
@@ -1602,7 +1777,7 @@ class Awg:
         level_auto — только флаг интерфейса (какие органы показывать)."""
         bad = (set(mod) - set(MOD_DEFAULTS) - set(SWEEP_DEFAULTS) - set(TT_DEFAULTS)
                - set(MT_DEFAULTS) - set(INVS_DEFAULTS) - set(TRIG_DEFAULTS) - set(REF_DEFAULTS)
-               - set(CH2_DEFAULTS) - {"mt_comb", "ch2_level"})
+               - set(self.CH2_SET_KEYS) - {"mt_comb"})
         if bad:
             raise AwgError("неизвестные параметры: %s" % ", ".join(sorted(bad)))
         wr, rd = self.regs.write, self.regs.read
@@ -1611,9 +1786,11 @@ class Awg:
             kw = dict(mod)
             comb = kw.pop("mt_comb", None)
             rf = {k: kw.pop(k) for k in list(kw) if k in REF_DEFAULTS}
-            c2 = {k: kw.pop(k) for k in list(kw) if k in CH2_DEFAULTS or k == "ch2_level"}
+            c2 = {k: kw.pop(k) for k in list(kw) if k in self.CH2_SET_KEYS}
             if c2 and not self._ch2_avail():
-                raise AwgError("второй канал: нужен битстрим v3.14+")
+                raise AwgError("второй канал: нужен битстрим v3.15+")
+            # PE4302 стоит на разъёме DAC1: уровень CH1 делится с ним, только если CH1 там
+            att1 = c2.get("route_ch1", self.route["route_ch1"]) == "dac1" if self._ch2_avail() else True
             if rf:
                 if not self._ref_avail():
                     raise AwgError("опора 10 МГц: нужен битстрим v3.13+")
@@ -1755,22 +1932,28 @@ class Awg:
             att_new = None
             if level_auto is not None:
                 self.level_auto = bool(level_auto)
-            if level is not None:   # inv-sinc: потеря L дБ, уровень не выше L
-                loss = self._invs_loss()
-                lv = _clamp(float(level), LEVEL_MIN_DB, loss) - loss
-                att_new = min(ATT_MAX_DB, math.floor(-lv * 2 + 1e-9) / 2)
+            if level is not None:
                 sign = -1.0 if _s16(rd(R_AMPL)) < 0 else 1.0
-                a = sign * 10 ** ((lv + att_new) / 20)
-                wr(R_AMPL, int(round(_clamp(a, -1.0, 1.0) * 32767)) & 0xFFFF)
+                a, att_new = self._split_level(level, sign, att1)
+                wr(R_AMPL, int(round(a * 32767)) & 0xFFFF)
+            mt_reset = mt and (mt_new or not cur_mt or phase is not None)
+            ch2_on = None
+            if self._ch2_avail():
+                ch1_new = {"freq": freq is not None or two or mt,
+                           "ampl": ampl is not None or offset is not None or level is not None}
+                cpl = self.couple["ch2_fcouple"] != "off" or self.couple["ch2_acouple"]
+                if c2 or (cpl and any(ch1_new.values())):
+                    ch2_on, att2 = self._ch2_write(c2, ch1_new)
+                    if att2 is not None:
+                        att_new = att2
+            if att_new is not None:
                 att_old = (rd(R_ATT) & 0x3F) * 0.5
                 if att_new > att_old:    # сначала ослабить, потом поднять ЦАП — без выброса
                     wr(R_ATT, int(att_new * 2))
                     att_new = None
-            mt_reset = mt and (mt_new or not cur_mt or phase is not None)
-            ch2_on = self._ch2_write(c2) if c2 else None
             wr(R_APPLY, 1)
             if ch2_on is not None:
-                wr(R_CH2_CTRL, 1 if ch2_on else 0)
+                wr(R_CH2 + R_CTRL, 1 if ch2_on else 0)
             if mt_reset:      # фазы тонов заданы от общего нуля
                 wr(R_CTRL, (rd(R_CTRL) & 1) | 2)
             if mt:

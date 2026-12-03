@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Распайка S9 AWG</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+/* Монтажный лист: разъёмы как вид сверху на плату, цвет = назначение линии */
+:root {
+  --bg: #f3f4f1; --paper: #fbfbf8; --ink: #1d2320; --muted: #5f6a64; --line: #cfd5cf;
+  --pin: #e6e9e4; --gnd: #9aa39d; --pwr: #c2410c;
+  --dac: #2563a8; --dac2: #be185d; --clk: #b45309; --att: #7c3aed; --trg: #0f766e; --ref: #4d7c0f;
+  --rsv: #a1a1aa; --no: #d4d7d2; --on-color: #fbfbf8;
+  --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #151917; --paper: #1c211f; --ink: #e5e9e6; --muted: #98a39c; --line: #2f3632;
+  --pin: #262c29; --gnd: #6b746e; --pwr: #f97316;
+  --dac: #60a5fa; --dac2: #f472b6; --clk: #f59e0b; --att: #a78bfa; --trg: #2dd4bf; --ref: #a3e635;
+  --rsv: #71717a; --no: #343a37; --on-color: #151917;
+  color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #151917; --paper: #1c211f; --ink: #e5e9e6; --muted: #98a39c; --line: #2f3632;
+  --pin: #262c29; --gnd: #6b746e; --pwr: #f97316;
+  --dac: #60a5fa; --dac2: #f472b6; --clk: #f59e0b; --att: #a78bfa; --trg: #2dd4bf; --ref: #a3e635;
+  --rsv: #71717a; --no: #343a37; --on-color: #151917;
+  color-scheme: dark }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.wrap { max-width: 1040px; margin: 0 auto; padding-block: 28px 48px; display: grid; gap: 28px; }
+h1 { font-size: 26px; margin: 0; letter-spacing: -.01em; text-wrap: balance; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); margin: 0 0 12px; font-weight: 600; }
+p { margin: 0; max-width: 68ch; }
+.lead { color: var(--muted); margin-top: 6px; }
+code, .mono { font-family: var(--mono); font-size: .92em; }
+section { display: grid; gap: 12px; min-width: 0; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 13px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 14px; height: 14px; border-radius: 3px; display: inline-block; }
+
+.generic { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: grid; gap: 12px; min-width: 0; }
+.scroll { overflow-x: auto; }
+
+.conns { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 470px), 1fr)); gap: 14px; }
+.conn { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: grid; gap: 10px; min-width: 0; }
+.conn header { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.conn header b { font-family: var(--mono); font-size: 18px; }
+.conn header .tag { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid currentColor; }
+.conn header .what { color: var(--muted); font-size: 13px; }
+.hdr { display: grid; grid-template-columns: repeat(9, minmax(44px, 1fr)); gap: 4px; min-width: 420px; }
+.p { border-radius: 6px; background: var(--pin); padding: 4px 3px 5px; text-align: center; min-height: 48px;
+     display: grid; align-content: start; gap: 1px; border: 1px solid transparent; }
+.p .n { font: 600 11px/1.2 var(--mono); color: var(--muted); }
+.p .s { font: 500 10.5px/1.15 var(--sans); }
+.p.use { color: var(--on-color); }
+.p.use .n { color: var(--on-color); opacity: .8; }
+.p.gnd { background: color-mix(in srgb, var(--gnd) 28%, var(--pin)); }
+.p.pwr { border-color: var(--pwr); }
+.p.pwr .s { color: var(--pwr); font-weight: 600; }
+.p.no .s { color: var(--muted); }
+.p.rsv { background: transparent; border: 1px dashed var(--rsv); }
+.p.rsv .s { color: var(--muted); }
+.p.pin1 { box-shadow: inset 3px 0 0 var(--ink); }
+.rowlab { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); min-width: 420px; }
+.wires { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 13.5px; }
+.wires li { display: grid; grid-template-columns: 74px 1fr; gap: 8px; align-items: baseline; }
+.wires .from { font-family: var(--mono); font-weight: 600; }
+.note { font-size: 13px; color: var(--muted); }
+
+.chain svg { width: 100%; min-width: 640px; height: auto; display: block; }
+.chain text { font-family: var(--sans); fill: var(--ink); font-size: 13px; }
+.chain .sm { font-size: 11px; fill: var(--muted); }
+.chain .box { fill: var(--paper); stroke: var(--line); stroke-width: 1.5; }
+.chain .rf { stroke: var(--ink); stroke-width: 2.2; fill: none; }
+.chain .ctl { stroke: var(--att); stroke-width: 1.6; fill: none; stroke-dasharray: 5 4; }
+.chain .dig { stroke: var(--dac); stroke-width: 3; fill: none; }
+.chain .dig2 { stroke: var(--dac2); stroke-width: 3; fill: none; }
+.chain .clkl { stroke: var(--clk); stroke-width: 1.8; fill: none; }
+.chain .tr { stroke: var(--trg); stroke-width: 1.6; fill: none; }
+.chain .arrow { fill: var(--ink); }
+
+table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 7px 10px; border-top: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+td:first-child { font-family: var(--mono); white-space: nowrap; }
+.card { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+.warn { border-left: 3px solid var(--pwr); }
+ul.tight { margin: 6px 0 0; padding-left: 20px; display: grid; gap: 4px; }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <div>
+    <h1>Распайка S9 AWG</h1>
+    <p class="lead">Что куда паять на разъёмах хэшплат J1–J9 платы управления S9 (XC7Z020). Все сигнальные линии идут прямо на ножки FPGA, 3.3 В LVCMOS, без буферов и защиты. Битстрим v3.15: второй ЦАП на J6.11/J6.12 и J7–J9, вход опоры 10 МГц переехал на J4.15.</p>
+  </div>
+
+  <section>
+    <h2>Как смотреть на разъём</h2>
+    <div class="generic">
+      <p>Вид сверху на плату. Верхний ряд — нечётные контакты, нижний — чётные, <b>контакт 1 слева</b> (треугольник на шелкографии, на схеме ниже отмечен чертой слева). Назначение контактов одинаково на всех девяти разъёмах; от разъёма к разъёму меняются только ножки FPGA за линиями 5, 11, 12, 15.</p>
+      <div class="scroll"><div id="generic"></div></div>
+      <div class="legend" id="legend"></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Сигнальная цепочка</h2>
+    <div class="card chain scroll">
+      <svg viewBox="0 0 900 300" role="img" aria-label="Схема: S9 к ЦАП 1 по J1–J4 и к ЦАП 2 по J6.11/J6.12 и J7–J9, такт J4.5 общий, ЦАП 1 через PE4302 на выход 1, ЦАП 2 на выход 2">
+        <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+        <rect class="box" x="10" y="20" width="200" height="250" rx="10"/>
+        <text x="24" y="46" font-weight="600">S9 control board</text>
+        <text class="sm" x="24" y="66">XC7Z020, 122.88 МГц</text>
+        <text class="sm" x="24" y="96">J1–J4 → ЦАП 1</text>
+        <text class="sm" x="24" y="116">J4.5 → такт обоих ЦАП</text>
+        <text class="sm" x="24" y="136">J5 → PE4302, Vc</text>
+        <text class="sm" x="24" y="156">J4.15 ← опора 10 МГц</text>
+        <text class="sm" x="24" y="186">J6.11/12, J7–J9 → ЦАП 2</text>
+        <text class="sm" x="24" y="216">J6.5 ← триггер</text>
+        <text class="sm" x="24" y="236">J6.15 → sync</text>
+
+        <rect class="box" x="300" y="30" width="170" height="80" rx="10"/>
+        <text x="314" y="56" font-weight="600">DAC904 №1</text>
+        <text class="sm" x="314" y="76">14 бит + такт</text>
+        <text class="sm" x="314" y="94">выход DC-связан</text>
+        <path class="dig" d="M210 70 H300" marker-end="url(#ah)"/>
+        <text class="sm" x="222" y="62">D0–D13</text>
+
+        <rect class="box" x="300" y="170" width="170" height="80" rx="10"/>
+        <text x="314" y="196" font-weight="600">DAC904 №2</text>
+        <text class="sm" x="314" y="216">14 бит, такт общий</text>
+        <text class="sm" x="314" y="234">модуля пока нет</text>
+        <path class="dig2" d="M210 200 H300" marker-end="url(#ah)"/>
+        <text class="sm" x="222" y="192">D0–D13</text>
+
+        <path class="clkl" d="M210 125 H260 V100 H300" marker-end="url(#ah)"/>
+        <path class="clkl" d="M260 125 V235 H300" marker-end="url(#ah)"/>
+        <text class="sm" x="266" y="150">CLK</text>
+
+        <rect class="box" x="530" y="30" width="120" height="80" rx="10"/>
+        <text x="544" y="56" font-weight="600">ФНЧ / усил.</text>
+        <text class="sm" x="544" y="76">на плате ЦАП</text>
+        <path class="rf" d="M470 70 H530" marker-end="url(#ah)"/>
+
+        <rect class="box" x="710" y="30" width="110" height="80" rx="10"/>
+        <text x="724" y="56" font-weight="600">PE4302</text>
+        <text class="sm" x="724" y="76">0…31.5 дБ</text>
+        <path class="rf" d="M650 70 H710" marker-end="url(#ah)"/>
+        <path class="rf" d="M820 70 H885" marker-end="url(#ah)"/>
+        <text x="832" y="58" font-size="12">ВЫХ 1</text>
+
+        <rect class="box" x="530" y="170" width="120" height="80" rx="10"/>
+        <text x="544" y="196" font-weight="600">ФНЧ / усил.</text>
+        <text class="sm" x="544" y="216">на плате ЦАП 2</text>
+        <path class="rf" d="M470 210 H530" marker-end="url(#ah)"/>
+        <path class="rf" d="M650 210 H885" marker-end="url(#ah)"/>
+        <text x="832" y="198" font-size="12">ВЫХ 2</text>
+        <text class="sm" x="680" y="230">без аттенюатора</text>
+
+        <path class="ctl" d="M210 140 H700 V125 H765 V110" marker-end="url(#ah)"/>
+        <text class="sm" x="470" y="134">J5: CLK, LE, DATA</text>
+      </svg>
+    </div>
+  </section>
+
+  <section>
+    <h2>Разъёмы J1–J9</h2>
+    <div class="conns" id="conns"></div>
+  </section>
+
+  <section>
+    <h2>Второй ЦАП (DAC904 №2)</h2>
+    <div class="card scroll">
+      <table>
+        <thead><tr><th>S9</th><th>Модуль</th><th>Бит</th><th>Ножка FPGA</th></tr></thead>
+        <tbody id="dac2tab"></tbody>
+      </table>
+      <ul class="tight note">
+        <li><b>Такт общий:</b> J4.5 (CLK_OUT) идёт на CLK обоих модулей. Разводи двумя проводами одинаковой длины от J4.5, не цепочкой от модуля к модулю.</li>
+        <li>Метки на модуле — как у первого: DAC14 = D0 (младший), DAC01 = D13 (старший). Цифровое питание модуля — 3.3 В, как у первого.</li>
+        <li>Земли — с тех же разъёмов (J7.1, J8.1, J9.1 и т. д.), по одной рядом с каждой четвёркой линий.</li>
+        <li><b>Выходы:</b> DAC1 идёт через PE4302 (полный размах ЦАП, низкие уровни, без постоянной составляющей), DAC2 — без аттенюатора, со связью по постоянному току. Какой канал генератора на какой разъём — в веб-интерфейсе: Настройки → Выходы.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section>
+    <h2>Опора 10 МГц</h2>
+    <div class="card">
+      <table>
+        <thead><tr><th>S9</th><th>Куда</th><th>Как</th></tr></thead>
+        <tbody>
+          <tr><td>J4.15</td><td>вход опоры 10 МГц</td><td>меандр 3.3 В; 5 В — через делитель 1 кОм / 2 кОм. Внутри подтяжка к земле. До v3.14 было J6.11</td></tr>
+          <tr><td>J5.12</td><td>Vc генератора</td><td>ΣΔ → RC 2 × (1 кОм, 10 мкФ) → площадка R47 со стороны Y2. Когда опора выключена, вывод в Z</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>Модуль PE4302</h2>
+    <div class="card scroll">
+      <table>
+        <thead><tr><th>S9</th><th>Модуль PE4302</th><th>Зачем</th></tr></thead>
+        <tbody>
+          <tr><td>J5.5</td><td>CLK</td><td>такт сдвигового регистра, ~1 МГц</td></tr>
+          <tr><td>J5.11</td><td>DATA (SI)</td><td>6 бит, старший (16 дБ) первым</td></tr>
+          <tr><td>J5.15</td><td>LE</td><td>импульс защёлкивает код</td></tr>
+          <tr><td>J5.1 / J5.2</td><td>GND</td><td>земля логики и RF</td></tr>
+          <tr><td>—</td><td>D0.5…D16 (параллельные)</td><td>не подключать: в последовательном режиме не используются</td></tr>
+        </tbody>
+      </table>
+      <ul class="tight note">
+        <li><b>Модуль «数控程控衰减器 DC-4GHz» (+5 В): под экраном снять перемычку J5</b> (LE на 3.3 В — ручной режим) и не ставить J7 (LE на землю). J6/J4 (P/S) — как с завода. Проверено: 0 ↔ 16 дБ и 0 ↔ 31.5 дБ.</li>
+        <li>RF: ставь модуль последним в цепочке канала 1, ближе к выходному разъёму, коротким коаксом. У канала 2 аттенюатора нет.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section>
+    <h2>Триггер и sync (J6)</h2>
+    <div class="card warn">
+      <ul class="tight" style="margin:0">
+        <li><b>J6.5 — вход триггера.</b> Только 0…3.3 В. Последовательно резистор 220 Ом прямо у разъёма. Внутри подтяжка к земле: без кабеля ложных запусков нет.</li>
+        <li><b>J6.15 — выход sync.</b> 3.3 В LVCMOS. Для коакса к осциллографу — 47…100 Ом последовательно у разъёма, земля кабеля на J6.13 / J6.14.</li>
+        <li>J6.11 / J6.12 теперь заняты вторым ЦАП (D0 / D1).</li>
+      </ul>
+    </div>
+  </section>
+
+  <section>
+    <h2>Чего не паять</h2>
+    <div class="card">
+      <ul class="tight" style="margin:0">
+        <li><b>3 / 4 (SDA / SCL)</b> — общая шина на все разъёмы J1–J8 (у J9 своя), через резисторы 1 кОм. Под дисплей ST7789 — позже; провода ЦАП на эти контакты не сажать.</li>
+        <li><b>18 (EN)</b> — линия процессорной части (PS GPIO, 3.3 В), битстрим её не видит.</li>
+        <li><b>6–8 (A2…A0)</b> — подтяжки адреса 4.7 кОм, к FPGA не идут.</li>
+        <li><b>17</b> — назначение на схеме не найдено, не использовать.</li>
+      </ul>
+    </div>
+  </section>
+</div>
+
+<script>
+"use strict";
+const GEN = {1:"GND",2:"GND",3:"SDA",4:"SCL",5:"PLUG",6:"A2",7:"A1",8:"A0",9:"GND",10:"GND",
+             11:"TXD",12:"RXD",13:"GND",14:"GND",15:"RST",16:"3.3 В",17:"—",18:"EN"};
+const KIND = {dac:["var(--dac)","ЦАП 1 (распаян)"], dac2:["var(--dac2)","ЦАП 2"], clk:["var(--clk)","такт обоих ЦАП"],
+              att:["var(--att)","PE4302"], trg:["var(--trg)","триггер / sync"], ref:["var(--ref)","опора 10 МГц / Vc"],
+              pwr:["var(--pwr)","питание 3.3 В"], gnd:["var(--gnd)","земля"]};
+// ЦАП 2: бит -> [разъём.контакт, ножка]
+const DAC2 = [["J6.11","U18"],["J6.12","U19"],["J7.5","T20"],["J7.15","U20"],["J7.12","W20"],["J7.11","V20"],
+              ["J8.5","Y18"],["J8.15","Y19"],["J8.12","W16"],["J8.11","V16"],["J9.5","R16"],["J9.15","R17"],
+              ["J9.12","R18"],["J9.11","T17"]];
+const lab = (i) => `D${i} · DAC${String(14 - i).padStart(2, "0")}`;
+function dac2pins(j) {
+  const pins = {}, wires = [];
+  DAC2.forEach(([c], i) => {
+    const [jj, n] = c.split(".");
+    if (jj !== j) return;
+    pins[+n] = ["dac2", lab(i)];
+    wires.push([c, `D${i}${i === 0 ? " (LSB)" : i === 13 ? " (MSB)" : ""} — метка DAC${String(14 - i).padStart(2, "0")} на модуле 2`]);
+  });
+  return [pins, wires];
+}
+const [p7, w7] = dac2pins("J7"), [p8, w8] = dac2pins("J8"), [p9, w9] = dac2pins("J9");
+const C = [
+  { j: "J1", tag: "dac", st: "готово", what: "ЦАП 1, младшие биты", pins: {5:["dac","D0 · DAC14"],15:["dac","D1 · DAC13"],12:["dac","D2 · DAC12"],11:["dac","D3 · DAC11"]},
+    wires: [["J1.5","D0 (LSB) — метка DAC14 на плате ЦАП"],["J1.15","D1 — DAC13"],["J1.12","D2 — DAC12"],["J1.11","D3 — DAC11"]] },
+  { j: "J2", tag: "dac", st: "готово", what: "ЦАП 1", pins: {5:["dac","D4 · DAC10"],15:["dac","D5 · DAC09"],12:["dac","D6 · DAC08"],11:["dac","D7 · DAC07"]},
+    wires: [["J2.5","D4 — DAC10"],["J2.15","D5 — DAC09"],["J2.12","D6 — DAC08"],["J2.11","D7 — DAC07"]] },
+  { j: "J3", tag: "dac", st: "готово", what: "ЦАП 1", pins: {5:["dac","D8 · DAC06"],15:["dac","D9 · DAC05"],12:["dac","D10 · DAC04"],11:["dac","D11 · DAC03"]},
+    wires: [["J3.5","D8 — DAC06"],["J3.15","D9 — DAC05"],["J3.12","D10 — DAC04"],["J3.11","D11 — DAC03"]] },
+  { j: "J4", tag: "clk", st: "паять J4.15", what: "ЦАП 1, старшие биты, такт, опора", pins: {5:["clk","CLK обоих"],12:["dac","D12 · DAC02"],11:["dac","D13 · DAC01"],15:["ref","← 10 МГц"]},
+    wires: [["J4.5","CLK — на оба модуля, два провода одной длины"],["J4.12","D12 — DAC02"],["J4.11","D13 (MSB) — DAC01"],["J4.15","← опора 10 МГц, 3.3 В (новое, было J6.11)"]] },
+  { j: "J5", tag: "att", st: "готово", what: "PE4302 и Vc", pins: {5:["att","PE CLK"],15:["att","PE LE"],11:["att","PE DATA"],12:["ref","Vc ΣΔ"]},
+    wires: [["J5.5","→ CLK модуля"],["J5.15","→ LE модуля"],["J5.11","→ DATA модуля"],["J5.1","GND → GND модуля"],["J5.12","→ RC → Vc генератора (паять с опорой)"]] },
+  { j: "J6", tag: "trg", st: "J6.11/12 — с модулем 2", what: "триггер, sync, ЦАП 2", pins: {5:["trg","TRIG вход"],15:["trg","SYNC выход"],11:["dac2", lab(0)],12:["dac2", lab(1)]},
+    wires: [["J6.5","← триггер, через 220 Ом"],["J6.15","→ sync, через 47…100 Ом"],["J6.11","D0 (LSB) — DAC14 модуля 2"],["J6.12","D1 — DAC13 модуля 2"]] },
+  { j: "J7", tag: "dac2", st: "с модулем 2", what: "ЦАП 2", pins: p7, wires: w7 },
+  { j: "J8", tag: "dac2", st: "с модулем 2", what: "ЦАП 2", pins: p8, wires: w8 },
+  { j: "J9", tag: "dac2", st: "с модулем 2", what: "ЦАП 2, старшие биты", pins: p9, wires: w9 },
+];
+
+function pinCell(n, kind, label) {
+  const d = document.createElement("div");
+  const g = GEN[n];
+  let cls = "p", style = "";
+  if (kind === "pwr") cls += " pwr";
+  else if (kind) { cls += " use"; style = `background:${KIND[kind][0]}`; }
+  else if (g === "GND") cls += " gnd";
+  else cls += " no";
+  if (n === 1) cls += " pin1";
+  d.className = cls;
+  if (style) d.style.cssText = style;
+  d.innerHTML = `<span class="n">${n}</span><span class="s">${label || g}</span>`;
+  d.title = `${n}: ${g}` + (label ? ` → ${label}` : "");
+  return d;
+}
+function header(pins) {
+  const box = document.createElement("div");
+  const l = document.createElement("div");
+  l.className = "rowlab"; l.innerHTML = "<span>▲ контакт 1</span><span>нечётные сверху · чётные снизу</span>";
+  const h = document.createElement("div"); h.className = "hdr";
+  for (const row of [[1,3,5,7,9,11,13,15,17],[2,4,6,8,10,12,14,16,18]])
+    for (const n of row) { const p = pins[n] || []; h.appendChild(pinCell(n, p[0], p[1])); }
+  box.append(l, h);
+  return box;
+}
+
+const $ = (id) => document.getElementById(id);
+$("generic").appendChild(header({}));
+for (const [k, [col, name]] of Object.entries(KIND)) {
+  const s = document.createElement("span");
+  s.innerHTML = `<i class="sw" style="${k === "pwr" ? `border:2px solid ${col}` : `background:${col}`}"></i>${name}`;
+  $("legend").appendChild(s);
+}
+for (const c of C) {
+  const el = document.createElement("article"); el.className = "conn";
+  const col = KIND[c.tag][0];
+  el.innerHTML = `<header><b>${c.j}</b><span class="tag" style="color:${col}">${c.st}</span><span class="what">${c.what}</span></header>`;
+  const sc = document.createElement("div"); sc.className = "scroll"; sc.appendChild(header(c.pins));
+  el.appendChild(sc);
+  const ul = document.createElement("ul"); ul.className = "wires";
+  for (const [a, b] of c.wires) ul.insertAdjacentHTML("beforeend", `<li><span class="from">${a}</span><span>${b}</span></li>`);
+  el.appendChild(ul);
+  $("conns").appendChild(el);
+}
+DAC2.forEach(([c, ball], i) => {
+  $("dac2tab").insertAdjacentHTML("beforeend",
+    `<tr><td>${c}</td><td>DAC${String(14 - i).padStart(2, "0")}</td><td>D${i}${i === 0 ? " (LSB)" : i === 13 ? " (MSB)" : ""}</td><td class="mono">${ball}</td></tr>`);
+});
+</script>
+</body>
+</html>

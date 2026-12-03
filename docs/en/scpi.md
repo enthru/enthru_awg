@@ -70,7 +70,7 @@ pyvisa: resource `TCPIP::192.168.100.21::5025::SOCKET`,
 | `[SOURce:]POWer[:LEVel][:IMMediate][:AMPLitude]` | −100…0 dBFS | total level: attenuator + DAC |
 | `OUTPut:ATTenuation` | 0…31.5 dB | PE4302, 0.5 dB step |
 | `OUTPut:CLIP?`, `OUTPut:CLIP:CLEar` | | clip flag |
-| `OUTPut:SYNC:SOURce` | `OFF CARRier BURSt TRIGger MARKer SWEep ASTart APLay AMARker` | J6.15 output (ASTart/APLay — Arb pass start / pass in progress, AMARker — sequencer step with marker) |
+| `OUTPut:SYNC:SOURce` | `OFF CARRier BURSt TRIGger MARKer SWEep ASTart APLay AMARker C2CArrier C2BUrst C2MArker C2SWeep` | J6.15 output (ASTart/APLay — Arb pass start / pass in progress, AMARker — sequencer step with marker) |
 | `OUTPut:SYNC:POLarity` | `NORMal INVerted` | |
 
 ## Waveform and frequency
@@ -170,9 +170,14 @@ Bitstream v3.13+ required; the loop runs in the web service (details — `docs/r
 
 ## Channel 2
 
-Requires bitstream v3.14+ (the second DAC904, CH2_* registers — `docs/en/regmap.md`).
-Channel 2 has no attenuator; it takes modulation, sweep and burst from channel 1
-only in `TRACk` mode (through the phase) and `COPY` mode (through the waveform).
+Requires bitstream v3.15+ (the second DAC904, CH2 bank 0x200 — `docs/en/regmap.md`).
+`SOUR1`/`OUTP1` — channel 1 (full path), `SOUR2`/`OUTP2` — channel 2 (simplified);
+`ROUTe:CHANnel1` sets which connector each goes to. Channel 2 has its own
+modulation, sweep and burst — the same commands with `SOURce2:` (`SOUR2:AM:STAT ON`,
+`SOUR2:SWE:STAT ON`, `SOUR2:BURS:NCYC 5` …); the trigger is shared. In `TRACk` mode
+channel 2 follows the channel 1 phase (its own AM and PM apply), in `COPY` — the
+waveform, in `ARB` only its own AM applies. Sync sources `C2CA/C2BU/C2MA/C2SW` —
+channel 2 carrier, burst, marker and sweep start.
 
 | Command | Values |
 |---|---|
@@ -187,7 +192,16 @@ only in `TRACk` mode (through the phase) and `COPY` mode (through the waveform).
 | `SOURce2:VOLTage:OFFSet` | −1…1 FS |
 | `SOURce2:POWer[:AMPLitude]` | level, dBFS (inv-sinc included) |
 
-Example — quadrature: `SOUR2:MODE TRAC;PHAS 90;:OUTP2 ON`.
+| `SOURce2:SWEep:TRIGger` | start / restart the channel 2 sweep |
+| `SOURce2:FREQuency:COUPle[:MODE]` | `OFF`, `RATio` (f2 = f1 · RAT), `OFFSet` (f2 = f1 + OFFS) |
+| `SOURce2:FREQuency:COUPle:RATio` / `:OFFSet` | ratio / offset, Hz |
+| `SOURce2:VOLTage:COUPle` | `ON` — channel 2 amplitude and offset = channel 1 |
+| `SOURce2:COPY` | copy channel 1 settings (frequency, waveform, level, modulation, sweep, burst) |
+| `ROUTe:CHANnel1` | channel 1 connector: `DAC1` (through the PE4302), `DAC2` (DC, no attenuator); channel 2 is on the other |
+| `ROUTe:COMBine` | `ON` — the channel 1 connector outputs the sum of channels 1 and 2 |
+
+Example — quadrature: `SOUR2:MODE TRAC;PHAS 90;:OUTP2 ON`. Channel 1 without the
+attenuator and FM on channel 2: `ROUT:CHAN1 DAC2;:SOUR2:FM:STAT ON;DEV 5kHz`.
 
 ## Multitone
 

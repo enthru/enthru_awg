@@ -69,7 +69,7 @@ pyvisa: ресурс `TCPIP::192.168.100.21::5025::SOCKET`,
 | `[SOURce:]POWer[:LEVel][:IMMediate][:AMPLitude]` | −100…0 dBFS | итоговый уровень: аттенюатор + ЦАП |
 | `OUTPut:ATTenuation` | 0…31.5 дБ | PE4302, шаг 0.5 |
 | `OUTPut:CLIP?`, `OUTPut:CLIP:CLEar` | | признак клипа |
-| `OUTPut:SYNC:SOURce` | `OFF CARRier BURSt TRIGger MARKer SWEep ASTart APLay AMARker` | выход J6.15 (ASTart/APLay — начало прохода Arb / идёт проход, AMARker — шаг секвенсора с маркером) |
+| `OUTPut:SYNC:SOURce` | `OFF CARRier BURSt TRIGger MARKer SWEep ASTart APLay AMARker C2CArrier C2BUrst C2MArker C2SWeep` | выход J6.15 (ASTart/APLay — начало прохода Arb / идёт проход, AMARker — шаг секвенсора с маркером) |
 | `OUTPut:SYNC:POLarity` | `NORMal INVerted` | |
 
 ## Форма и частота
@@ -169,9 +169,13 @@ pyvisa: ресурс `TCPIP::192.168.100.21::5025::SOCKET`,
 
 ## Канал 2
 
-Нужен битстрим v3.14+ (второй DAC904, регистры CH2_* — `docs/regmap.md`).
-Аттенюатора у канала 2 нет; модуляции, свип, бурст канал 2 берёт от канала 1
-только в режиме `TRACk` (по фазе) и `COPY` (по форме).
+Нужен битстрим v3.15+ (второй DAC904, банк CH2 0x200 — `docs/regmap.md`).
+`SOUR1`/`OUTP1` — канал 1 (полный тракт), `SOUR2`/`OUTP2` — канал 2 (упрощённый);
+на какой разъём идёт каждый, задаёт `ROUTe:CHANnel1`. Модуляции, свип и бурст
+у канала 2 свои — те же команды с `SOURce2:` (`SOUR2:AM:STAT ON`, `SOUR2:SWE:STAT ON`,
+`SOUR2:BURS:NCYC 5` …); триггер общий. В режиме `TRACk` канал 2 следует за фазой
+канала 1 (действуют свои AM и PM), в `COPY` — за формой, в `ARB` — свой только AM.
+Источники sync `C2CA/C2BU/C2MA/C2SW` — несущая, пачка, маркер и начало свипа канала 2.
 
 | Команда | Значения |
 |---|---|
@@ -186,7 +190,16 @@ pyvisa: ресурс `TCPIP::192.168.100.21::5025::SOCKET`,
 | `SOURce2:VOLTage:OFFSet` | −1…1 FS |
 | `SOURce2:POWer[:AMPLitude]` | уровень, dBFS (с учётом inv-sinc) |
 
-Пример — квадратура: `SOUR2:MODE TRAC;PHAS 90;:OUTP2 ON`.
+| `SOURce2:SWEep:TRIGger` | запуск / перезапуск свипа канала 2 |
+| `SOURce2:FREQuency:COUPle[:MODE]` | `OFF`, `RATio` (f2 = f1 · RAT), `OFFSet` (f2 = f1 + OFFS) |
+| `SOURce2:FREQuency:COUPle:RATio` / `:OFFSet` | отношение / сдвиг, Гц |
+| `SOURce2:VOLTage:COUPle` | `ON` — амплитуда и смещение канала 2 = канала 1 |
+| `SOURce2:COPY` | скопировать настройки канала 1 (частота, форма, уровень, модуляция, свип, бурст) |
+| `ROUTe:CHANnel1` | разъём канала 1: `DAC1` (через PE4302), `DAC2` (DC, без аттенюатора); канал 2 — на другом |
+| `ROUTe:COMBine` | `ON` — на разъёме канала 1 сумма каналов 1 и 2 |
+
+Пример — квадратура: `SOUR2:MODE TRAC;PHAS 90;:OUTP2 ON`. Канал 1 без аттенюатора
+и FM на канале 2: `ROUT:CHAN1 DAC2;:SOUR2:FM:STAT ON;DEV 5kHz`.
 
 ## Мультитон
 

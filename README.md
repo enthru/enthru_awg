@@ -24,7 +24,8 @@ at **122.88 MHz** by a Crystek CVHD-950 VCXO. It is controlled from a web UI
 | Level | digital amplitude and offset + PE4302 step attenuator (0…31.5 dB); "level as one number" mode |
 | SCPI | raw TCP 5025, IEEE 488.2, function-generator style command tree, file upload as a block, error queue — [commands](docs/en/scpi.md) |
 | Service | DAC clock phase trim (MMCM, 18 ps step), PL clock measurement, persistent settings and autostart |
-| Channel 2 | second DAC904 (code ready, module not connected yet): own DDS (sine, square, triangle, saw, noise, DC), channel 1 phase with an offset (quadrature), copy/inverse of channel 1, Q of Arb pairs (I/Q baseband, stereo) |
+| Channel 2 | second DAC904 (code ready, module not connected yet): own waveform (sine, square, triangle, saw, noise, DC), modulation, sweep and burst; channel 1 phase with an offset (quadrature), copy/inverse of channel 1, Q of Arb pairs (I/Q baseband, stereo); frequency and amplitude coupling, settings copy |
+| Outputs | each channel to either connector: DAC1 through the PE4302 or DAC2 (DC); combining both channels on one connector — [wiring page](docs/wiring.html) (Russian) |
 | Display | moving to ST7789 (SCL/SDA); J7/J8 went to the second DAC |
 
 Details: [specification](docs/en/SPEC.md), [register map](docs/en/regmap.md),

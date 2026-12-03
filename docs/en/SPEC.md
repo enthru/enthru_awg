@@ -21,8 +21,8 @@ controlled over Ethernet (SCPI + web), suitable for amateur radio work
 testing) and general use.
 
 **In scope for v1:**
-- 1 analog output, DC-coupled, bandwidth up to ~50 MHz; a second channel (v3.14)
-  — simplified, on a second DAC904 (see §4.5).
+- 1 analog output, DC-coupled, bandwidth up to ~50 MHz; a second channel (v3.15)
+  — simplified, on a second DAC904; channels go to either connector (see §4.5).
 - DDS mode (sine and standard waveforms), Arb from memory, modulation, sweep, burst.
 - Control: SCPI over TCP, a simple web UI, a Python client.
 
@@ -202,25 +202,31 @@ Everything runs at 122.88 MHz, 1 sample per clock.
   the board's analog filter roll-off (M5).
 - Clip detector → flag in the status register.
 
-### 4.5 Second channel — done in code (v3.14), no module yet
+### 4.5 Second channel and outputs — done in code (v3.15), no module yet
 
-A full copy of the path does not fit (181/220 DSP before CH2: the Arb
-resampler takes 126, the DDS 53), so `ch2_core` is a simplified path to the
-second DAC904:
-- **DDS** — own 48-bit accumulator, sine / square / triangle / saw (no BLEP) /
-  noise / DC, frequency, phase, duty; the phase reset is shared with CH1, so at
-  equal frequencies the channels are coherent;
-- **TRACK** — the CH1 phase (with sweep, FM/PM, burst) + offset: quadrature and
-  any angle, its own waveform;
-- **COPY** — the CH1 waveform after AM with its own level/offset, AMPL < 0 —
-  inverted (differential output);
-- **ARB** — Arb pairs split: I → CH1, Q → CH2 without upconversion (I/Q
-  baseband, stereo).
+Two channels: **channel 1** — the full path (all functions), **channel 2** —
+`ch2_core`, simplified (a full copy does not fit: the Arb resampler takes 126 DSP,
+the DDS 53). Each channel goes to either of the two connectors (ROUTE): **DAC1**
+goes through the PE4302 — full DAC swing, low levels without losing bits, but no
+DC; **DAC2** — no attenuator, DC. There will be no second attenuator.
 
-Inv-sinc and the output stage are the same as CH1 (shared coefficients), the
-latency equals CH1: with equal settings the outputs match bit for bit (tb_ch2).
-CH2 has no attenuator. The DAC2 clock is the shared J4.5 pin, data — J6.11/J6.12,
-J7, J8, J9 (the ILI9341 display is removed from J7/J8).
+What both channels have (as on ordinary two-channel generators): sine, square,
+triangle, saw, noise, DC; frequency, phase, level, offset, duty;
+AM/FM/PM/FSK/PSK/PWM; lin/log sweep; burst N / infinite / gated (shared trigger);
+separate output on/off. Channel 1 only: multitone and two-tone, resampled and I/Q
+Arb, BLEP.
+
+Channel links: shared phase reset (coherence); **TRACK** — CH1 phase + offset
+(quadrature, CH2 follows the CH1 sweep/FM/PM/burst); **COPY** — the CH1 waveform
+with its own level, AMPL < 0 — inverted (differential output); **ARB** — Arb pairs
+split, I → CH1, Q → CH2 (I/Q baseband, stereo); **combine** — CH1 + CH2 on the CH1
+connector; frequency (f2 = f1·k or f1 + Δ) and amplitude coupling (software);
+copy CH1 settings → CH2; sync from the CH2 carrier, burst, marker and sweep.
+
+Inv-sinc is shared; the CH2 modulation, burst and output stage repeat dds_core —
+with equal settings the outputs match bit for bit (tb_ch2). The DAC2 clock is the
+shared J4.5 pin, data — J6.11/J6.12, J7, J8, J9 (the ILI9341 display is removed
+from J7/J8).
 
 ---
 
@@ -438,7 +444,7 @@ sw/
 | M3d | Arb / IQ | DDR buffer + HP0 reader, interpolator, I/Q, file formats, web, CLI — done |
 | M3e | Languages | web, CLI and docs in Russian and English — done |
 | M4 | Bells and whistles | multitone (8 tones), inv-sinc, sequencer, 10 MHz reference (PL + software) — done; reference to be checked on hardware |
-| M4b | Second channel | ch2_core (DDS / TRACK / COPY / ARB), DAC2 on J6.11/J6.12, J7–J9, web, SCPI `SOUR2`/`OUTP2`, CLI — done in code (v3.14); to be checked when the module arrives |
+| M4b | Second channel | ch2_core (DDS with modulation, sweep, burst / TRACK / COPY / ARB), output routing and combine, coupling, DAC2 on J6.11/J6.12, J7–J9, web (Channel 1/2 tabs), SCPI `SOUR2`/`OUTP2`/`ROUT`, CLI — done in code (v3.15); to be checked when the module arrives |
 | M5 | Analog v2 | attenuator, offset, **calibration in volts (Vpp / dBm)**, DAC clock phase tuning — postponed: functionality first, accuracy later |
 
 ---

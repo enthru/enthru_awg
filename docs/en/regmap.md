@@ -1,4 +1,4 @@
-# AWG register map (v3.14)
+# AWG register map (v3.15)
 
 **English** · [Русский](../regmap.md)
 
@@ -54,7 +54,7 @@ shadow value) and moved to the working registers atomically by writing
 | 0xAC | TRG_PERIOD | RW* | timer period, clocks (reset 122880 = 1 ms) |
 | 0xB0 | TRG_DELAY | RW* | delay from event to start, clocks |
 | 0xB4 | TRG_CMD | W | bit 0 — software trigger (with any source), bit 1 — stop burst. Immediate, no APPLY |
-| 0xB8 | SYNC_CTRL | RW* | J6.15 output: `[3:0]` 0 — 0, 1 carrier square, 2 burst gate, 3 trigger (1 µs), 4 sweep marker, 5 sweep pass start (1 µs), 6 Arb pass start (1 µs), 7 Arb pass active, 8 sequencer step with MARK active; `[8]` invert |
+| 0xB8 | SYNC_CTRL | RW* | J6.15 output: `[3:0]` 0 — 0, 1 carrier square, 2 burst gate, 3 trigger (1 µs), 4 sweep marker, 5 sweep pass start (1 µs), 6 Arb pass start (1 µs), 7 Arb pass active, 8 sequencer step with MARK active, 9 CH2 carrier square, 10 CH2 burst gate, 11 CH2 sweep marker, 12 CH2 sweep start (1 µs); `[8]` invert |
 | 0xBC | TRG_STAT | R | bit 0 — J6.5 level, bit 1 — burst running, `[31:16]` trigger counter |
 | 0xC0 | ATT | RW | PE4302 attenuator: `[5:0]` code, 0.5 dB/LSB (0…31.5 dB). A write starts the transfer at once (~15 µs); a write during a transfer — the last code is sent. Read: `[31]` transfer in progress. 0 is sent after reset |
 | 0xC4 | LCD | RW | `[2:0]` — stored and read back; not routed to pins for now (J7/J8 went to DAC2, the display will move to SCL/SDA) |
@@ -77,14 +77,9 @@ shadow value) and moved to the working registers atomically by writing
 | 0x190 | REF_NCLK | R | 122.88 MHz clocks in the last window (nominal 3072·GATE) |
 | 0x194 | REF_PHSUM | R | signed sum of phases over the window (clock counter modulo 3072 at a reference tick − 1536) |
 | 0x198 | REF_BW | RW | loop bandwidth, mHz — kept for software (unused by the PL). Reset 100 |
-| 0x1A0 | CH2_CTRL | RW | channel 2, immediate: `[0]` output enabled (0: mid-scale). Read: `[2]` channel 2 clip (= STATUS[1]) |
-| 0x1A4 | CH2_CFG | RW* | `[2:0]` waveform (WAVE codes 0…5: sine, square, triangle, saw, noise, DC), `[5:4]` mode: 0 DDS (own accumulator), 1 TRACK (CH1 phase + CH2_POFF), 2 COPY (CH1 waveform after AM), 3 ARB (Q of Arb pairs) |
-| 0x1A8 | CH2_FTW_LO | RW* | channel 2 frequency (DDS mode) [31:0] |
-| 0x1AC | CH2_FTW_HI | RW* | [47:32]; f = FTW · fs / 2^48 |
-| 0x1B0 | CH2_POFF | RW* | phase, 2^32 = 360°: in DDS — its own, in TRACK — offset from the CH1 phase |
-| 0x1B4 | CH2_DUTY | RW* | channel 2 square duty, 2^32 = 100 % (reset: 50 %) |
-| 0x1B8 | CH2_AMPL | RW* | Q1.15, negative inverts (reset 0x7FFF) |
-| 0x1BC | CH2_OFFS | RW* | offset, ±32767 = ±full scale |
+| 0x200 | CH2_MODE | RW* | channel 2: `[1:0]` mode: 0 DDS (own accumulator, modulation, sweep, burst), 1 TRACK (CH1 phase + CH2 POFF), 2 COPY (CH1 waveform after AM), 3 ARB (Q of Arb pairs) |
+| 0x204 | ROUTE | RW | output routing, immediate: `[0]` CH1 to DAC2, CH2 to DAC1 (0 — CH1 to DAC1); `[1]` combine — the CH1 connector outputs CH1 + CH2 with saturation |
+| 0x208…0x2BC | CH2 | | channel 2 bank = CH1 address + 0x200: CTRL 0x208 (`[0]` output, immediate), FTW 0x210/0x214, POFF 0x218, WAVE 0x21C (`[2:0]` 0…5), DUTY 0x220, AMPL 0x224, OFFS 0x228, STATUS 0x22C (`[0]` clip, W1C), MOD 0x240…0x250, SWP 0x254…0x28C (SWP_TRIG 0x284 — immediate), BST_CTRL 0x2A0, BST_NCYC 0x2A4, 0x2BC — `[1]` CH2 burst running. Formats as for CH1; everything except CTRL and SWP_TRIG applies on the shared APPLY. Trigger, sync and inv-sinc are shared |
 | 0x100 + 0x10·k | MTk_FTW_LO | RW* | multitone, tone k = 0…7: frequency [31:0]. Tone 0 uses FTW (write ignored, reads 0) |
 | 0x104 + 0x10·k | MTk_FTW_HI | RW* | tone k frequency [47:32] |
 | 0x108 + 0x10·k | MTk_POFF | RW* | tone k phase, 2^32 = 360°. Tone 0 uses POFF (write ignored, reads 0) |
@@ -158,17 +153,20 @@ Display: PS SPI0 (EMIO) and the LCD register are still in the bitstream, but
 since v3.14 they have no pins — J7/J8 went to the second DAC. The new display
 (ST7789) goes to SCL/SDA, later.
 
-Channel 2 (ch2_core, v3.14): its own simplified path to DAC2. Phase: DDS — own
-48-bit accumulator (CH2_FTW), reset together with CH1 (CTRL[1]), so at equal
+Channel 2 (ch2_core, v3.15): its own simplified path. Phase: DDS — own 48-bit
+accumulator (FTW with its own sweep, FM, PM, PWM, burst — copies of the dds_core
+logic, shared trigger), reset together with CH1 (CTRL[1]), so at equal
 frequencies the channels are coherent; TRACK — the CH1 phase (FTW, sweep, FM/PM,
 burst: 0 outside a burst) + CH2_POFF. Waveforms — sine (sine_taylor), square,
 triangle, saw (no BLEP), noise (own xorshift), DC. COPY — the CH1 waveform after
 AM (before inv-sinc). ARB — Q (second word of a pair) from arb_resamp; with
-ARB_CTRL[5] CH1 outputs I without upconversion. Then inv-sinc with the CH1
+ARB_CTRL[5] CH1 outputs I without upconversion. Own AM (except COPY). Then inv-sinc with the CH1
 coefficients, `x·CH2_AMPL >> 15 + CH2_OFFS`, saturation, 14 bits. Latency equals
 CH1: in TRACK with POFF = 0, COPY, and DDS at the same frequency after a reset the
-output matches CH1 bit for bit (tb_ch2). DAC2 data — J6.11/J6.12, J7, J8, J9; the
-DAC2 clock is the shared J4.5 pin.
+output, modulation and burst included, matches CH1 bit for bit (tb_ch2). Routing
+(ROUTE): CH1 and CH2 swap places before the DACs, combine saturates to 14 bits,
++1 clock for both. The DAC1 connector goes through the PE4302, DAC2 is DC.
+DAC2 data — J6.11/J6.12, J7, J8, J9; the DAC2 clock is the shared J4.5 pin.
 
 Arb (arb_engine): the buffer is N signed 16-bit samples (little-endian) in
 DDR, by default the `awg_buf` region 0x2000_0000…0x3FFF_FFFF (512 MB, see
@@ -216,4 +214,4 @@ in the web service): Vc slope measurement, frequency acquisition, then a phase
 PI loop (bandwidth REF_BW). Tests — tb_ref, `sw/awg/test_refloop.py`
 (oscillator model).
 
-An unknown address reads as `0xDEADBEEF` (including 0x19C, 0x1C0…0xFFFF).
+An unknown address reads as `0xDEADBEEF` (including 0x19C…0x1FF, 0x2C0…0xFFFF).

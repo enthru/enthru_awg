@@ -102,7 +102,14 @@ canvas { width: 100%; height: 180px; display: block; border-radius: 8px; backgro
 .frow input[type=number] { text-align: right; }
 .frow .span2 { grid-column: 2 / -1; }
 .frow.hidden, .mgrid.hidden, .status.hidden, .btn.hidden { display: none; }
-.outbtn.hidden, .tabs button.hidden, .waves.hidden, .freq.hidden { display: none; }
+.outbtn.hidden, .tabs button.hidden, .waves.hidden, .freq.hidden, .seg.hidden, .dest.hidden { display: none; }
+/* выбор канала для функций (модуляция, свип, бурст) и куда идёт сигнал */
+.fnbar { display: none; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; }
+body[data-tab="mod"] .fnbar, body[data-tab="sweep"] .fnbar, body[data-tab="burst"] .fnbar,
+body[data-tab="arb"] .fnbar { display: flex; }
+.dest { font-size: 13px; color: var(--muted); }
+.dest b, .cdest b { color: var(--text); font-weight: 600; }
+.cdest { font-size: 13px; color: var(--muted); margin: -4px 0 10px; }
 section.card.off { display: none !important; }
 .ttinfo { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
 .ttinfo td { padding: 4px 0; border-top: 1px solid var(--line); }
@@ -185,19 +192,26 @@ body[data-tab="ch2"]     section[data-tab="ch2"] { display: block; }
   </header>
 
   <nav class="tabs" id="tabs">
-    <button data-tab="signal">Сигнал</button>
+    <button data-tab="signal">Канал 1</button>
+    <button data-tab="ch2" id="tab_ch2">Канал 2<i></i></button>
     <button data-tab="mod">Модуляция<i></i></button>
     <button data-tab="sweep">Свип<i></i></button>
     <button data-tab="burst">Бурст<i></i></button>
     <button data-tab="arb">Arb/IQ<i></i></button>
-    <button data-tab="ch2" id="tab_ch2">Канал 2<i></i></button>
     <button data-tab="settings">Настройки</button>
   </nav>
   <div class="err" id="err"></div>
+  <div class="fnbar" id="fnbar">
+    <div class="seg" id="fnch">
+      <button data-ch="1">Канал 1</button><button data-ch="2">Канал 2</button>
+    </div>
+    <span class="dest" id="fndest">—</span>
+  </div>
 
   <div class="grid">
     <section data-tab="signal" class="card full">
       <h2>Форма</h2>
+      <div class="cdest" id="dest1"></div>
       <div class="waves" id="waves"></div>
     </section>
 
@@ -472,6 +486,8 @@ body[data-tab="ch2"]     section[data-tab="ch2"] { display: block; }
           <option value="marker">маркер свипа</option><option value="sweep">начало прохода свипа (1 мкс)</option>
           <option value="arb_start">начало прохода Arb (1 мкс)</option><option value="arb_play">идёт проход Arb</option>
           <option value="arb_mark">шаг секвенсора с маркером</option>
+          <option value="ch2_carrier">канал 2: меандр несущей</option><option value="ch2_burst">канал 2: пачка бурста</option>
+          <option value="ch2_marker">канал 2: маркер свипа</option><option value="ch2_sweep">канал 2: начало прохода свипа (1 мкс)</option>
         </select>
       </div>
       <label class="toggle"><input type="checkbox" id="sync_inv"><span>Инверсия</span></label>
@@ -489,7 +505,7 @@ body[data-tab="ch2"]     section[data-tab="ch2"] { display: block; }
       <div class="note">SigMF (.sigmf-meta + .sigmf-data или архив .sigmf), WAV (1 канал — вещественный,
         2 — I/Q, блок auxi — несущая), raw .cu8 .cs8 .cs16 .cf32 .cfile (частоту отсчётов — указать),
         CSV/TXT (1 или 2 столбца, «# rate=…»), NPY. Комплексная форма переносится на несущую
-        (частота на вкладке «Сигнал»): y = I·cos − Q·sin.</div>
+        (частота на вкладке «Канал 1»): y = I·cos − Q·sin.</div>
     </section>
 
     <section data-tab="arb" class="card full" id="a_card">
@@ -609,7 +625,8 @@ body[data-tab="ch2"]     section[data-tab="ch2"] { display: block; }
     </section>
 
     <section data-tab="ch2" class="card full" id="ch2_card">
-      <h2>Канал 2 (DAC2)</h2>
+      <h2>Канал 2</h2>
+      <div class="cdest" id="dest2"></div>
       <div class="seg" id="ch2_modes"></div>
       <div class="note" id="ch2_mnote"></div>
       <div class="waves" id="ch2_waves" style="margin-top:10px"></div>
@@ -645,11 +662,41 @@ body[data-tab="ch2"]     section[data-tab="ch2"] { display: block; }
         <input id="ch2_duty" type="number" min="0" max="100" step="0.1">
       </div>
       <div class="kv" id="ch2_info"></div>
+      <h3>Связь с каналом 1</h3>
+      <div class="seg" id="ch2_fcpl"></div>
+      <div class="frow" id="ch2_fratio_row">
+        <label for="ch2_fratio">f2 = f1 ×</label>
+        <input id="ch2_fratio" type="number" min="0.000001" step="any" class="span2">
+      </div>
+      <div class="frow" id="ch2_foffset_row">
+        <label for="ch2_foffset">f2 = f1 +</label>
+        <input id="ch2_foffset" type="number" step="any">
+        <select id="ch2_foffset_u"><option value="1">Hz</option><option value="1e3" selected>kHz</option><option value="1e6">MHz</option></select>
+      </div>
+      <label class="toggle"><input type="checkbox" id="ch2_acouple"><span>Амплитуда и смещение — как у канала 1</span></label>
+      <div class="status"><button class="btn" id="ch2_copy">Копировать настройки канала 1</button></div>
       <div class="status"><span class="pill" id="ch2_stat">—</span>
         <button class="btn clip" id="ch2_clip" title="Сбросить">CLIP</button></div>
-      <div class="note">Второй ЦАП: данные на J6.11/J6.12, J7, J8, J9, такт общий с первым (J4.5).
-        Аттенюатора у канала 2 нет, уровень — только ЦАП. Меандр и пила — без BLEP; inv-sinc — как у канала 1.
-        Фаза собственного DDS сбрасывается вместе с каналом 1 (кнопка «Сброс фазы»).</div>
+      <div class="note">Канал 2 — упрощённый тракт: свои форма, частота, модуляции, свип и бурст (на вкладках
+        функций — переключатель «Канал 2»). Мультитона, Arb с пересчётом частоты и BLEP у него нет — они есть у
+        канала 1, а его можно вывести на любой разъём (Настройки → Выходы). Фаза своего DDS сбрасывается вместе
+        с каналом 1 (кнопка «Сброс фазы»). Копирование переносит частоту, форму, уровень, модуляцию, свип и бурст.</div>
+    </section>
+
+    <section data-tab="settings" class="card full" id="route_card">
+      <h2>Выходы</h2>
+      <div class="frow">
+        <label for="route_ch1">Канал 1 на разъём</label>
+        <select id="route_ch1" class="span2">
+          <option value="dac1">DAC1 — через аттенюатор PE4302</option>
+          <option value="dac2">DAC2 — без аттенюатора, DC</option>
+        </select>
+      </div>
+      <label class="toggle"><input type="checkbox" id="combine"><span>Сложение: на разъёме канала 1 — сумма каналов 1 и 2</span></label>
+      <div class="kv" id="route_info"></div>
+      <div class="note">Канал 2 идёт на другой разъём. DAC1 проходит через PE4302: полный размах ЦАП и низкие
+        уровни без потери разрядов, но модуль аттенюатора не пропускает постоянную составляющую. DAC2 — без
+        аттенюатора, со связью по постоянному току (DC, смещение). Уровень в dBFS у канала на DAC1 учитывает аттенюатор.</div>
     </section>
 
     <section data-tab="settings" class="card full" id="ref_card">
@@ -772,8 +819,8 @@ const EN = {
   "Ручной": "Manual", "Таймер": "Timer", "Внешний": "External",
   "Периодов в пачке": "Cycles per burst", "Запуск": "Trigger", "Стоп пачки": "Stop burst",
   "пачка идёт": "burst running", "пауза": "idle",
-  "Пачка начинается с фазы, заданной на вкладке «Сигнал», и кончается на целом периоде. Вне пачки на выходе — смещение.":
-    "A burst starts at the phase set on the Signal tab and ends on a whole cycle. Outside bursts the output is the offset.",
+  "Пачка начинается с фазы, заданной на вкладке канала, и кончается на целом периоде. Вне пачки на выходе — смещение.":
+    "A burst starts at the phase set on the channel tab and ends on a whole cycle. Outside bursts the output is the offset.",
   " Пачка идёт, пока вход J6.5 активен (полярность — в «Триггер»).": " The burst runs while input J6.5 is active (polarity — in Trigger).",
   "Триггер": "Trigger", "Вход J6.5": "Input J6.5", "фронт ↑ / активная 1": "rising ↑ / active high",
   "спад ↓ / активный 0": "falling ↓ / active low", "Период": "Period", "Задержка": "Delay",
@@ -788,8 +835,8 @@ const EN = {
     "3.3 V LVCMOS. Carrier square and burst gate are aligned to the DAC output (±1 clock).",
   // Arb/IQ
   "Файлы форм": "Waveform files", "Загрузить на плату": "Upload to board",
-  "SigMF (.sigmf-meta + .sigmf-data или архив .sigmf), WAV (1 канал — вещественный, 2 — I/Q, блок auxi — несущая), raw .cu8 .cs8 .cs16 .cf32 .cfile (частоту отсчётов — указать), CSV/TXT (1 или 2 столбца, «# rate=…»), NPY. Комплексная форма переносится на несущую (частота на вкладке «Сигнал»): y = I·cos − Q·sin.":
-    "SigMF (.sigmf-meta + .sigmf-data or a .sigmf archive), WAV (1 channel — real, 2 — I/Q, auxi chunk — center frequency), raw .cu8 .cs8 .cs16 .cf32 .cfile (set the sample rate), CSV/TXT (1 or 2 columns, “# rate=…”), NPY. A complex waveform is upconverted to the carrier (frequency on the Signal tab): y = I·cos − Q·sin.",
+  "SigMF (.sigmf-meta + .sigmf-data или архив .sigmf), WAV (1 канал — вещественный, 2 — I/Q, блок auxi — несущая), raw .cu8 .cs8 .cs16 .cf32 .cfile (частоту отсчётов — указать), CSV/TXT (1 или 2 столбца, «# rate=…»), NPY. Комплексная форма переносится на несущую (частота на вкладке «Канал 1»): y = I·cos − Q·sin.":
+    "SigMF (.sigmf-meta + .sigmf-data or a .sigmf archive), WAV (1 channel — real, 2 — I/Q, auxi chunk — center frequency), raw .cu8 .cs8 .cs16 .cf32 .cfile (set the sample rate), CSV/TXT (1 or 2 columns, “# rate=…”), NPY. A complex waveform is upconverted to the carrier (frequency on the Channel 1 tab): y = I·cos − Q·sin.",
   "Формат": "Format", "авто (по файлу)": "auto (from file)", "Частота отсчётов": "Sample rate", "из файла": "from file",
   "Начало, отсчёт": "Start, sample", "Отсчётов": "Samples", "все": "all",
   "Нормировать: пик → 95 % шкалы": "Normalize: peak → 95 % of full scale", "Усиление, дБ": "Gain, dB", "Режим": "Mode",
@@ -808,7 +855,7 @@ const EN = {
   " Частота отсчётов выше fs — не воспроизвести.": " Sample rate is above fs — cannot be played.",
   "загрузка в буфер…": "loading buffer…", "Файл": "File", "— (массив из API или пусто)": "— (array from API or empty)",
   "I/Q → несущая {0}": "I/Q → carrier {0}", " (без пересчёта)": " (no resampling)", "Длина": "Length",
-  "Форма Arb": "Arb waveform", "выбрана": "selected", "не выбрана (вкладка «Сигнал»)": "not selected (Signal tab)",
+  "Форма Arb": "Arb waveform", "выбрана": "selected", "не выбрана (вкладка «Канал 1»)": "not selected (Channel 1 tab)",
   "стоп": "stopped", "играет": "playing", "ждёт триггер": "waiting for trigger", "готов": "ready", "заполнение…": "filling…",
   " отсч.": " samples", "относительно несущей": "relative to carrier", "буфер Arb пуст — вкладка «Arb/IQ»": "Arb buffer is empty — Arb/IQ tab",
   // секвенсор
@@ -863,6 +910,27 @@ const EN = {
     "Second DAC: data on J6.11/J6.12, J7, J8, J9, clock shared with the first one (J4.5). Channel 2 has no attenuator, the level is the DAC only. Square and saw have no BLEP; inv-sinc is the same as channel 1. The own DDS phase resets together with channel 1 (Reset phase button).",
   "Частота CH1": "CH1 frequency", "Сдвиг от CH1": "Offset from CH1",
   "Arb: форма CH1 не Arb или файл не I/Q — на CH2 ноль": "Arb: CH1 waveform is not Arb or the file is not I/Q — CH2 outputs zero",
+  "Канал 1": "Channel 1", "Связь с каналом 1": "Coupling with channel 1", "Нет": "None", "Отношение": "Ratio",
+  "Сдвиг": "Offset", "Амплитуда и смещение — как у канала 1": "Amplitude and offset — same as channel 1",
+  "Копировать настройки канала 1": "Copy channel 1 settings", "Модуляция": "Modulation",
+  "Канал 2 — упрощённый тракт: свои форма, частота, модуляции, свип и бурст (на вкладках функций — переключатель «Канал 2»). Мультитона, Arb с пересчётом частоты и BLEP у него нет — они есть у канала 1, а его можно вывести на любой разъём (Настройки → Выходы). Фаза своего DDS сбрасывается вместе с каналом 1 (кнопка «Сброс фазы»). Копирование переносит частоту, форму, уровень, модуляцию, свип и бурст.":
+    "Channel 2 is a simplified path: its own waveform, frequency, modulation, sweep and burst (on the function tabs — the “Channel 2” switch). It has no multitone, resampled Arb or BLEP — channel 1 has them, and channel 1 can go to either connector (Settings → Outputs). The own DDS phase resets together with channel 1 (Reset phase button). Copying transfers frequency, waveform, level, modulation, sweep and burst.",
+  "Выходы": "Outputs", "Канал 1 на разъём": "Channel 1 to connector",
+  "DAC1 — через аттенюатор PE4302": "DAC1 — through the PE4302 attenuator", "DAC2 — без аттенюатора, DC": "DAC2 — no attenuator, DC",
+  "Сложение: на разъёме канала 1 — сумма каналов 1 и 2": "Combine: channel 1 connector outputs the sum of channels 1 and 2",
+  "Канал 2 идёт на другой разъём. DAC1 проходит через PE4302: полный размах ЦАП и низкие уровни без потери разрядов, но модуль аттенюатора не пропускает постоянную составляющую. DAC2 — без аттенюатора, со связью по постоянному току (DC, смещение). Уровень в dBFS у канала на DAC1 учитывает аттенюатор.":
+    "Channel 2 goes to the other connector. DAC1 goes through the PE4302: full DAC swing and low levels without losing bits, but the attenuator module blocks DC. DAC2 has no attenuator and is DC-coupled (DC, offset). The dBFS level of the channel on DAC1 includes the attenuator.",
+  "канал 2: меандр несущей": "channel 2: carrier square", "канал 2: пачка бурста": "channel 2: burst gate",
+  "канал 2: маркер свипа": "channel 2: sweep marker", "канал 2: начало прохода свипа (1 мкс)": "channel 2: sweep start (1 µs)",
+  "разъём <b>DAC1</b> · через PE4302": "connector <b>DAC1</b> · through the PE4302",
+  "разъём <b>DAC2</b> · DC, без аттенюатора": "connector <b>DAC2</b> · DC, no attenuator",
+  " · сложение: здесь же канал 2": " · combine: channel 2 is added here", " · сложение: ещё и на разъёме канала 1": " · combine: also on the channel 1 connector",
+  " · выход выключен": " · output off", "Канал 1 → {0}": "Channel 1 → {0}", "Канал 2 → {0}": "Channel 2 → {0}",
+  "Канал {0} → {1}": "Channel {0} → {1}", "Arb идёт в канал 1 → {0}": "Arb goes to channel 1 → {0}",
+  "; Q / правый — канал 2 → {0}": "; Q / right — channel 2 → {0}",
+  " · канал 2 следует за фазой канала 1: свои действуют только AM и PM": " · channel 2 follows the channel 1 phase: only its own AM and PM apply",
+  " · канал 2 копирует форму канала 1: свои модуляция, свип и бурст не действуют": " · channel 2 copies the channel 1 waveform: its own modulation, sweep and burst do not apply",
+  " · канал 2 выдаёт Q пар Arb: из своих функций действует только AM": " · channel 2 outputs Q of Arb pairs: of its own functions only AM applies",
 };
 function t(s, ...a) {
   const r = LANG === "en" && EN[s] !== undefined ? EN[s] : s;
@@ -921,6 +989,11 @@ const CH2_NOTES = {
   copy: "Форма CH1 (после AM, до inv-sinc) со своим уровнем и смещением; амплитуда < 0 — инверсия (дифференциальный выход).",
   arb: "Пары Arb (I/Q или стерео) раздельно: CH1 — I / левый, CH2 — Q / правый, без переноса на несущую. Файл — как I/Q на вкладке «Arb/IQ».",
 };
+const CH2_FN_NOTE = {
+  track: " · канал 2 следует за фазой канала 1: свои действуют только AM и PM",
+  copy: " · канал 2 копирует форму канала 1: свои модуляция, свип и бурст не действуют",
+  arb: " · канал 2 выдаёт Q пар Arb: из своих функций действует только AM",
+};
 const SWEEPS = [["off", "Выкл"], ["lin", "Линейный"], ["log", "Логарифм."]];
 const SWP_KEYS = ["swp_start", "swp_stop", "swp_marker", "swp_time", "swp_return",
                   "swp_hold_stop", "swp_hold_start"];
@@ -940,7 +1013,27 @@ async function api(path, body) {
   return j;
 }
 function setErr(msg) { $("err").textContent = msg || ""; }
+// модуляция, свип, бурст: ключи CH1; при выборе «Канал 2» уходят как ch2_*
+const FN_KEYS = new Set(["mod", "mod_shape", "key_src", "mod_freq", "am_depth", "am_dsbsc", "fm_dev",
+  "pm_dev", "fsk_freq", "psk_phase", "pwm_min", "pwm_max", "sweep", "swp_start", "swp_stop", "swp_marker",
+  "swp_time", "swp_return", "swp_hold_stop", "swp_hold_start", "swp_single", "burst", "bst_cycles"]);
+const FN_VIEW = [...FN_KEYS, "swp_running", "swp_freq", "swp_time_min", "bst_running"];
+let fch = 1;   // канал, чьи функции показаны на вкладках модуляции, свипа, бурста
+try { if (localStorage.getItem("awg_fch") === "2") fch = 2; } catch (e) {}
+// состояние глазами вкладок функций: при fch = 2 — параметры канала 2 под именами CH1
+function fview(s) {
+  if (fch !== 2 || !s.ch2_avail) return s;
+  const v = Object.assign({}, s);
+  for (const k of FN_VIEW) v[k] = s["ch2_" + k];
+  v.wave = s.ch2_wave; v.freq = s.ch2_freq; v.phase = s.ch2_phase;
+  return v;
+}
 function push(changes) {
+  if (fch === 2 && st && st.ch2_avail) {
+    const c = {};
+    for (const [k, v] of Object.entries(changes)) c[FN_KEYS.has(k) ? "ch2_" + k : k] = v;
+    changes = c;
+  }
   Object.assign(pending, changes);
   Object.assign(st, changes);
   draw();
@@ -966,7 +1059,7 @@ function buildWaves() {
   for (const [id, name] of MODS) {
     const b = document.createElement("button");
     b.dataset.mod = id; b.textContent = t(name);
-    b.onclick = () => push(id === "pwm" && st.mod !== "pwm" ? { mod: id, mod_shape: "triangle" } : { mod: id });
+    b.onclick = () => push(id === "pwm" && fview(st).mod !== "pwm" ? { mod: id, mod_shape: "triangle" } : { mod: id });
     $("mods").appendChild(b);
   }
   for (const [id, name] of CH2_MODES) {
@@ -974,6 +1067,12 @@ function buildWaves() {
     b.dataset.v = id; b.textContent = t(name);
     b.onclick = () => push({ ch2_mode: id });
     $("ch2_modes").appendChild(b);
+  }
+  for (const [id, name] of [["off", "Нет"], ["ratio", "Отношение"], ["offset", "Сдвиг"]]) {
+    const b = document.createElement("button");
+    b.dataset.v = id; b.textContent = t(name);
+    b.onclick = () => push({ ch2_fcouple: id });
+    $("ch2_fcpl").appendChild(b);
   }
   for (const [id, name, path] of WAVES.slice(0, 6)) {
     const b = document.createElement("button");
@@ -1035,7 +1134,7 @@ function render(s) {
   $("conn").classList.remove("bad");
   $("fsinfo").textContent = `fs ${(s.fs / 1e6).toFixed(2)} MHz · v${s.version}`;
   const out = $("out");
-  out.textContent = s.enabled ? "OUTPUT ON" : "OUTPUT OFF";
+  out.textContent = s.enabled ? "CH1 ON" : "CH1 OFF";
   out.classList.toggle("on", s.enabled);
   for (const b of $("waves").children) b.classList.toggle("sel", b.dataset.wave === s.wave);
 
@@ -1071,16 +1170,22 @@ function render(s) {
   const edgy = s.wave === "square" || s.wave === "saw";
   $("bl_state").textContent = !s.bandlimit ? t("выкл") : !edgy ? t("для меандра и пилы") :
     s.bandlimit_active ? t("активно") : t("неактивно: низкая частота или свип/ЧМ");
-  renderMod(s);
-  renderSweep(s);
+  const fv = fview(s);
+  renderMod(fv);
+  renderSweep(fv);
+  const son = s.sweep !== "off";
+  $("freq").disabled = son;
+  for (const b of $("quick").children) b.disabled = son;
+  $("fnote").innerHTML = son ? t("Включён свип {0} → {1} — <a href=\"#sweep\">вкладка «Свип»</a>", fmtFreq(s.swp_start), fmtFreq(s.swp_stop)) : "";
+  renderDest(s);
   renderTT(s);
   renderMT(s);
-  renderBurst(s);
+  renderBurst(fv);
   renderArb(s);
   for (const b of $("tabs").children)
-    b.classList.toggle("active", (b.dataset.tab === "mod" && s.mod !== "off") ||
-                                 (b.dataset.tab === "sweep" && s.sweep !== "off") ||
-                                 (b.dataset.tab === "burst" && s.burst !== "off") ||
+    b.classList.toggle("active", (b.dataset.tab === "mod" && (s.mod !== "off" || (s.ch2_avail && s.ch2_mod !== "off"))) ||
+                                 (b.dataset.tab === "sweep" && (s.sweep !== "off" || (s.ch2_avail && s.ch2_sweep !== "off"))) ||
+                                 (b.dataset.tab === "burst" && (s.burst !== "off" || (s.ch2_avail && s.ch2_burst !== "off"))) ||
                                  (b.dataset.tab === "arb" && s.wave === "arb") ||
                                  (b.dataset.tab === "ch2" && !!s.ch2_on));
   $("clip").classList.toggle("on", s.clip);
@@ -1095,6 +1200,37 @@ function render(s) {
     $("locked").classList.toggle("bad", !s.dac_locked);
   }
   draw();
+}
+
+// куда идёт сигнал канала: разъём, аттенюатор, сложение, выход вкл/выкл
+function destText(s, ch) {
+  if (!s.ch2_avail) return ch === 1 ? t("разъём <b>DAC1</b> · через PE4302") : "";
+  const dac1 = (ch === 1) === (s.route_ch1 === "dac1");
+  let r = dac1 ? t("разъём <b>DAC1</b> · через PE4302") : t("разъём <b>DAC2</b> · DC, без аттенюатора");
+  if (s.combine) r += ch === 1 ? t(" · сложение: здесь же канал 2") : t(" · сложение: ещё и на разъёме канала 1");
+  const on = ch === 1 ? s.enabled : s.ch2_on;
+  return r + (on ? "" : t(" · выход выключен"));
+}
+function renderDest(s) {
+  $("dest1").innerHTML = t("Канал 1 → {0}", destText(s, 1));
+  $("fnch").classList.toggle("hidden", !s.ch2_avail || document.body.dataset.tab === "arb");
+  for (const b of $("fnch").children) b.classList.toggle("sel", +b.dataset.ch === fch);
+  const tab = document.body.dataset.tab;
+  if (tab === "arb") {
+    let d = t("Arb идёт в канал 1 → {0}", destText(s, 1));
+    if (s.ch2_avail && s.ch2_mode === "arb") d += t("; Q / правый — канал 2 → {0}", destText(s, 2));
+    $("fndest").innerHTML = d;
+  } else {
+    const c = s.ch2_avail ? fch : 1;
+    $("fndest").innerHTML = t("Канал {0} → {1}", c, destText(s, c)) +
+      (c === 2 ? t(CH2_FN_NOTE[s.ch2_mode] || "") : "");
+  }
+  if (!s.ch2_avail) return;
+  $("dest2").innerHTML = t("Канал 2 → {0}", destText(s, 2));
+  setIfIdle($("route_ch1"), s.route_ch1);
+  $("combine").checked = !!s.combine;
+  const plain = (x) => x.replace(/<[^>]+>/g, "");
+  kv("route_info", [[t("Канал 1"), plain(destText(s, 1))], [t("Канал 2"), plain(destText(s, 2))]]);
 }
 
 function renderCh2(s) {
@@ -1121,7 +1257,17 @@ function renderCh2(s) {
   }
   const items = [];
   if (m === "track") items.push([t("Частота CH1"), fmtFreq(s.freq)], [t("Сдвиг от CH1"), s.ch2_phase.toFixed(1) + "°"]);
+  if (s.ch2_mod !== "off") items.push([t("Модуляция"), s.ch2_mod.toUpperCase()]);
+  if (s.ch2_sweep !== "off") items.push([t("Свип"), `${fmtFreq(s.ch2_swp_start)} → ${fmtFreq(s.ch2_swp_stop)}`]);
+  if (s.ch2_burst !== "off") items.push([t("Бурст"), s.ch2_burst]);
   kv("ch2_info", items);
+  for (const b of $("ch2_fcpl").children) b.classList.toggle("sel", b.dataset.v === s.ch2_fcouple);
+  $("ch2_fratio_row").classList.toggle("hidden", s.ch2_fcouple !== "ratio");
+  $("ch2_foffset_row").classList.toggle("hidden", s.ch2_fcouple !== "offset");
+  setIfIdle($("ch2_fratio"), +s.ch2_fratio.toPrecision(10));
+  setIfIdle($("ch2_foffset"), +(s.ch2_foffset / +$("ch2_foffset_u").value).toPrecision(10));
+  $("ch2_acouple").checked = !!s.ch2_acouple;
+  $("ch2_freq").disabled = s.ch2_sweep !== "off" || s.ch2_fcouple !== "off";
   const arbOff = m === "arb" && !(s.wave === "arb" && s.arb_iq);
   $("ch2_stat").textContent = arbOff ? t("Arb: форма CH1 не Arb или файл не I/Q — на CH2 ноль") :
     `${s.ch2_on ? "ON" : "OFF"} · ${s.ch2_level.toFixed(2)} dBFS`;
@@ -1210,9 +1356,6 @@ function renderSweep(s) {
   if (s.wave === "twotone") note = t("Недоступно в режиме двухтона.");
   if (s.wave === "multitone") note = t("Недоступно в режиме мультитона.");
   $("snote").textContent = note;
-  $("freq").disabled = on;
-  for (const b of $("quick").children) b.disabled = on;
-  $("fnote").innerHTML = on ? t("Включён свип {0} → {1} — <a href=\"#sweep\">вкладка «Свип»</a>", fmtFreq(s.swp_start), fmtFreq(s.swp_stop)) : "";
 }
 function renderBurst(s) {
   for (const b of $("bursts").children) b.classList.toggle("sel", b.dataset.v === s.burst);
@@ -1225,7 +1368,7 @@ function renderBurst(s) {
   setIfIdle($("bst_cycles"), s.bst_cycles);
   $("b_stat").textContent = s.bst_running ? t("пачка идёт") : t("пауза");
   $("bnote").textContent = !on ? "" :
-    t("Пачка начинается с фазы, заданной на вкладке «Сигнал», и кончается на целом периоде. Вне пачки на выходе — смещение.") +
+    t("Пачка начинается с фазы, заданной на вкладке канала, и кончается на целом периоде. Вне пачки на выходе — смещение.") +
     (s.burst === "gated" ? t(" Пачка идёт, пока вход J6.5 активен (полярность — в «Триггер»).") : "");
   $("r_tedge").classList.toggle("hidden", s.trig_src !== "ext" && s.burst !== "gated");
   $("r_tper").classList.toggle("hidden", s.trig_src !== "timer");
@@ -1424,6 +1567,22 @@ function drawTT(g, W, y) {
 // ---------- события ----------
 $("out").onclick = () => push({ enabled: !st.enabled });
 $("out2").onclick = () => push({ ch2_on: !st.ch2_on });
+for (const b of $("fnch").children)
+  b.onclick = () => {
+    fch = +b.dataset.ch;
+    try { localStorage.setItem("awg_fch", String(fch)); } catch (e) {}
+    if (st) render(st);
+  };
+$("route_ch1").onchange = () => push({ route_ch1: $("route_ch1").value });
+$("combine").onchange = () => push({ combine: $("combine").checked });
+$("ch2_fratio").onchange = () => { const v = parseFloat($("ch2_fratio").value); if (v > 0) push({ ch2_fratio: v }); };
+$("ch2_foffset").onchange = () => {
+  const v = parseFloat($("ch2_foffset").value) * +$("ch2_foffset_u").value;
+  if (!isNaN(v)) push({ ch2_foffset: v });
+};
+$("ch2_foffset_u").onchange = () => $("ch2_foffset").onchange();
+$("ch2_acouple").onchange = () => push({ ch2_acouple: $("ch2_acouple").checked });
+$("ch2_copy").onclick = () => push({ ch2_copy: true });
 $("ch2_freq").onchange = () => {
   const v = parseFloat($("ch2_freq").value) * +$("ch2_freq_u").value;
   if (!isNaN(v)) push({ ch2_freq: v });
@@ -1483,7 +1642,10 @@ $("sync_inv").onchange = () => push({ sync_inv: $("sync_inv").checked });
 $("b_trig").onclick = async () => { try { render(await api("/api/trigger", {})); } catch (e) { setErr(e.message); } };
 $("b_stop").onclick = async () => { try { render(await api("/api/burst_stop", {})); } catch (e) { setErr(e.message); } };
 $("swp_single").onchange = () => push({ swp_single: $("swp_single").checked });
-$("swp_trig").onclick = async () => { try { render(await api("/api/sweep_trigger", {})); } catch (e) { setErr(e.message); } };
+$("swp_trig").onclick = async () => {
+  const p = fch === 2 && st.ch2_avail ? "/api/ch2_sweep_trigger" : "/api/sweep_trigger";
+  try { render(await api(p, {})); } catch (e) { setErr(e.message); }
+};
 $("mod_shape").onchange = () => push({ mod_shape: $("mod_shape").value });
 $("key_src").onchange = () => push({ key_src: $("key_src").value });
 $("am_dsbsc").onchange = () => push({ am_dsbsc: $("am_dsbsc").checked });
@@ -1642,7 +1804,7 @@ function renderArb(s) {
                [t("Частота отсч."), fmtFreq(s.arb_rate) + (Math.abs(s.arb_rate - s.fs) < 1 ? t(" (без пересчёта)") : "")],
                [t("Длина"), s.arb_len.toLocaleString(LOC) + " · " + fmtDur(s.arb_duration)],
                [t("Режим"), s.arb_mode === "single" ? t("по триггеру") : s.arb_mode === "seq" ? t("по шагам") : t("по кругу")],
-               [t("Форма Arb"), s.wave === "arb" ? t("выбрана") : t("не выбрана (вкладка «Сигнал»)")]]);
+               [t("Форма Arb"), s.wave === "arb" ? t("выбрана") : t("не выбрана (вкладка «Канал 1»)")]]);
   $("a_stat").textContent = A.busy ? t("загрузка в буфер…") : !s.arb_on ? t("стоп") : s.arb_underrun ? "UNDERRUN" :
     s.arb_done ? t("закончен (стоп)") : s.arb_playing ? t("играет") :
     s.arb_ready ? (s.arb_armed ? t("ждёт триггер") : t("готов")) : t("заполнение…");
@@ -1878,6 +2040,7 @@ function showTab(t) {
   document.body.dataset.tab = t;
   for (const b of $("tabs").children) b.classList.toggle("sel", b.dataset.tab === t);
   if (location.hash.slice(1) !== t) history.replaceState(null, "", "#" + t);
+  if (st) renderDest(st);
   draw();
   if (t === "arb") { arbFiles(); drawArbPv(); }
 }

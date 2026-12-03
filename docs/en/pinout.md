@@ -103,7 +103,10 @@ common ground. Jumpers under the shield (checked 2026-12-02):
 In serial mode the DIP switches C16…C0.5 only set the power-up attenuation,
 PUP1/PUP2 are not used. Bit order (MSB first) verified: 0 ↔ 16 dB.
 
-## Second DAC (DAC2, v3.14)
+## Second DAC (DAC2, v3.14+)
+
+Wiring sheet with the connectors — [wiring.html](../wiring.html) (Russian). Which generator channel goes
+to which connector — the ROUTE register (v3.15): DAC1 goes through the PE4302, DAC2 is DC.
 
 The second DAC904E module. The clock is **shared** with the first: pin J4.5 (CLK)
 is wired to both modules, preferably with equal-length clock wires. Data — as for

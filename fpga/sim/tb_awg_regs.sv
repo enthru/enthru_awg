@@ -56,6 +56,15 @@ module tb_awg_regs;
     logic [47:0]        ch2_ftw;
     logic [31:0]        ch2_poff, ch2_duty;
     logic signed [15:0] ch2_ampl, ch2_offs;
+    logic [2:0]         ch2_mod_type, ch2_mod_shape;
+    logic [47:0]        ch2_mod_ftw, ch2_swp_start, ch2_swp_stop;
+    logic signed [31:0] ch2_mod_dev;
+    logic [63:0]        ch2_swp_step;
+    logic [31:0]        ch2_bst_ncyc;
+    logic [1:0]         ch2_swp_mode;
+    logic               ch2_swp_trig, ch2_bst_en, ch2_bst_gated, route_swap, route_comb;
+    int                 n_swp2 = 0;
+    always @(posedge clk) if (ch2_swp_trig) n_swp2++;
     logic [23:0]        ref_dac;
     logic [15:0]        ref_gate;
     logic [9:0]         seq_waddr;
@@ -114,6 +123,16 @@ module tb_awg_regs;
         .ch2_en_o(ch2_en), .ch2_mode_o(ch2_mode), .ch2_wave_o(ch2_wave),
         .ch2_ftw_o(ch2_ftw), .ch2_poff_o(ch2_poff), .ch2_duty_o(ch2_duty),
         .ch2_ampl_o(ch2_ampl), .ch2_offs_o(ch2_offs), .ch2_clip_i(ch2_clip),
+        .ch2_mod_type_o(ch2_mod_type), .ch2_mod_shape_o(ch2_mod_shape), .ch2_mod_ftw_o(ch2_mod_ftw),
+        .ch2_mod_dev_o(ch2_mod_dev), .ch2_mod_amc_o(),
+        .ch2_swp_mode_o(ch2_swp_mode), .ch2_swp_single_o(),
+        .ch2_swp_start_o(ch2_swp_start), .ch2_swp_stop_o(ch2_swp_stop),
+        .ch2_swp_step_o(ch2_swp_step), .ch2_swp_rstep_o(),
+        .ch2_swp_hold_stop_o(), .ch2_swp_hold_start_o(), .ch2_swp_mark_o(),
+        .ch2_swp_trig_o(ch2_swp_trig),
+        .ch2_swp_running_i(1'b1), .ch2_swp_marker_i(1'b1), .ch2_swp_ftw_i(48'hABCD_1234_5678),
+        .ch2_bst_en_o(ch2_bst_en), .ch2_bst_gated_o(ch2_bst_gated), .ch2_bst_ncyc_o(ch2_bst_ncyc),
+        .ch2_bst_run_i(1'b1), .route_swap_o(route_swap), .route_comb_o(route_comb),
         .dacph_o(), .dacph_pos_i(9'd0), .dacph_locked_i(1'b1)
     );
 
@@ -246,7 +265,7 @@ module tb_awg_regs;
         check("mod_dev", mod_dev, 32'hF000_0001);
         axi_write(16'h40, 32'h0);
         axi_write(16'h0C, 32'd1);
-        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_000E);
+        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_000F);
 
         // PE4302: после сброса передан 0; запись 0x2D (22.5 дБ), две подряд — передаётся последняя
         wait (!att_busy);
@@ -314,39 +333,75 @@ module tb_awg_regs;
         axi_write(16'h198, 32'd2500);
         axi_read (16'h198, r);  check("REF_BW", r, 32'd2500);
         axi_read (16'h19C, r);  check("0x19C unmapped", r, 32'hDEAD_BEEF);
-        // второй канал: 0x1A0..0x1BC
-        axi_read (16'h1A0, r);  check("CH2_CTRL reset", r, 32'h0);
-        axi_read (16'h1A4, r);  check("CH2_CFG reset", r, 32'h0);
-        axi_read (16'h1B4, r);  check("CH2_DUTY reset", r, 32'h8000_0000);
-        axi_read (16'h1B8, r);  check("CH2_AMPL reset", r, 32'h7FFF);
-        axi_write(16'h1A0, 32'hFFFF_FFFF);
-        axi_read (16'h1A0, r);  check("CH2_CTRL en", r, 32'h1);
+        // второй канал: банк 0x200 (= CH1 + 0x200)
+        axi_read (16'h208, r);  check("CH2 CTRL reset", r, 32'h0);
+        axi_read (16'h200, r);  check("CH2 MODE reset", r, 32'h0);
+        axi_read (16'h220, r);  check("CH2 DUTY reset", r, 32'h8000_0000);
+        axi_read (16'h224, r);  check("CH2 AMPL reset", r, 32'h7FFF);
+        axi_read (16'h24C, r);  check("CH2 MOD_AMC reset", r, 32'h7FFF);
+        axi_read (16'h2A4, r);  check("CH2 BST_NCYC reset", r, 32'd1);
+        axi_write(16'h208, 32'hFFFF_FFFF);
+        axi_read (16'h208, r);  check("CH2 CTRL en", r, 32'h1);
         check("CH2 en out (immediate)", {31'd0, ch2_en}, 32'h1);
-        axi_write(16'h1A4, 32'hFFFF_FF35);
-        axi_read (16'h1A4, r);  check("CH2_CFG", r, 32'h35);
-        axi_write(16'h1A8, 32'h89AB_CDEF);
-        axi_write(16'h1AC, 32'hFFFF_4567);
-        axi_read (16'h1AC, r);  check("CH2_FTW_HI", r, 32'h4567);
-        axi_write(16'h1B0, 32'h4000_0000);
-        axi_write(16'h1B4, 32'h2000_0000);
-        axi_write(16'h1B8, 32'h0000_C000);
-        axi_read (16'h1B8, r);  check("CH2_AMPL signed", r, 32'hFFFF_C000);
-        axi_write(16'h1BC, 32'h0000_FF00);
+        axi_write(16'h204, 32'h3);
+        axi_read (16'h204, r);  check("ROUTE", r, 32'h3);
+        check("ROUTE out (immediate)", {30'd0, route_comb, route_swap}, 32'h3);
+        axi_write(16'h204, 32'h0);
+        axi_write(16'h200, 32'hFFFF_FFF3);
+        axi_read (16'h200, r);  check("CH2 MODE", r, 32'h3);
+        axi_write(16'h21C, 32'hFFFF_FF05);
+        axi_read (16'h21C, r);  check("CH2 WAVE", r, 32'h5);
+        axi_write(16'h210, 32'h89AB_CDEF);
+        axi_write(16'h214, 32'hFFFF_4567);
+        axi_read (16'h214, r);  check("CH2 FTW_HI", r, 32'h4567);
+        axi_write(16'h218, 32'h4000_0000);
+        axi_write(16'h220, 32'h2000_0000);
+        axi_write(16'h224, 32'h0000_C000);
+        axi_read (16'h224, r);  check("CH2 AMPL signed", r, 32'hFFFF_C000);
+        axi_write(16'h228, 32'h0000_FF00);
+        axi_write(16'h240, 32'h0000_0502);
+        axi_read (16'h240, r);  check("CH2 MOD", r, 32'h0502);
+        axi_write(16'h244, 32'h1111_2222);
+        axi_write(16'h250, 32'h0000_0033);
+        axi_write(16'h248, 32'h8000_0001);
+        axi_write(16'h254, 32'h0000_0012);
+        axi_write(16'h258, 32'h0000_1000);
+        axi_write(16'h260, 32'h0000_2000);
+        axi_write(16'h26C, 32'h0000_0007);
+        axi_write(16'h2A0, 32'h3);
+        axi_write(16'h2A4, 32'd5);
         check("CH2 mode before APPLY", {30'd0, ch2_mode}, 32'h0);
         axi_write(16'h0C, 32'd1);
-        check("CH2 mode/wave", {26'd0, ch2_mode, 1'b0, ch2_wave}, 32'h35);
+        check("CH2 mode/wave", {27'd0, ch2_mode, ch2_wave}, 32'h1D);
         check("CH2 ftw lo", ch2_ftw[31:0], 32'h89AB_CDEF);
         check("CH2 ftw hi", {16'd0, ch2_ftw[47:32]}, 32'h4567);
         check("CH2 poff", ch2_poff, 32'h4000_0000);
         check("CH2 duty", ch2_duty, 32'h2000_0000);
         check("CH2 ampl", {{16{ch2_ampl[15]}}, ch2_ampl}, 32'hFFFF_C000);
         check("CH2 offs", {{16{ch2_offs[15]}}, ch2_offs}, 32'hFFFF_FF00);
+        check("CH2 mod type/shape", {26'd0, ch2_mod_shape, ch2_mod_type}, 32'h2A);
+        check("CH2 mod ftw lo", ch2_mod_ftw[31:0], 32'h1111_2222);
+        check("CH2 mod ftw hi", {16'd0, ch2_mod_ftw[47:32]}, 32'h33);
+        check("CH2 mod dev", ch2_mod_dev, 32'h8000_0001);
+        check("CH2 swp mode", {30'd0, ch2_swp_mode}, 32'h2);
+        check("CH2 swp start", ch2_swp_start[31:0], 32'h1000);
+        check("CH2 swp stop", ch2_swp_stop[31:0], 32'h2000);
+        check("CH2 swp step hi", ch2_swp_step[63:32], 32'h7);
+        check("CH2 bst", {30'd0, ch2_bst_gated, ch2_bst_en}, 32'h3);
+        check("CH2 bst ncyc", ch2_bst_ncyc, 32'd5);
+        axi_write(16'h284, 32'h1);
+        check("CH2 SWP_TRIG pulse", n_swp2, 1);
+        check("CH1 SWP_TRIG untouched", {31'd0, swp_trig}, 32'h0);
+        axi_read (16'h288, r);  check("CH2 SWP_STAT", r, 32'h3);
+        axi_read (16'h28C, r);  check("CH2 SWP_CUR", r, 32'hABCD_1234);
+        axi_read (16'h2BC, r);  check("CH2 BST run", r, 32'h2);
         @(posedge clk) ch2_clip <= 1;  @(posedge clk) ch2_clip <= 0;
         axi_read (16'h2C, r);  check("STATUS clip2", r, 32'h2);
-        axi_read (16'h1A0, r);  check("CH2_CTRL clip2", r, 32'h5);
-        axi_write(16'h2C, 32'h2);
+        axi_read (16'h22C, r); check("CH2 STATUS", r, 32'h1);
+        axi_write(16'h22C, 32'h1);
         axi_read (16'h2C, r);  check("STATUS clip2 cleared", r, 32'h0);
-        axi_read (16'h1C0, r);  check("0x1C0 unmapped", r, 32'hDEAD_BEEF);
+        axi_read (16'h2C0, r); check("0x2C0 unmapped", r, 32'hDEAD_BEEF);
+        axi_read (16'h1A0, r); check("0x1A0 unmapped", r, 32'hDEAD_BEEF);
         axi_write(16'hD0, 32'h25);
         axi_read (16'hD0, r);  check("ARB_CTRL dual", r, 32'h25);
         check("ARB dual out", {31'd0, arb_dual}, 32'h1);
@@ -408,7 +463,7 @@ module tb_awg_regs;
         axi_read (16'h100, r);  check("MT0 FTW_LO = 0", r, 32'h0);
         axi_read (16'h108, r);  check("MT0 POFF = 0", r, 32'h0);
         axi_read (16'h09C, r);  check("TT_AMP via bank", r, 32'h7000_2000);
-        axi_read (16'h200, r);  check("0x200 unmapped", r, 32'hDEAD_BEEF);
+        axi_read (16'h300, r);  check("0x300 unmapped", r, 32'hDEAD_BEEF);
         axi_write(16'h01C, 32'h0000_0016);  // WAVE 6 + метка 1
         axi_read (16'h01C, r);  check("WAVE tag", r, 32'h16);
         check("mt7 before apply", mt_ftw[7][31:0], 32'h0);

@@ -40,7 +40,7 @@ CATALOG = {
     "нет шагов": "no steps",
     "опора 10 МГц: нужен битстрим v3.13+": "10 MHz reference: bitstream v3.13+ required",
     "опора: не удалось восстановить: %s": "reference: could not restore: %s",
-    "второй канал: нужен битстрим v3.14+": "channel 2: bitstream v3.14+ required",
+    "второй канал: нужен битстрим v3.15+": "channel 2: bitstream v3.15+ required",
     "CH2: не удалось восстановить: %s": "CH2: could not restore: %s",
     "флаги шага: w, m, s": "step flags: w, m, s",
     "Arb: %s": "Arb: %s",

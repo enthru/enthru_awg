@@ -43,7 +43,7 @@ def main():
     def err():
         return q("SYST:ERR?")
 
-    check("*IDN?", q("*IDN?"), "enthru,AWG1,0,3.14")
+    check("*IDN?", q("*IDN?"), "enthru,AWG1,0,3.15")
     q("*RST")
     check("*RST -> output off", q("OUTP?"), "0")
     close("*RST -> 1 MHz", q("FREQ?"), 1e6)
@@ -227,6 +227,16 @@ def main():
     check("SOUR2:FUNC TWOT -> -224", (q("*CLS;:SOUR2:FUNC TWOT"), err()[:4])[1], "-224")
     check("SOUR3 -> -113", (q("*CLS;:SOUR3:FREQ 1"), err()[:4])[1], "-113")
     check("*RST CH2", q("*RST;:OUTP2?;:SOUR2:MODE?"), "0;IND")
+    check("SOUR2:FM", q("SOUR2:FM:STAT ON;DEV 2kHz;INT:FREQ 50;:SOUR2:FM:STAT?;DEV?;:FM:STAT?"), "1;2000;0")
+    close("SOUR2:FM driver", aw.state()["ch2_fm_dev"], 2000)
+    check("SOUR2:SWE", q("SOUR2:SWE:SPAC LOG;:SOUR2:FREQ:STAR 1kHz;STOP 1MHz;:SOUR2:SWE:STAT ON;:SOUR2:SWE:STAT?;SPAC?;:SWE:STAT?"),
+          "1;LOG;0")
+    check("SOUR2:BURS", q("SOUR2:BURS:NCYC 4;STAT ON;:SOUR2:BURS:STAT?;NCYC?;:BURS:STAT?"), "1;4;0")
+    check("ROUT", q("ROUT:CHAN1 DAC2;COMB ON;:ROUT:CHAN1?;COMB?"), "DAC2;1")
+    check("COUPle", q("FREQ 1MHz;:SOUR2:FREQ:COUP RAT;COUP:RAT 3;:FREQ 2MHz;:SOUR2:FREQ?"), "6000000")
+    check("SOUR2:COPY", q("AM:STAT ON;:SOUR2:COPY;:SOUR2:AM:STAT?;:SOUR2:MODE?"), "1;IND")
+    check("SYNC C2CA", q("OUTP:SYNC:SOUR C2CA;:OUTP:SYNC:SOUR?;:OUTP:SYNC:SOUR OFF;:SYST:ERR?"), 'C2CA;0,"No error"')
+    check("*RST route", q("*RST;:ROUT:CHAN1?;COMB?;:SOUR2:FM:STAT?;:SOUR2:FREQ:COUP?"), "DAC1;0;0;OFF")
     c.close()
     srv.shutdown()
 

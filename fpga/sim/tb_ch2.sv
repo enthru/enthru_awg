@@ -23,6 +23,10 @@ module tb_ch2;
     logic [47:0]        ftw2 = 0;
     logic [31:0]        poff2 = 0, duty2 = 32'h6000_0000;
     logic signed [15:0] ampl2 = 16'sh6000, offs2 = 16'sd100;
+    logic               same_mod = 0, same_bst = 0;   // CH2: модуляция / бурст как у CH1
+    logic [2:0]         mod_shape = 0;
+    logic signed [15:0] mod_amc = 16'sh4000;
+    logic               bst_gated = 0;
 
     logic [31:0]        ph;
     logic signed [15:0] y_am;
@@ -33,10 +37,10 @@ module tb_ch2;
         .clk, .enable_i(1'b1), .phase_rst_i(phase_rst),
         .ftw_i(ftw), .poff_i(poff), .wave_i(wave), .duty_i(duty),
         .blep_i(1'b0), .inv_i(32'd0), .ampl_i(ampl), .offs_i(offs),
-        .mod_type_i(mod_type), .mod_shape_i(3'd0), .mod_ftw_i(mod_ftw),
-        .mod_dev_i(mod_dev), .mod_amc_i(16'sh4000),
+        .mod_type_i(mod_type), .mod_shape_i(mod_shape), .mod_ftw_i(mod_ftw),
+        .mod_dev_i(mod_dev), .mod_amc_i(mod_amc),
         .mt_ftw_i('0), .mt_poff_i('0), .mt_amp_i({96'd0, 16'h4000, 16'h4000}), .invs_c_i(invs),
-        .bst_en_i(bst_en), .bst_gated_i(1'b0), .bst_ncyc_i(32'd2),
+        .bst_en_i(bst_en), .bst_gated_i(bst_gated), .bst_ncyc_i(32'd2),
         .bst_trig_i(trg), .bst_stop_i(1'b0), .gate_i(1'b0),
         .arb_i(arb_i), .arb_q_i(arb_i), .arb_iq_i(1'b0),
         .bst_run_o(), .cyc_o(), .ph_msb_o(),
@@ -48,7 +52,12 @@ module tb_ch2;
         .clk, .enable_i(1'b1), .phase_rst_i(phase_rst), .mode_i(m2),
         .ftw_i(ftw2), .poff_i(poff2), .wave_i(w2), .duty_i(duty2),
         .ampl_i(ampl2), .offs_i(offs2), .invs_c_i(invs),
-        .ph_i(ph), .x_i(y_am), .gate_i(gate), .arb_q_i(arb_i),
+        .mod_type_i(same_mod ? mod_type : 3'd0), .mod_shape_i(mod_shape), .mod_ftw_i(mod_ftw),
+        .mod_dev_i(mod_dev), .mod_amc_i(mod_amc),
+        .bst_en_i(same_bst && bst_en), .bst_gated_i(bst_gated), .bst_ncyc_i(32'd2),
+        .bst_trig_i(trg), .bst_stop_i(1'b0), .gate_i(1'b0),
+        .ph_i(ph), .x_i(y_am), .ch1_gate_i(gate), .arb_q_i(arb_i),
+        .bst_run_o(), .ph_msb_o(),
         .sample_o(y2), .clip_o()
     );
 
@@ -124,6 +133,29 @@ module tb_ch2;
         m2 = 0; wave = 0; w2 = 0; ftw = 48'h0123_4567_89AB; ftw2 = ftw; poff2 = poff;
         prst(); expect_eq("dds sine coherent", 3000);
         wave = 2; w2 = 2; prst(); expect_eq("dds tri coherent", 2000);
+
+        // 5б. DDS + свои модуляции/бурст с теми же параметрами, что у CH1
+        same_mod = 1; same_bst = 1; mod_ftw = 48'h0001_0000_0000;
+        wave = 0; w2 = 0;
+        mod_type = 2; mod_dev = 32'sh0010_0000; prst(); expect_eq("dds FM", 3000);
+        mod_type = 3; mod_dev = 32'sh2000_0000; prst(); expect_eq("dds PM", 3000);
+        mod_type = 1; mod_dev = 32'sh2000; mod_amc = 16'sh4000; prst(); expect_eq("dds AM", 3000);
+        mod_type = 2; mod_shape = 6; mod_dev = 32'sh0080_0000; prst(); expect_eq("dds FSK", 3000);
+        wave = 1; w2 = 1; mod_type = 4; mod_shape = 2; mod_dev = 32'sh4000_0000;
+        prst(); expect_eq("dds PWM", 3000);
+        mod_type = 0; mod_shape = 0; mod_amc = 16'sh4000; wave = 0; w2 = 0;
+        bst_en = 1; ftw = 48'h0400_0000_0000; ftw2 = ftw;
+        prst();
+        fork
+            expect_eq("dds burst", 600);
+            begin
+                repeat (100) @(negedge clk);
+                @(negedge clk) trg = 1;
+                @(negedge clk) trg = 0;
+            end
+        join
+        bst_en = 0; same_mod = 0; same_bst = 0;
+        ftw = 48'h0123_4567_89AB; ftw2 = ftw;
 
         // 6. ARB: CH1 = I без переноса, CH2 = Q (здесь Q = I)
         wave = 7; m2 = 3;

@@ -21,7 +21,7 @@ import sys
 import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from awg import (ARB_DIR, CH2_DEFAULTS, MOD_DEFAULTS, SWEEP_DEFAULTS, TRIG_DEFAULTS,  # noqa: E402
+from awg import (ARB_DIR, CH2_DEFAULTS, COUPLE_DEFAULTS, ROUTE_DEFAULTS, MOD_DEFAULTS, SWEEP_DEFAULTS, TRIG_DEFAULTS,  # noqa: E402
                  TT_DEFAULTS, Awg, AwgError)
 from i18n import tr  # noqa: E402
 
@@ -266,6 +266,7 @@ class Device:
     def __init__(self, awg, arb_dir):
         self.awg, self.arb_dir = awg, arb_dir
         self.mem = dict(MEM_DEFAULTS)
+        self.mem2 = dict(MEM_DEFAULTS)   # то же для SOURce2
         self.last = {}       # заданные значения: запрос вернёт их, а не квант регистра
         self._n = itertools.count()
 
@@ -417,8 +418,10 @@ def reset(dev):
            bandlimit=True, **kw)
     aw.set_atten(0.0)
     if aw._ch2_avail():
-        aw.set(**CH2_DEFAULTS)
+        aw.set(**CH2_DEFAULTS, **{"ch2_" + k: v for k, v in kw.items() if "ch2_" + k in aw.CH2_KEYS},
+               **ROUTE_DEFAULTS, **COUPLE_DEFAULTS)
     dev.mem = dict(MEM_DEFAULTS)
+    dev.mem2 = dict(MEM_DEFAULTS)
     dev.last = {}
 
 
@@ -557,7 +560,8 @@ cmd("OUTPut:CLIP", query=lambda s, a: (_none(a), nb(s.st()["clip"]))[1])
 cmd("OUTPut:CLIP:CLEar", set=lambda s, a: (_none(a), s.a.clear_clip())[1])
 SYNC_T = [("OFF", "off"), ("CARRier", "carrier"), ("BURSt", "burst"), ("TRIGger", "trigger"),
           ("MARKer", "marker"), ("SWEep", "sweep"), ("ASTart", "arb_start"), ("APLay", "arb_play"),
-          ("AMARker", "arb_mark")]
+          ("AMARker", "arb_mark"), ("C2CArrier", "ch2_carrier"), ("C2BUrst", "ch2_burst"),
+          ("C2MArker", "ch2_marker"), ("C2SWeep", "ch2_sweep")]
 POL_T = [("NORMal", False), ("INVerted", True)]
 setting("OUTPut:SYNC:SOURce", "sync_src", kw(SYNC_T), kwr(SYNC_T))
 setting("OUTPut:SYNC:POLarity", "sync_inv", kw(POL_T), kwr(POL_T))
@@ -600,6 +604,7 @@ setting("[SOURce]:PHASe:[ADJust]", "phase", deg(-360, 360))
 cmd("[SOURce]:PHASe:SYNChronize", set=lambda s, a: (_none(a), s.a.phase_reset())[1])
 
 # ---- модуляции ----------------------------------------------------------------
+_CH2_FROM = len(CMDS)    # команды модуляций, свипа и бурста повторяются для SOURce2
 MSHAPE_T = [("SINusoid", "sine"), ("SQUare", "square"), ("TRIangle", "triangle"),
             ("RAMP", "ramp_up"), ("NRAMp", "ramp_down"), ("NOISe", "noise")]
 KEY_T = [("INTernal", "rate"), ("PRBS", "prbs")]
@@ -730,6 +735,7 @@ EDGE_T = [("POSitive", "rise"), ("NEGative", "fall")]
 GPOL_T = [("NORMal", "rise"), ("INVerted", "fall")]
 setting("[SOURce]:BURSt:GATE:POLarity", "trig_edge", kw(GPOL_T), kwr(GPOL_T))
 
+_CH2_TO = len(CMDS)
 TSRC_T = [("BUS", "manual"), ("EXTernal", "ext"), ("TIMer", "timer")]
 setting("TRIGger:SOURce", "trig_src", kw(TSRC_T), kwr(TSRC_T))
 setting("TRIGger:SLOPe", "trig_edge", kw(EDGE_T), kwr(EDGE_T))
@@ -967,7 +973,7 @@ cmd("[SOURce]:ROSCillator:FERRor",
 cmd("[SOURce]:ROSCillator:LOCKed", query=lambda s, a: (_none(a), nb(_ref_st(s)["ref_locked"]))[1])
 cmd("[SOURce]:ROSCillator:CONDition", query=lambda s, a: (_none(a), _ref_st(s)["ref_loop"].upper())[1])
 
-# ---- второй канал (v3.14+): SOURce2 / OUTPut2 ------------------------------------------
+# ---- второй канал (v3.15+): SOURce2 / OUTPut2 ------------------------------------------
 CH2_WAVE_T = [("SINusoid", "sine"), ("SQUare", "square"), ("TRIangle", "triangle"), ("RAMP", "saw"),
               ("NOISe", "noise"), ("DC", "dc")]
 CH2_MODE_T = [("INDependent", "dds"), ("TRACk", "track"), ("COPY", "copy"), ("ARB", "arb")]
@@ -976,7 +982,7 @@ CH2_MODE_T = [("INDependent", "dds"), ("TRACk", "track"), ("COPY", "copy"), ("AR
 def _ch2_st(s):
     st = s.st()
     if not st.get("ch2_avail"):
-        raise ScpiError(-200, "channel 2: bitstream v3.14+ required")
+        raise ScpiError(-200, "channel 2: bitstream v3.15+ required")
     return st
 
 
@@ -1008,6 +1014,69 @@ setting2("SOURce2:VOLTage:[LEVel]:[IMMediate]:OFFSet", "ch2_offset",
 setting2("SOURce2:POWer:[LEVel]:[IMMediate]:[AMPLitude]", "ch2_level",
          lambda s, p: number(p, ("DBFS", "DB"), -100, 0, -100, 0, 0))
 setting2("SOURce2:PHASe:[ADJust]", "ch2_phase", deg(-360, 360))
+
+
+# модуляции, свип и бурст CH2 — те же обработчики, что у CH1, через сессию-«вид»,
+# в которой ключи CH2 (ch2_*) выглядят как ключи CH1
+_CH2_MAP = set(MOD_DEFAULTS) | set(SWEEP_DEFAULTS) | {"burst", "bst_cycles", "phase"}
+
+
+class _Ch2Last:
+    """dev.last под именами CH1: запись уходит в ключ ch2_*."""
+    def __init__(self, last):
+        self.d = last
+
+    def __setitem__(self, k, v):
+        self.d["ch2_" + k if k in _CH2_MAP else k] = v
+
+
+class _Ch2Dev:
+    def __init__(self, dev):
+        self.dev, self.mem, self.last = dev, dev.mem2, _Ch2Last(dev.last)
+
+    def shown(self, key, v):
+        return self.dev.shown("ch2_" + key if key in _CH2_MAP else key, v)
+
+
+class _Ch2View:
+    def __init__(self, s):
+        self.s, self.a, self.dev = s, s.a, _Ch2Dev(s.dev)
+
+    def st(self):
+        st = dict(_ch2_st(self.s))
+        st.update({k: st["ch2_" + k] for k in _CH2_MAP})
+        return st
+
+    def set(self, **kw):
+        self.s.set(**{("ch2_" + k if k in _CH2_MAP else k): v for k, v in kw.items()})
+
+
+def _ch2_wrap(fn):
+    if fn is None:
+        return None
+
+    def _w(s, a):
+        _ch2_st(s)
+        return fn(_Ch2View(s), a)
+    return _w
+
+
+for _pat, _set, _q in list(CMDS[_CH2_FROM:_CH2_TO]):
+    if _pat[0].long == "SOURCE" and _pat[0].opt:
+        CMDS.append(([Mn("SOURce2")] + _pat[1:], _ch2_wrap(_set), _ch2_wrap(_q)))
+cmd("SOURce2:SWEep:TRIGger", set=lambda s, a: (_none(a), _ch2_st(s), s.a.ch2_sweep_trigger())[2])
+
+# маршрут выходов и связки каналов
+ROUTE_T = [("DAC1", "dac1"), ("DAC2", "dac2")]
+setting2("ROUTe:CHANnel1", "route_ch1", kw(ROUTE_T), kwr(ROUTE_T))
+setting2("ROUTe:COMBine", "combine", lambda s, p: boolean(p), nb)
+FCPL_T = [("OFF", "off"), ("RATio", "ratio"), ("OFFSet", "offset")]
+setting2("SOURce2:FREQuency:COUPle:[MODE]", "ch2_fcouple", kw(FCPL_T), kwr(FCPL_T))
+setting2("SOURce2:FREQuency:COUPle:RATio", "ch2_fratio", lambda s, p: number(p, None, 1e-6, 1e6))
+setting2("SOURce2:FREQuency:COUPle:OFFSet", "ch2_foffset",
+         lambda s, p: number(p, "HZ", -s.a.fmax, s.a.fmax, -s.a.fmax, s.a.fmax))
+setting2("SOURce2:VOLTage:COUPle", "ch2_acouple", lambda s, p: boolean(p), nb)
+cmd("SOURce2:COPY", set=lambda s, a: (_none(a), _ch2_st(s), s.set(ch2_copy=True))[2])
 
 # ---- MMEMory: файлы форм в каталоге Arb ----------------------------------------------
 

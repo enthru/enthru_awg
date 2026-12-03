@@ -22,7 +22,13 @@
   sudo ./awgctl.py set ch2_on=1 ch2_mode=track ch2_phase=90 ch2_wave=sine ch2_level=-6
       второй канал (v3.14+): ch2_mode — dds (свой DDS, ch2_freq) / track (фаза CH1
       + ch2_phase) / copy (форма CH1, ch2_ampl<0 — инверсия) / arb (Q пар Arb, CH1 — I);
-      ch2_wave sine|square|triangle|saw|noise|dc, ch2_ampl, ch2_offset, ch2_duty
+      ch2_wave sine|square|triangle|saw|noise|dc, ch2_ampl, ch2_offset, ch2_duty;
+      свои модуляция/свип/бурст — те же ключи с ch2_: ch2_mod=fm ch2_fm_dev=1e3,
+      ch2_sweep=lin ch2_swp_start=..., ch2_burst=ncyc ch2_bst_cycles=5; ch2_copy=1 — CH1 -> CH2
+  sudo ./awgctl.py set route_ch1=dac1|dac2 combine=0|1
+      разъём CH1 (dac1 — через PE4302, dac2 — без него, DC); combine — на разъёме CH1 сумма CH1+CH2
+  sudo ./awgctl.py set ch2_fcouple=off|ratio|offset ch2_fratio=2 ch2_foffset=1e3 ch2_acouple=1
+      связки: частота CH2 = f1·ratio / f1 + offset, амплитуда и смещение CH2 = CH1
   sudo ./awgctl.py on | off | reset | trig | burst | stop | clock
       (trig — запуск свипа SWP_TRIG, burst — общий триггер, stop — стоп пачки)
 
@@ -67,7 +73,13 @@ DOC_EN = """Command-line control of the AWG.
   sudo ./awgctl.py set ch2_on=1 ch2_mode=track ch2_phase=90 ch2_wave=sine ch2_level=-6
       channel 2 (v3.14+): ch2_mode — dds (own DDS, ch2_freq) / track (CH1 phase
       + ch2_phase) / copy (CH1 waveform, ch2_ampl<0 — inverted) / arb (Q of Arb pairs, CH1 — I);
-      ch2_wave sine|square|triangle|saw|noise|dc, ch2_ampl, ch2_offset, ch2_duty
+      ch2_wave sine|square|triangle|saw|noise|dc, ch2_ampl, ch2_offset, ch2_duty;
+      own modulation/sweep/burst — the same keys with ch2_: ch2_mod=fm ch2_fm_dev=1e3,
+      ch2_sweep=lin ch2_swp_start=..., ch2_burst=ncyc ch2_bst_cycles=5; ch2_copy=1 — CH1 -> CH2
+  sudo ./awgctl.py set route_ch1=dac1|dac2 combine=0|1
+      CH1 connector (dac1 — through the PE4302, dac2 — without it, DC); combine — CH1+CH2 on the CH1 connector
+  sudo ./awgctl.py set ch2_fcouple=off|ratio|offset ch2_fratio=2 ch2_foffset=1e3 ch2_acouple=1
+      coupling: CH2 frequency = f1·ratio / f1 + offset, CH2 amplitude and offset = CH1
   sudo ./awgctl.py on | off | reset | trig | burst | stop | clock
       (trig — sweep start SWP_TRIG, burst — common trigger, stop — stop burst)
 
@@ -130,6 +142,9 @@ def show(st):
             "ch2", "on" if st["ch2_on"] else "off", st["ch2_mode"], st["ch2_wave"], st["ch2_freq"],
             st["ch2_level"], st["ch2_ampl"], st["ch2_offset"], st["ch2_phase"],
             ", CLIP" if st["ch2_clip"] else ""))
+        print("%-14s mod %s, sweep %s, burst %s; CH1 -> %s%s; fcouple %s, acouple %s" % (
+            "ch2", st["ch2_mod"], st["ch2_sweep"], st["ch2_burst"], st["route_ch1"],
+            " (combine)" if st["combine"] else "", st["ch2_fcouple"], st["ch2_acouple"]))
     if st.get("invsinc"):
         print("%-14s on, up to %.4g MHz, level %.2f dB" % ("invsinc", st["invsinc_fmax"] / 1e6, st["invsinc_loss"]))
     if st["wave"] == "multitone":
@@ -253,8 +268,12 @@ def arb_cmd(awg, args):
 
 
 def conv(k, v):
+    if k.startswith("ch2_") and k[4:] in ("mod", "mod_shape", "key_src", "sweep", "burst",
+                                          "am_dsbsc", "swp_single", "bst_cycles"):
+        k = k[4:]                       # модуляция/свип/бурст CH2 — как у CH1
     if k in ("wave", "mod", "mod_shape", "key_src", "sweep", "burst", "trig_src",
-             "trig_edge", "sync_src", "mt_norm", "ref_mode", "ch2_mode", "ch2_wave"):
+             "trig_edge", "sync_src", "mt_norm", "ref_mode", "ch2_mode", "ch2_wave",
+             "route_ch1", "ch2_fcouple"):
         return v
     if k == "mt_comb":
         p = v.split(",")
@@ -264,7 +283,8 @@ def conv(k, v):
         if len(p) > 4:
             c["level"] = float(p[4])
         return c
-    if k in ("am_dsbsc", "bandlimit", "swp_single", "sync_inv", "level_auto", "invsinc", "ch2_on"):
+    if k in ("am_dsbsc", "bandlimit", "swp_single", "sync_inv", "level_auto", "invsinc", "ch2_on",
+             "combine", "ch2_acouple", "ch2_copy"):
         return v.lower() in ("1", "true", "on", "yes")
     if k == "bst_cycles":
         return int(v)

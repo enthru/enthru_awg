@@ -2,7 +2,7 @@
 //
 //   CVHD-950 -> K17 -> BUFG -> clk (122.88 МГц): DDS, регистры, AXI GP0
 //   PS M_AXI_GP0 -> AXI4-Lite -> awg_regs -> sweep_gen -> dds_core -> dac904_if -> ЦАП
-//                                                         \-> ch2_core -> dac904_if -> DAC2
+//                                                         \-> ch2_core -> маршрут -> DAC1 / DAC2
 //
 // Внимание: интерфейс AXI тактуется от внешнего VCXO. Без такта 122.88 МГц
 // обращение CPU к 0x4000_0000 повесит систему.
@@ -160,6 +160,16 @@ module awg_top (
     logic [31:0]        ch2_poff, ch2_duty, ph_ch1;
     logic signed [15:0] ch2_ampl, ch2_offs, y_ch1;
     logic signed [13:0] sample2;
+    logic [2:0]         ch2_mod_type, ch2_mod_shape;
+    logic [47:0]        ch2_mod_ftw, ch2_swp_start, ch2_swp_stop, ch2_ftw_swp;
+    logic signed [31:0] ch2_mod_dev;
+    logic signed [15:0] ch2_mod_amc;
+    logic [1:0]         ch2_swp_mode;
+    logic               ch2_swp_single, ch2_swp_trig, ch2_swp_running, ch2_swp_marker, ch2_swp_sync;
+    logic [63:0]        ch2_swp_step, ch2_swp_rstep;
+    logic [31:0]        ch2_swp_holde, ch2_swp_holds, ch2_swp_mark, ch2_bst_ncyc;
+    logic               ch2_bst_en, ch2_bst_gated, ch2_bst_run, ch2_ph_msb;
+    logic               route_swap, route_comb;
     logic [7:0]         arb_entry;
     logic [9:0]         seq_waddr;
     logic [31:0]        seq_wdata;
@@ -218,6 +228,16 @@ module awg_top (
         .ch2_en_o(ch2_en), .ch2_mode_o(ch2_mode), .ch2_wave_o(ch2_wave),
         .ch2_ftw_o(ch2_ftw), .ch2_poff_o(ch2_poff), .ch2_duty_o(ch2_duty),
         .ch2_ampl_o(ch2_ampl), .ch2_offs_o(ch2_offs), .ch2_clip_i(ch2_clip),
+        .ch2_mod_type_o(ch2_mod_type), .ch2_mod_shape_o(ch2_mod_shape), .ch2_mod_ftw_o(ch2_mod_ftw),
+        .ch2_mod_dev_o(ch2_mod_dev), .ch2_mod_amc_o(ch2_mod_amc),
+        .ch2_swp_mode_o(ch2_swp_mode), .ch2_swp_single_o(ch2_swp_single),
+        .ch2_swp_start_o(ch2_swp_start), .ch2_swp_stop_o(ch2_swp_stop),
+        .ch2_swp_step_o(ch2_swp_step), .ch2_swp_rstep_o(ch2_swp_rstep),
+        .ch2_swp_hold_stop_o(ch2_swp_holde), .ch2_swp_hold_start_o(ch2_swp_holds),
+        .ch2_swp_mark_o(ch2_swp_mark), .ch2_swp_trig_o(ch2_swp_trig),
+        .ch2_swp_running_i(ch2_swp_running), .ch2_swp_marker_i(ch2_swp_marker), .ch2_swp_ftw_i(ch2_ftw_swp),
+        .ch2_bst_en_o(ch2_bst_en), .ch2_bst_gated_o(ch2_bst_gated), .ch2_bst_ncyc_o(ch2_bst_ncyc),
+        .ch2_bst_run_i(ch2_bst_run), .route_swap_o(route_swap), .route_comb_o(route_comb),
         .dacph_o(dacph), .dacph_pos_i(dacph_pos), .dacph_locked_i(dacph_locked)
     );
 
@@ -262,11 +282,26 @@ module awg_top (
     );
 
     // второй канал: свой DDS / фаза CH1 / копия CH1 / Q из Arb
+    sweep_gen u_swp2 (
+        .clk, .mode_i(ch2_swp_mode), .single_i(ch2_swp_single),
+        .start_i(ch2_swp_start), .stop_i(ch2_swp_stop),
+        .step_i(ch2_swp_step), .rstep_i(ch2_swp_rstep),
+        .hold_stop_i(ch2_swp_holde), .hold_start_i(ch2_swp_holds),
+        .mark_i(ch2_swp_mark), .trig_i(ch2_swp_trig || (trg && trg_sweep)), .ftw_i(ch2_ftw),
+        .ftw_o(ch2_ftw_swp), .running_o(ch2_swp_running), .marker_o(ch2_swp_marker),
+        .sync_o(ch2_swp_sync)
+    );
+
     ch2_core u_ch2 (
         .clk, .enable_i(ch2_en), .phase_rst_i(phase_rst), .mode_i(ch2_mode),
-        .ftw_i(ch2_ftw), .poff_i(ch2_poff), .wave_i(ch2_wave), .duty_i(ch2_duty),
-        .ampl_i(ch2_ampl), .offs_i(ch2_offs), .invs_c_i(invs_c),
-        .ph_i(ph_ch1), .x_i(y_ch1), .gate_i(gate_ch2), .arb_q_i(arb_yq),
+        .ftw_i(ch2_ftw_swp), .poff_i(ch2_poff), .wave_i(ch2_wave), .duty_i(ch2_duty),
+        .ampl_i(ch2_ampl), .offs_i(ch2_offs),
+        .mod_type_i(ch2_mod_type), .mod_shape_i(ch2_mod_shape), .mod_ftw_i(ch2_mod_ftw),
+        .mod_dev_i(ch2_mod_dev), .mod_amc_i(ch2_mod_amc),
+        .bst_en_i(ch2_bst_en), .bst_gated_i(ch2_bst_gated), .bst_ncyc_i(ch2_bst_ncyc),
+        .bst_trig_i(trg), .bst_stop_i(bst_stop), .gate_i(gate), .invs_c_i(invs_c),
+        .ph_i(ph_ch1), .x_i(y_ch1), .ch1_gate_i(gate_ch2), .arb_q_i(arb_yq),
+        .bst_run_o(ch2_bst_run), .ph_msb_o(ch2_ph_msb),
         .sample_o(sample2), .clip_o(ch2_clip)
     );
 
@@ -302,15 +337,19 @@ module awg_top (
     );
 
     // выход sync: источник по SYNC_CTRL. Фаза несущей и пачка бурста
-    // задержаны примерно до выхода ЦАП (±1 такт); импульсы — 1 мкс.
-    localparam int D_PH = 18, D_RUN = 19, PULSE = 123;
-    logic [D_PH-1:0]  ph_d  = '0;
-    logic [D_RUN-1:0] run_d = '0;
-    logic [7:0]       tp = '0, sp = '0, ap = '0;  // растяжка импульсов
+    // задержаны примерно до выхода ЦАП (±1 такт, с учётом маршрута выходов);
+    // импульсы — 1 мкс. CH2: фаза p2 на такт позже фазы CH1.
+    localparam int D_PH = 19, D_RUN = 20, PULSE = 123;
+    logic [D_PH-1:0]  ph_d  = '0, ph2_d = '0;
+    logic [D_RUN-1:0] run_d = '0, run2_d = '0;
+    logic [7:0]       tp = '0, sp = '0, ap = '0, sp2 = '0;  // растяжка импульсов
     logic             sync_r = 1'b0;
     always_ff @(posedge clk) begin
         ph_d  <= {ph_d[D_PH-2:0], ph_msb};
+        ph2_d <= {ph2_d[D_PH-2:0], ch2_ph_msb};
         run_d <= {run_d[D_RUN-2:0], bst_run};
+        run2_d <= {run2_d[D_RUN-2:0], ch2_bst_run};
+        sp2 <= ch2_swp_sync ? 8'(PULSE) : (sp2 != 0 ? sp2 - 8'd1 : 8'd0);
         tp <= trg      ? 8'(PULSE) : (tp != 0 ? tp - 8'd1 : 8'd0);
         sp <= swp_sync ? 8'(PULSE) : (sp != 0 ? sp - 8'd1 : 8'd0);
         ap <= arb_pass ? 8'(PULSE) : (ap != 0 ? ap - 8'd1 : 8'd0);
@@ -323,6 +362,10 @@ module awg_top (
             4'd6:    sync_r <= (ap != 0);              // начало прохода Arb (1 мкс)
             4'd7:    sync_r <= arb_play;               // идёт проход Arb
             4'd8:    sync_r <= arb_mark;               // идёт сегмент с MARK (секвенсор)
+            4'd9:    sync_r <= !ph2_d[D_PH-2];         // несущая CH2 (p2 на такт позже)
+            4'd10:   sync_r <= run2_d[D_RUN-1] && ch2_bst_en; // пачка бурста CH2
+            4'd11:   sync_r <= ch2_swp_marker;         // маркер свипа CH2
+            4'd12:   sync_r <= (sp2 != 0);             // начало прохода свипа CH2
             default: sync_r <= 1'b0;
         endcase
         sync_o <= sync_r ^ sync_inv;
@@ -334,12 +377,24 @@ module awg_top (
         .sclk_o(att_clk_o), .sdata_o(att_data_o), .le_o(att_le_o)
     );
 
+    // маршрут выходов: CH1 (полный тракт) — на DAC1 (через PE4302) или DAC2 (DC),
+    // CH2 — на другой; сложение: на разъёме CH1 сумма CH1 + CH2 с насыщением
+    logic signed [14:0] sum_w;
+    logic signed [13:0] sum_s, out1, out2, main_o;
+    assign sum_w = 15'(sample) + 15'(sample2);
+    assign sum_s = (sum_w > 15'sd8191) ? 14'sd8191 : (sum_w < -15'sd8192) ? -14'sd8192 : 14'(sum_w);
+    assign main_o = route_comb ? sum_s : sample;
+    always_ff @(posedge clk) begin
+        out1 <= route_swap ? sample2 : main_o;
+        out2 <= route_swap ? main_o : sample2;
+    end
+
     dac904_if u_dac (
-        .clk, .clk_dac, .sample_i(sample), .dac_dat_o, .dac_clk_o
+        .clk, .clk_dac, .sample_i(out1), .dac_dat_o, .dac_clk_o
     );
 
     dac904_if #(.CLK_OUT(0)) u_dac2 (
-        .clk, .clk_dac, .sample_i(sample2), .dac_dat_o(dac2_dat_o), .dac_clk_o()
+        .clk, .clk_dac, .sample_i(out2), .dac_dat_o(dac2_dat_o), .dac_clk_o()
     );
 
     // --- светодиоды ----------------------------------------------------------

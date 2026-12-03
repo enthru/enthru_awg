@@ -11,6 +11,7 @@ API (JSON):
                              (модуляция, свип, двухтон — см. Awg.set)
   POST /api/phase_reset
   POST /api/sweep_trigger    запуск/перезапуск свипа
+  POST /api/ch2_sweep_trigger  то же для свипа канала 2
   POST /api/trigger          программный триггер (бурст, одиночный свип)
   POST /api/burst_stop       остановить пачку
   POST /api/clear_clip
@@ -50,7 +51,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from awg import (ARB_DIR, CH2_DEFAULTS, INVS_DEFAULTS, MOD_DEFAULTS, MT_DEFAULTS, REF_DEFAULTS, SWEEP_DEFAULTS, TRIG_DEFAULTS, TT_DEFAULTS,  # noqa: E402
+from awg import (ARB_DIR, INVS_DEFAULTS, MOD_DEFAULTS, MT_DEFAULTS, REF_DEFAULTS, SWEEP_DEFAULTS, TRIG_DEFAULTS, TT_DEFAULTS,  # noqa: E402
                  Awg, AwgError)
 import arbfile  # noqa: E402
 import scpi  # noqa: E402
@@ -59,8 +60,8 @@ from i18n import tr  # noqa: E402
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 SET_KEYS = (("freq", "wave", "ampl", "offset", "duty", "phase", "bandlimit", "level", "level_auto")
             + tuple(MOD_DEFAULTS) + tuple(SWEEP_DEFAULTS) + tuple(TT_DEFAULTS) + tuple(MT_DEFAULTS)
-            + tuple(INVS_DEFAULTS) + tuple(TRIG_DEFAULTS) + tuple(REF_DEFAULTS) + tuple(CH2_DEFAULTS)
-            + ("mt_comb", "ch2_level"))
+            + tuple(INVS_DEFAULTS) + tuple(TRIG_DEFAULTS) + tuple(REF_DEFAULTS) + Awg.CH2_SET_KEYS
+            + ("mt_comb",))
 
 
 ARB_KEYS = ("fmt", "rate", "start", "count", "gain", "normalize")
@@ -260,6 +261,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.awg.burst_stop()
             elif self.path == "/api/sweep_trigger":
                 self.awg.sweep_trigger()
+            elif self.path == "/api/ch2_sweep_trigger":
+                self.awg.ch2_sweep_trigger()
             elif self.path == "/api/clear_clip":
                 self.awg.clear_clip()
             else:

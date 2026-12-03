@@ -5,7 +5,7 @@
 // атомарно записью в APPLY: частота, фаза, форма и амплитуда меняются
 // в одном такте.
 module awg_regs #(
-    parameter logic [31:0] VERSION = 32'h0003_000E,
+    parameter logic [31:0] VERSION = 32'h0003_000F,
     parameter logic [31:0] FS_HZ   = 32'd122_880_000
 ) (
     input  logic        clk,
@@ -131,7 +131,8 @@ module awg_regs #(
     input  logic [31:0]        ref_nclk_i,
     input  logic [31:0]        ref_phsum_i,
 
-    // второй канал (ch2_core): CH2_CTRL — сразу, остальное — по APPLY
+    // второй канал (ch2_core): банк 0x200 + адрес CH1; CTRL/ROUTE/SWP_TRIG — сразу,
+    // остальное — по общему APPLY
     output logic               ch2_en_o,
     output logic [1:0]         ch2_mode_o,
     output logic [2:0]         ch2_wave_o,
@@ -140,7 +141,31 @@ module awg_regs #(
     output logic [31:0]        ch2_duty_o,
     output logic signed [15:0] ch2_ampl_o,
     output logic signed [15:0] ch2_offs_o,
+    output logic [2:0]         ch2_mod_type_o,
+    output logic [2:0]         ch2_mod_shape_o,
+    output logic [47:0]        ch2_mod_ftw_o,
+    output logic signed [31:0] ch2_mod_dev_o,
+    output logic signed [15:0] ch2_mod_amc_o,
+    output logic [1:0]         ch2_swp_mode_o,
+    output logic               ch2_swp_single_o,
+    output logic [47:0]        ch2_swp_start_o,
+    output logic [47:0]        ch2_swp_stop_o,
+    output logic [63:0]        ch2_swp_step_o,
+    output logic [63:0]        ch2_swp_rstep_o,
+    output logic [31:0]        ch2_swp_hold_stop_o,
+    output logic [31:0]        ch2_swp_hold_start_o,
+    output logic [31:0]        ch2_swp_mark_o,
+    output logic               ch2_swp_trig_o,
+    input  logic               ch2_swp_running_i,
+    input  logic               ch2_swp_marker_i,
+    input  logic [47:0]        ch2_swp_ftw_i,
+    output logic               ch2_bst_en_o,
+    output logic               ch2_bst_gated_o,
+    output logic [31:0]        ch2_bst_ncyc_o,
+    input  logic               ch2_bst_run_i,
     input  logic               ch2_clip_i,
+    output logic               route_swap_o,   // 1 — CH1 на DAC2, CH2 на DAC1
+    output logic               route_comb_o,   // 1 — на выходе CH1 сумма CH1 + CH2
 
     // фаза такта ЦАП (MMCM)
     output logic [8:0]         dacph_o,
@@ -252,6 +277,15 @@ module awg_regs #(
     logic [47:0]        sh_ch2_ftw;
     logic [31:0]        sh_ch2_poff, sh_ch2_duty;
     logic signed [15:0] sh_ch2_ampl, sh_ch2_offs;
+    logic [2:0]         sh2_mod_type, sh2_mod_shape;
+    logic [47:0]        sh2_mod_ftw;
+    logic signed [31:0] sh2_mod_dev;
+    logic signed [15:0] sh2_mod_amc;
+    logic [1:0]         sh2_swp_mode;
+    logic               sh2_swp_single, sh2_bst_en, sh2_bst_gated;
+    logic [47:0]        sh2_swp_start, sh2_swp_stop;
+    logic [63:0]        sh2_swp_step, sh2_swp_rstep;
+    logic [31:0]        sh2_swp_holde, sh2_swp_holds, sh2_swp_mark, sh2_bst_ncyc;
     logic        arb_under_sticky;
     logic [9:0]  seq_addr;
     logic [5:0]  ref_tag;                     // REF_CTRL[7:2]: режим для ПО
@@ -267,6 +301,7 @@ module awg_regs #(
     always_ff @(posedge clk) begin
         phase_rst_o <= 1'b0;
         swp_trig_o  <= 1'b0;
+        ch2_swp_trig_o <= 1'b0;
         trg_sw_o    <= 1'b0;
         bst_stop_o  <= 1'b0;
         att_load_o  <= 1'b0;
@@ -338,6 +373,7 @@ module awg_regs #(
             dacph_o     <= '0;
             arb_dual_o  <= 1'b0;
             ch2_en_o    <= 1'b0;
+            route_swap_o <= 1'b0;     route_comb_o <= 1'b0;
             sh_ch2_mode <= '0;            ch2_mode_o <= '0;
             sh_ch2_wave <= '0;            ch2_wave_o <= '0;
             sh_ch2_ftw  <= '0;            ch2_ftw_o  <= '0;
@@ -345,6 +381,23 @@ module awg_regs #(
             sh_ch2_duty <= 32'h8000_0000; ch2_duty_o <= 32'h8000_0000;
             sh_ch2_ampl <= 16'sh7FFF;     ch2_ampl_o <= 16'sh7FFF;
             sh_ch2_offs <= '0;            ch2_offs_o <= '0;
+            sh2_mod_type  <= '0;          ch2_mod_type_o  <= '0;
+            sh2_mod_shape <= '0;          ch2_mod_shape_o <= '0;
+            sh2_mod_ftw   <= '0;          ch2_mod_ftw_o   <= '0;
+            sh2_mod_dev   <= '0;          ch2_mod_dev_o   <= '0;
+            sh2_mod_amc   <= 16'sh7FFF;   ch2_mod_amc_o   <= 16'sh7FFF;
+            sh2_swp_mode  <= '0;          ch2_swp_mode_o  <= '0;
+            sh2_swp_single <= 1'b0;       ch2_swp_single_o <= 1'b0;
+            sh2_swp_start <= '0;          ch2_swp_start_o <= '0;
+            sh2_swp_stop  <= '0;          ch2_swp_stop_o  <= '0;
+            sh2_swp_step  <= '0;          ch2_swp_step_o  <= '0;
+            sh2_swp_rstep <= '0;          ch2_swp_rstep_o <= '0;
+            sh2_swp_holde <= '0;          ch2_swp_hold_stop_o  <= '0;
+            sh2_swp_holds <= '0;          ch2_swp_hold_start_o <= '0;
+            sh2_swp_mark  <= '0;          ch2_swp_mark_o  <= '0;
+            sh2_bst_en    <= 1'b0;        ch2_bst_en_o    <= 1'b0;
+            sh2_bst_gated <= 1'b0;        ch2_bst_gated_o <= 1'b0;
+            sh2_bst_ncyc  <= 32'd1;       ch2_bst_ncyc_o  <= 32'd1;
         end else begin
             // ---- запись: адрес и данные принимаются вместе ----
             // Такт N: решение + запись регистра, AWREADY/WREADY := 1.
@@ -374,19 +427,51 @@ module awg_regs #(
                         7'h18: ref_bw     <= s_wdata;
                         default: ;
                     endcase
-                end else if (s_awaddr[15:5] == 11'h00D) begin   // 0x1A0..0x1BF: CH2
-                    unique case (s_awaddr[4:0])
-                        5'h00: ch2_en_o <= s_wdata[0];          // сразу, без APPLY
-                        5'h04: begin
-                            sh_ch2_wave <= s_wdata[2:0];
-                            sh_ch2_mode <= s_wdata[5:4];
+                end else if (s_awaddr[15:8] == 8'h02) begin   // 0x200..0x2FF: CH2 (= CH1 + 0x200)
+                    unique case (s_awaddr[7:0])
+                        8'h00: sh_ch2_mode <= s_wdata[1:0];
+                        8'h04: begin                           // сразу, без APPLY
+                            route_swap_o <= s_wdata[0];
+                            route_comb_o <= s_wdata[1];
                         end
-                        5'h08: sh_ch2_ftw[31:0]  <= s_wdata;
-                        5'h0C: sh_ch2_ftw[47:32] <= s_wdata[15:0];
-                        5'h10: sh_ch2_poff <= s_wdata;
-                        5'h14: sh_ch2_duty <= s_wdata;
-                        5'h18: sh_ch2_ampl <= s_wdata[15:0];
-                        5'h1C: sh_ch2_offs <= s_wdata[15:0];
+                        A_CTRL:   ch2_en_o <= s_wdata[0];      // сразу, без APPLY
+                        A_FTW_LO: sh_ch2_ftw[31:0]  <= s_wdata;
+                        A_FTW_HI: sh_ch2_ftw[47:32] <= s_wdata[15:0];
+                        A_POFF:   sh_ch2_poff <= s_wdata;
+                        A_WAVE:   sh_ch2_wave <= s_wdata[2:0];
+                        A_DUTY:   sh_ch2_duty <= s_wdata;
+                        A_AMPL:   sh_ch2_ampl <= s_wdata[15:0];
+                        A_OFFS:   sh_ch2_offs <= s_wdata[15:0];
+                        A_STATUS: if (s_wdata[0]) clip2_sticky <= 1'b0;   // W1C
+                        A_MOD: begin
+                            sh2_mod_type  <= s_wdata[2:0];
+                            sh2_mod_shape <= s_wdata[10:8];
+                        end
+                        A_MOD_FTW:    sh2_mod_ftw[31:0]  <= s_wdata;
+                        A_MOD_FTW_HI: sh2_mod_ftw[47:32] <= s_wdata[15:0];
+                        A_MOD_DEV:    sh2_mod_dev <= s_wdata;
+                        A_MOD_AMC:    sh2_mod_amc <= s_wdata[15:0];
+                        A_SWP_CTRL: begin
+                            sh2_swp_mode   <= s_wdata[1:0];
+                            sh2_swp_single <= s_wdata[4];
+                        end
+                        A_SWP_STA_LO: sh2_swp_start[31:0]  <= s_wdata;
+                        A_SWP_STA_HI: sh2_swp_start[47:32] <= s_wdata[15:0];
+                        A_SWP_STO_LO: sh2_swp_stop[31:0]   <= s_wdata;
+                        A_SWP_STO_HI: sh2_swp_stop[47:32]  <= s_wdata[15:0];
+                        A_SWP_STP_LO: sh2_swp_step[31:0]   <= s_wdata;
+                        A_SWP_STP_HI: sh2_swp_step[63:32]  <= s_wdata;
+                        A_SWP_RST_LO: sh2_swp_rstep[31:0]  <= s_wdata;
+                        A_SWP_RST_HI: sh2_swp_rstep[63:32] <= s_wdata;
+                        A_SWP_HOLDE:  sh2_swp_holde <= s_wdata;
+                        A_SWP_HOLDS:  sh2_swp_holds <= s_wdata;
+                        A_SWP_MARK:   sh2_swp_mark  <= s_wdata;
+                        A_SWP_TRIG:   ch2_swp_trig_o <= s_wdata[0];   // сразу
+                        A_BST_CTRL: begin
+                            sh2_bst_en    <= s_wdata[0];
+                            sh2_bst_gated <= s_wdata[1];
+                        end
+                        A_BST_NCYC:   sh2_bst_ncyc <= s_wdata;
                         default: ;
                     endcase
                 end else if (s_awaddr[15:8] == 8'd0)
@@ -422,6 +507,17 @@ module awg_regs #(
                         ch2_ftw_o  <= sh_ch2_ftw;   ch2_poff_o <= sh_ch2_poff;
                         ch2_duty_o <= sh_ch2_duty;  ch2_ampl_o <= sh_ch2_ampl;
                         ch2_offs_o <= sh_ch2_offs;
+                        ch2_mod_type_o <= sh2_mod_type;  ch2_mod_shape_o <= sh2_mod_shape;
+                        ch2_mod_ftw_o  <= sh2_mod_ftw;   ch2_mod_dev_o   <= sh2_mod_dev;
+                        ch2_mod_amc_o  <= sh2_mod_amc;
+                        ch2_swp_mode_o  <= sh2_swp_mode;   ch2_swp_single_o <= sh2_swp_single;
+                        ch2_swp_start_o <= sh2_swp_start;  ch2_swp_stop_o   <= sh2_swp_stop;
+                        ch2_swp_step_o  <= sh2_swp_step;   ch2_swp_rstep_o  <= sh2_swp_rstep;
+                        ch2_swp_hold_stop_o  <= sh2_swp_holde;
+                        ch2_swp_hold_start_o <= sh2_swp_holds;
+                        ch2_swp_mark_o  <= sh2_swp_mark;
+                        ch2_bst_en_o <= sh2_bst_en;  ch2_bst_gated_o <= sh2_bst_gated;
+                        ch2_bst_ncyc_o <= sh2_bst_ncyc;
                     end
                     A_FTW_LO: sh_ftw[31:0]  <= s_wdata;
                     A_FTW_HI: sh_ftw[47:32] <= s_wdata[15:0];
@@ -559,17 +655,42 @@ module awg_regs #(
                         7'h18:   s_rdata <= ref_bw;
                         default: s_rdata <= 32'hDEAD_BEEF;
                     endcase
-                else if (s_araddr[15:5] == 11'h00D)
-                    unique case (s_araddr[4:0])
-                        5'h00: s_rdata <= {29'd0, clip2_sticky, 1'b0, ch2_en_o};
-                        5'h04: s_rdata <= {26'd0, sh_ch2_mode, 1'b0, sh_ch2_wave};
-                        5'h08: s_rdata <= sh_ch2_ftw[31:0];
-                        5'h0C: s_rdata <= {16'd0, sh_ch2_ftw[47:32]};
-                        5'h10: s_rdata <= sh_ch2_poff;
-                        5'h14: s_rdata <= sh_ch2_duty;
-                        5'h18: s_rdata <= {{16{sh_ch2_ampl[15]}}, sh_ch2_ampl};
-                        5'h1C: s_rdata <= {{16{sh_ch2_offs[15]}}, sh_ch2_offs};
-                        default: s_rdata <= 32'hDEAD_BEEF;
+                else if (s_araddr[15:8] == 8'h02)
+                    unique case (s_araddr[7:0])
+                        8'h00:     s_rdata <= {30'd0, sh_ch2_mode};
+                        8'h04:     s_rdata <= {30'd0, route_comb_o, route_swap_o};
+                        A_CTRL:    s_rdata <= {31'd0, ch2_en_o};
+                        A_FTW_LO:  s_rdata <= sh_ch2_ftw[31:0];
+                        A_FTW_HI:  s_rdata <= {16'd0, sh_ch2_ftw[47:32]};
+                        A_POFF:    s_rdata <= sh_ch2_poff;
+                        A_WAVE:    s_rdata <= {29'd0, sh_ch2_wave};
+                        A_DUTY:    s_rdata <= sh_ch2_duty;
+                        A_AMPL:    s_rdata <= {{16{sh_ch2_ampl[15]}}, sh_ch2_ampl};
+                        A_OFFS:    s_rdata <= {{16{sh_ch2_offs[15]}}, sh_ch2_offs};
+                        A_STATUS:  s_rdata <= {31'd0, clip2_sticky};
+                        A_MOD:     s_rdata <= {21'd0, sh2_mod_shape, 5'd0, sh2_mod_type};
+                        A_MOD_FTW: s_rdata <= sh2_mod_ftw[31:0];
+                        A_MOD_FTW_HI: s_rdata <= {16'd0, sh2_mod_ftw[47:32]};
+                        A_MOD_DEV: s_rdata <= sh2_mod_dev;
+                        A_MOD_AMC: s_rdata <= {{16{sh2_mod_amc[15]}}, sh2_mod_amc};
+                        A_SWP_CTRL:   s_rdata <= {27'd0, sh2_swp_single, 2'd0, sh2_swp_mode};
+                        A_SWP_STA_LO: s_rdata <= sh2_swp_start[31:0];
+                        A_SWP_STA_HI: s_rdata <= {16'd0, sh2_swp_start[47:32]};
+                        A_SWP_STO_LO: s_rdata <= sh2_swp_stop[31:0];
+                        A_SWP_STO_HI: s_rdata <= {16'd0, sh2_swp_stop[47:32]};
+                        A_SWP_STP_LO: s_rdata <= sh2_swp_step[31:0];
+                        A_SWP_STP_HI: s_rdata <= sh2_swp_step[63:32];
+                        A_SWP_RST_LO: s_rdata <= sh2_swp_rstep[31:0];
+                        A_SWP_RST_HI: s_rdata <= sh2_swp_rstep[63:32];
+                        A_SWP_HOLDE:  s_rdata <= sh2_swp_holde;
+                        A_SWP_HOLDS:  s_rdata <= sh2_swp_holds;
+                        A_SWP_MARK:   s_rdata <= sh2_swp_mark;
+                        A_SWP_STAT:   s_rdata <= {30'd0, ch2_swp_marker_i, ch2_swp_running_i};
+                        A_SWP_CUR:    s_rdata <= ch2_swp_ftw_i[47:16];
+                        A_BST_CTRL:   s_rdata <= {30'd0, sh2_bst_gated, sh2_bst_en};
+                        A_BST_NCYC:   s_rdata <= sh2_bst_ncyc;
+                        A_TRG_STAT:   s_rdata <= {30'd0, ch2_bst_run_i, 1'b0};
+                        default:      s_rdata <= 32'hDEAD_BEEF;
                     endcase
                 else if (s_araddr[15:8] != 8'd0)
                     s_rdata <= 32'hDEAD_BEEF;
