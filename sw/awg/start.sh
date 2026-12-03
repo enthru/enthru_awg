@@ -10,12 +10,33 @@ fd = os.open("/dev/mem", os.O_RDONLY | os.O_SYNC)
 m = mmap.mmap(fd, 4096, mmap.MAP_SHARED, mmap.PROT_READ, offset=0xF8000000)
 print({2: "z010", 7: "z020"}.get(struct.unpack_from("<I", m, 0x530)[0] >> 12 & 0x1F, "?"))
 ' 2>/dev/null || echo "?")
+# 7Z010: с генератором 122.88 МГц — awg_z010.bit.bin, без него (стоковая плата) —
+# awg_z010_intclk.bit.bin; лежит один из них (релиз под плату)
 case $dev in
-    z010) def=$dir/awg_z010.bit.bin ;;
+    z010) def=$dir/awg_z010.bit.bin
+          [ -f "$def" ] || def=$dir/awg_z010_intclk.bit.bin ;;
     *)    def=$dir/awg.bit.bin ;;
 esac
 bit=${AWG_BIT:-$def}
 echo "кристалл: $dev, битстрим: $bit"
+
+# битстрим со встроенным тактом: FCLK0 = DDR PLL / (5·2) = 106.667 МГц
+# (PL делает из него 122.88 МГц). FSBL образа ставит 50 МГц от IO PLL.
+case $(basename "$bit") in *intclk*)
+python3 -c '
+import mmap, os
+fd = os.open("/dev/mem", os.O_RDWR | os.O_SYNC)
+m = mmap.mmap(fd, 4096, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE, offset=0xF8000000)
+w = memoryview(m).cast("I")
+fdiv = w[0x104 >> 2] >> 12 & 0x7F                  # DDR_PLL_CTRL: множитель от 33.333 МГц
+w[0x008 >> 2] = 0xDF0D                             # SLCR_UNLOCK
+w[0x170 >> 2] = (2 << 20) | (5 << 8) | (3 << 4)   # FPGA0_CLK_CTRL: DDR PLL / 5 / 2
+w[0x004 >> 2] = 0x767B                             # SLCR_LOCK
+f = 100 / 3 * fdiv / 10
+print("FCLK0 = %.3f МГц -> fs = %.4f МГц%s" % (f, f * 36 / 5 / 6.25,
+      "" if fdiv == 32 else " (DDR PLL не 1066.67 МГц — fs не 122.88!)"))
+' ;;
+esac
 
 pkill -f "$dir/web.py" 2>/dev/null || true
 fpgautil -b "$bit"

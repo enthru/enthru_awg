@@ -19,9 +19,14 @@
 //   [0] RESAMP — полифазный пересчёт Arb (любой STEP, коэффициенты)
 //   [1] CIC    — CIC ×2^k (STEP = 2^(32-k), k = 1…16)
 //   [2] CH2  [3] мультитон  [4] BLEP  [5] инв-синк  [6] секвенсор  [7] опора 10 МГц
+//   [8] INTCLK — такт от PS (без VCXO)
 //   [31:28] профиль: 0 — z020, 1 — z010
+// INT_CLK (стоковая плата без генератора 122.88 МГц): такт из PS FCLK0 =
+// DDR PLL / 10 = 106.667 МГц (ставит start.sh) -> MMCM ×36/5/6.25 -> 122.88 МГц
+// (точно относительно кварца PS 33.333 МГц). Опоры 10 МГц нет (нечего подстраивать).
 module awg_top #(
     parameter bit HAS_RESAMP = 1'b1,
+    parameter bit INT_CLK    = 1'b0,
     parameter int PROFILE    = 0
 ) (
     inout  wire  [14:0] DDR_addr,
@@ -61,15 +66,36 @@ module awg_top #(
 );
 
     // --- такт и сброс --------------------------------------------------------
-    logic clk_ibuf, clk;
-    IBUF u_ibuf (.I(clk_122m88_i), .O(clk_ibuf));
-    BUFG u_bufg (.I(clk_ibuf),     .O(clk));
+    logic clk, fclk0, clk_ok;
+    if (INT_CLK) begin : g_iclk
+        logic c0, fb;
+        MMCME2_BASE #(
+            .CLKIN1_PERIOD    (9.375),
+            .DIVCLK_DIVIDE    (5),
+            .CLKFBOUT_MULT_F  (36.000),
+            .CLKOUT0_DIVIDE_F (6.250)
+        ) u_mmcm (
+            .CLKIN1(fclk0), .CLKFBIN(fb), .CLKFBOUT(fb), .CLKFBOUTB(),
+            .CLKOUT0(c0), .CLKOUT0B(), .CLKOUT1(), .CLKOUT1B(), .CLKOUT2(), .CLKOUT2B(),
+            .CLKOUT3(), .CLKOUT3B(), .CLKOUT4(), .CLKOUT5(), .CLKOUT6(),
+            .LOCKED(clk_ok), .PWRDWN(1'b0), .RST(1'b0)
+        );
+        BUFG u_bufg (.I(c0), .O(clk));
+    end else begin : g_xclk
+        logic clk_ibuf;
+        IBUF u_ibuf (.I(clk_122m88_i), .O(clk_ibuf));
+        BUFG u_bufg (.I(clk_ibuf),     .O(clk));
+        assign clk_ok = 1'b1;
+    end
 
-    // Сброс после старта такта: ~0.5 мс.
+    // Сброс после старта такта (и захвата MMCM): ~0.5 мс.
     logic [15:0] por_cnt = '0;
     logic        rstn    = 1'b0;
+    logic [1:0]  ok_s    = '0;
     always_ff @(posedge clk) begin
-        if (!(&por_cnt)) por_cnt <= por_cnt + 16'd1;
+        ok_s <= {ok_s[0], clk_ok};
+        if (!ok_s[1])            por_cnt <= '0;
+        else if (!(&por_cnt))    por_cnt <= por_cnt + 16'd1;
         rstn <= &por_cnt;
     end
 
@@ -96,6 +122,7 @@ module awg_top #(
         .FIXED_IO_ps_clk, .FIXED_IO_ps_porb, .FIXED_IO_ps_srstb,
         .aclk          (clk),
         .aresetn       (rstn),
+        .FCLK_CLK0     (fclk0),
         .M_AXI_awaddr  (awaddr),  .M_AXI_awprot (awprot),
         .M_AXI_awvalid (awvalid), .M_AXI_awready(awready),
         .M_AXI_wdata   (wdata),   .M_AXI_wstrb  (wstrb),
@@ -198,8 +225,8 @@ module awg_top #(
     logic [8:0] dacph, dacph_pos;
     logic       dacph_locked, clk_dac;
 
-    localparam logic [31:0] FEATURES = {4'(PROFILE), 20'd0, 8'hFC}
-                                     | (HAS_RESAMP ? 32'd1 : 32'd2);
+    localparam logic [31:0] FEATURES = {4'(PROFILE), 20'd0, (INT_CLK ? 8'h7C : 8'hFC)}
+                                     | (HAS_RESAMP ? 32'd1 : 32'd2) | (INT_CLK ? 32'h100 : 32'd0);
 
     awg_regs #(.FEATURES(FEATURES)) u_regs (
         .clk, .rstn,

@@ -855,7 +855,7 @@ const EN = {
   " Частота отсчётов выше fs — не воспроизвести.": " Sample rate is above fs — cannot be played.",
   "загрузка в буфер…": "loading buffer…", "Файл": "File", "— (массив из API или пусто)": "— (array from API or empty)",
   "I/Q → несущая {0}": "I/Q → carrier {0}", " (без пересчёта)": " (no resampling)",
-  "Пересчёт": "Resampling", "программа → {0}, CIC ×{1} в PL": "software → {0}, CIC ×{1} in PL", "программа → {0}": "software → {0}", "Длина": "Length",
+  "Пересчёт": "Resampling", " · такт от PS": " · PS clock", "программа → {0}, CIC ×{1} в PL": "software → {0}, CIC ×{1} in PL", "программа → {0}": "software → {0}", "Длина": "Length",
   "Форма Arb": "Arb waveform", "выбрана": "selected", "не выбрана (вкладка «Канал 1»)": "not selected (Channel 1 tab)",
   "стоп": "stopped", "играет": "playing", "ждёт триггер": "waiting for trigger", "готов": "ready", "заполнение…": "filling…",
   " отсч.": " samples", "относительно несущей": "relative to carrier", "буфер Arb пуст — вкладка «Arb/IQ»": "Arb buffer is empty — Arb/IQ tab",
@@ -1133,7 +1133,8 @@ function render(s) {
   st = s;
   $("conn").textContent = s.sim ? t("симуляция") : t("подключено");
   $("conn").classList.remove("bad");
-  $("fsinfo").textContent = `fs ${(s.fs / 1e6).toFixed(2)} MHz · v${s.version}` + (s.profile && s.profile !== "z020" ? ` · ${s.profile}` : "");
+  $("fsinfo").textContent = `fs ${(s.fs / 1e6).toFixed(2)} MHz · v${s.version}` + (s.profile && s.profile !== "z020" ? ` · ${s.profile}` : "") +
+    ((s.features || []).includes("intclk") ? t(" · такт от PS") : "");
   const out = $("out");
   out.textContent = s.enabled ? "CH1 ON" : "CH1 OFF";
   out.classList.toggle("on", s.enabled);

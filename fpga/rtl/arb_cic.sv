@@ -37,26 +37,36 @@ module arb_cic #(
     localparam int CW = 16 + N;                  // гребёнки
 
     // --- k по старшему биту STEP ------------------------------------------------
-    // STEP = 2^(32-k): бит 31 -> k = 1, бит 16 -> k = 16; меньше — k = K_MAX
-    logic [4:0] k_new, k = 5'd1;
+    // STEP = 2^(32-k): бит 31 -> k = 1, бит 16 -> k = 16; меньше — k = K_MAX.
+    // STEP регистрируется; маска R−1 и k — по регистру (короткие пути):
+    // mask[j] = 1, если в STEP[31:32-j] единиц нет (j < k).
+    logic [31:0] step_q = 32'h8000_0000;
+    logic [4:0]  k_new, k = 5'd1;
+    logic [15:0] mask_new;
+    logic        chg;                                // STEP изменился — сброс
     always_comb begin
         k_new = 5'(K_MAX);
         for (int b = 32 - K_MAX; b < 32; b++)
-            if (step_i[b]) k_new = 5'(32 - b);
+            if (step_q[b]) k_new = 5'(32 - b);
+        mask_new[0] = 1'b1;
+        for (int j = 1; j < 16; j++)
+            mask_new[j] = (step_q[31 -: 16] >> (16 - j)) == 16'd0;
     end
+    assign chg = (step_i != step_q);
 
     // clr (на такт позже) обнуляет гребёнки и интеграторы; счётчик после
-    // hold / смены k = все единицы: adv в первом же такте
+    // hold / смены STEP = все единицы: adv в первом же такте
     logic clr = 1'b1;
     logic [15:0] mask = 16'd1, cnt = '1;
     logic        adv = 1'b0;
     always_ff @(posedge clk) begin
-        k    <= k_new;
-        mask <= 16'((32'd1 << k_new) - 1);
-        clr  <= bypass_i || hold_i || (k_new != k);
+        step_q <= step_i;
+        k      <= k_new;
+        mask   <= mask_new;
+        clr    <= bypass_i || hold_i || chg;
         if (bypass_i) begin
             adv <= 1'b1;  cnt <= '0;
-        end else if (hold_i || k_new != k) begin
+        end else if (hold_i || chg) begin
             adv <= 1'b0;  cnt <= '1;
         end else begin
             cnt <= (cnt + 16'd1) & mask;

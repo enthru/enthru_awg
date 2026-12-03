@@ -390,7 +390,7 @@ Next: calibration in volts (Vpp / dBm into 50 Ω), profiles, authentication
 
 ## 9. PL resource estimate
 
-Measured v3.16: z020 (everything, two channels; polyphase Arb interpolator — 126 DSP) — 11.3k LUT (21 %), 47 BRAM36 (34 %), 200 DSP (91 %). z010 on an XC7Z010 (CIC ×2^k instead of the interpolator, 0 DSP) — 11.3k LUT (64 %), 31 BRAM36 (52 %), 74 DSP (93 %), WNS +0.105 ns. The z010 profile (`build_awg.tcl -tclargs z010`) is for stock boards: everything except the polyphase Arb interpolator. Any new PL feature must be checked against z010 (6 DSP, ~6k LUT left) and put behind a parameter + FEATURES bit if it does not fit.
+Measured v3.16: z020 (everything, two channels; polyphase Arb interpolator — 126 DSP) — 11.3k LUT (21 %), 47 BRAM36 (34 %), 200 DSP (91 %). z010 on an XC7Z010 (CIC ×2^k instead of the interpolator, 0 DSP) — 11.3k LUT (64 %), 31 BRAM36 (52 %), 74 DSP (93 %), WNS +0.105 ns. v3.17 WNS: z020 +0.321, z010 +0.073, z010i (PS clock → MMCM) +0.207 ns. The z010 profile (`build_awg.tcl -tclargs z010`) is for stock boards: everything except the polyphase Arb interpolator. Any new PL feature must be checked against z010 (6 DSP, ~6k LUT left) and put behind a parameter + FEATURES bit if it does not fit.
 
 | Block | LUT | BRAM36 | DSP |
 |---|---|---|---|

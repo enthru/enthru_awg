@@ -5,7 +5,7 @@
 // атомарно записью в APPLY: частота, фаза, форма и амплитуда меняются
 // в одном такте.
 module awg_regs #(
-    parameter logic [31:0] VERSION  = 32'h0003_0010,
+    parameter logic [31:0] VERSION  = 32'h0003_0011,
     parameter logic [31:0] FEATURES = 32'h0000_00FD,   // см. awg_top, docs/regmap.md
     parameter logic [31:0] FS_HZ   = 32'd122_880_000
 ) (
@@ -267,7 +267,9 @@ module awg_regs #(
     localparam logic [7:0][15:0] MT_AMP_RST = {96'd0, 16'h4000, 16'h4000};
     logic [2:0] wk, rk;                       // номер тона в банке MT (0x100 + 0x10·k)
     assign wk = s_awaddr[6:4];
-    assign rk = s_araddr[6:4];
+    logic [15:0] ra;                          // адрес чтения (защёлкнут)
+    logic        rpend;                       // в этом такте — данные по ra
+    assign rk = ra[6:4];
     logic               sh_bst_en, sh_bst_gated, sh_trg_edge, sh_trg_sweep, sh_sync_inv;
     logic [31:0]        sh_bst_ncyc, sh_trg_period, sh_trg_delay;
     logic [1:0]         sh_trg_src;
@@ -316,7 +318,7 @@ module awg_regs #(
 
         if (!rstn) begin
             s_awready <= 1'b0;  s_wready <= 1'b0;  s_bvalid <= 1'b0;
-            s_arready <= 1'b0;  s_rvalid <= 1'b0;  s_rdata  <= '0;
+            s_arready <= 1'b0;  s_rvalid <= 1'b0;  s_rdata  <= '0;  rpend <= 1'b0;
             enable_o  <= 1'b0;
             sh_ftw  <= '0;            ftw_o  <= '0;
             sh_poff <= '0;            poff_o <= '0;
@@ -630,24 +632,32 @@ module awg_regs #(
                 endcase
             end
 
-            // ---- чтение (та же схема: RVALID после рукопожатия AR) ----
+            // ---- чтение: адрес защёлкивается при рукопожатии AR, данные — в
+            // следующем такте (декодер чтения не в одном такте с конвертером
+            // протокола — иначе не укладывается на 122.88 МГц от MMCM), RVALID — за ними ----
             s_arready <= 1'b0;
-            if (s_arready)
+            rpend     <= 1'b0;
+            if (rpend)
                 s_rvalid <= 1'b1;
             else if (s_rvalid && s_rready)
                 s_rvalid <= 1'b0;
 
-            if (s_arvalid && !s_arready && !s_rvalid) begin
+            if (s_arvalid && !s_arready && !rpend && !s_rvalid) begin
                 s_arready <= 1'b1;
-                if (s_araddr[15:7] == 9'b0_0000_0010)
-                    unique case (s_araddr[3:2])
+                ra        <= s_araddr;
+            end
+
+            if (s_arready) begin
+                rpend <= 1'b1;
+                if (ra[15:7] == 9'b0_0000_0010)
+                    unique case (ra[3:2])
                         2'd0: s_rdata <= sh_mt_ftw[rk][31:0];
                         2'd1: s_rdata <= {16'd0, sh_mt_ftw[rk][47:32]};
                         2'd2: s_rdata <= sh_mt_poff[rk];
                         2'd3: s_rdata <= {{16{sh_mt_amp[rk][15]}}, sh_mt_amp[rk]};
                     endcase
-                else if (s_araddr[15:5] == 11'h00C)
-                    unique case (s_araddr[6:0])
+                else if (ra[15:5] == 11'h00C)
+                    unique case (ra[6:0])
                         7'h00:   s_rdata <= {24'd0, ref_tag, 1'b0, ref_oe_o};
                         7'h04:   s_rdata <= {8'd0, ref_dac_o};
                         7'h08:   s_rdata <= {16'd0, ref_gate_o};
@@ -657,8 +667,8 @@ module awg_regs #(
                         7'h18:   s_rdata <= ref_bw;
                         default: s_rdata <= 32'hDEAD_BEEF;
                     endcase
-                else if (s_araddr[15:8] == 8'h02)
-                    unique case (s_araddr[7:0])
+                else if (ra[15:8] == 8'h02)
+                    unique case (ra[7:0])
                         8'h00:     s_rdata <= {30'd0, sh_ch2_mode};
                         8'h04:     s_rdata <= {30'd0, route_comb_o, route_swap_o};
                         A_CTRL:    s_rdata <= {31'd0, ch2_en_o};
@@ -694,10 +704,10 @@ module awg_regs #(
                         A_TRG_STAT:   s_rdata <= {30'd0, ch2_bst_run_i, 1'b0};
                         default:      s_rdata <= 32'hDEAD_BEEF;
                     endcase
-                else if (s_araddr[15:8] != 8'd0)
+                else if (ra[15:8] != 8'd0)
                     s_rdata <= 32'hDEAD_BEEF;
                 else
-                unique case (s_araddr[7:0])
+                unique case (ra[7:0])
                     A_ID:      s_rdata <= ID;
                     A_VERSION: s_rdata <= VERSION;
                     A_CTRL:    s_rdata <= {31'd0, enable_o};

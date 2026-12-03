@@ -165,7 +165,9 @@ module arb_engine #(
         logic [21:0] nb;                             // пакетов в проходе
     } desc_t;
 
-    desc_t          dmem [1 << DAW];
+    // LUTRAM: иначе Vivado кладёт регистр длины в выходной регистр BRAM (медленный
+    // clock-to-out) — путь длина -> pass_last -> dpop не укладывался с MMCM
+    (* ram_style = "distributed" *) desc_t dmem [1 << DAW];
     logic [DAW-1:0] dwp = '0, drp = '0;
     logic [DAW:0]   dcnt = '0;
     logic           dpush, dpop;
@@ -315,7 +317,7 @@ module arb_engine #(
     logic [63:0] cur = '0;
     logic        cur_v = 1'b0;
     logic [1:0]  lane = '0;
-    logic [27:0] pos = '0, len_q = '0;
+    logic [27:0] pos = '0, last_q = '0;              // last_q = длина − lstep: последний отсчёт
     logic        p_inf = 1'b0, p_mark = 1'b0;
     logic [7:0]  p_visit = '0, p_entry = '0;
     logic        need;                               // нужен новый cur
@@ -337,7 +339,7 @@ module arb_engine #(
     assign entry_o = p_entry;
 
     assign start_ok  = (dcnt != 0) && (cnt >= THR || fetched_all);
-    assign pass_last = (ps == P_PLAY) && adv_i && cur_v && (pos == len_q - 28'(lstep));
+    assign pass_last = (ps == P_PLAY) && adv_i && cur_v && (pos == last_q);
     // пока FIFO пусто, запускать нечего; запуск во время прохода «до запуска»
     // этой же записи (читатель ещё в ней) — переход к следующей
     assign dpop = active && !flush && (dcnt != 0) &&
@@ -356,7 +358,7 @@ module arb_engine #(
                 cur <= head;  cur_v <= 1'b1;  lane <= '0;
             end
             if (dpop) begin
-                len_q   <= {dhead.nb, 6'd0};
+                last_q  <= {dhead.nb, 6'd0} - 28'(lstep);
                 p_inf   <= dhead.inf;
                 p_mark  <= dhead.mark;
                 p_visit <= dhead.visit;

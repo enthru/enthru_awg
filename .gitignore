@@ -5,3 +5,4 @@ build/
 *.log
 usage_statistics_webtalk.*
 __pycache__/
+release/

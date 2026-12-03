@@ -99,6 +99,13 @@ Without a board: `python3 sw/awg/web.py --sim` runs the UI on a register model.
   register tells the software what the bitstream contains.
   `-tclargs z010 xc7z020clg400-1` builds the same set for testing on a 7Z020.
   `start.sh` picks `awg.bit.bin` / `awg_z010.bit.bin` by the chip.
+- A stock 7Z010 board **without the 122.88 MHz oscillator**: `-tclargs z010i` →
+  `build/awg_z010i/awg_z010_intclk.bit.bin` — clock from the PS: `start.sh` sets
+  FCLK0 = DDR PLL / 10 = 106.667 MHz and an MMCM in the PL makes 122.88 MHz from it
+  (exact relative to the PS crystal — frequency accuracy is the crystal's, about −100 ppm
+  on the tested board; more phase noise than the VCXO; no 10 MHz reference).
+  On a 7Z010 `start.sh` takes `awg_z010.bit.bin`, or `awg_z010_intclk.bit.bin` if the former is absent.
+  Releases: z020 (with oscillator), z010 (with oscillator), z010 with the internal clock.
 - Testbenches: `fpga/sim/run_sim.sh` (from the repo root, in a Vivado shell) —
   9 tests, including spectral checks of modulation, BLEP and the interpolator.
 - File readers: `python3 sw/awg/test_arbfile.py`; SCPI: `python3 sw/awg/test_scpi.py`.

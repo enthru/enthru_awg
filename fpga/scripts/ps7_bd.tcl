@@ -18,6 +18,20 @@ set_property -dict [list \
     CONFIG.PCW_EN_CLK0_PORT  0 \
     CONFIG.PCW_EN_RST0_PORT  0 \
 ] $ps
+
+# Если задано `set ps7_fclk0 1`, наружу выводится FCLK_CLK0 (такт PL от PS для
+# сборок без VCXO). Частота здесь — только для констрейнта: в железе её ставит
+# start.sh (DDR PLL 1066.67 / 10 = 106.667 МГц).
+if {![info exists ps7_fclk0]} { set ps7_fclk0 0 }
+if {$ps7_fclk0} {
+    set_property -dict [list \
+        CONFIG.PCW_EN_CLK0_PORT 1 \
+        CONFIG.PCW_FCLK0_PERIPHERAL_CLKSRC {DDR PLL} \
+        CONFIG.PCW_FPGA0_PERIPHERAL_FREQMHZ 106.666666 \
+    ] $ps
+    make_bd_pins_external [get_bd_pins ps7/FCLK_CLK0]
+    set_property name FCLK_CLK0 [get_bd_ports FCLK_CLK0_0]
+}
 make_bd_intf_pins_external [get_bd_intf_pins ps7/DDR]
 make_bd_intf_pins_external [get_bd_intf_pins ps7/FIXED_IO]
 set_property name DDR      [get_bd_intf_ports DDR_0]

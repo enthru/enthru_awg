@@ -71,8 +71,10 @@ ARB_ALIGN = 64
 R_FEATURES = 0xC8
 FEAT_RESAMP, FEAT_CIC, FEAT_CH2, FEAT_MT = 1, 2, 4, 8
 FEAT_BLEP, FEAT_INVSINC, FEAT_SEQ, FEAT_REF = 16, 32, 64, 128
+FEAT_INTCLK = 256       # такт от PS (без VCXO), v3.17+
 FEAT_NAMES = {FEAT_RESAMP: "resamp", FEAT_CIC: "cic", FEAT_CH2: "ch2", FEAT_MT: "multitone",
-              FEAT_BLEP: "blep", FEAT_INVSINC: "invsinc", FEAT_SEQ: "seq", FEAT_REF: "ref"}
+              FEAT_BLEP: "blep", FEAT_INVSINC: "invsinc", FEAT_SEQ: "seq", FEAT_REF: "ref",
+              FEAT_INTCLK: "intclk"}
 PROFILES = {0: "z020", 1: "z010"}
 # до v3.16 регистра нет: набор — по версии
 _FEAT_SINCE = [(FEAT_BLEP, 0x0003_0006), (FEAT_RESAMP, 0x0003_0009), (FEAT_MT, 0x0003_000A),
@@ -242,9 +244,9 @@ class _SimRegs:
     """Модель регистров для отладки без платы (поведение как у awg_regs)."""
 
     def __init__(self):
-        z010 = os.environ.get("AWG_SIM_PROFILE") == "z010"    # отладка гейтинга без платы
-        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_0010, R_SEQ_ADDR: 0,
-                  R_FEATURES: 0x1000_00FE if z010 else 0x0000_00FD,
+        prof = os.environ.get("AWG_SIM_PROFILE", "")       # отладка гейтинга без платы
+        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_0011, R_SEQ_ADDR: 0,
+                  R_FEATURES: {"z010": 0x1000_00FE, "z010i": 0x1000_017E}.get(prof, 0x0000_00FD),
                   R_ARB_STEP: 0x8000_0000, R_ARB_CADDR: 0, R_ARB_CTRL: 0, R_ARB_BASE: ARB_BUF_BASE, R_ARB_LEN: 64, R_ARB_STAT: 0, R_ARB_POS: 0, R_ATT: 0, R_BST_NCYC: 1, R_TRG_PERIOD: 122880,
                   R_BST_CTRL: 0, R_TRG_CTRL: 0, R_TRG_DELAY: 0, R_SYNC_CTRL: 0, R_TRG_STAT: 0,
                   R_TT_FTW: 0, R_TT_FTW + 4: 0, R_TT_POFF: 0, R_TT_AMP: 0x4000_4000, R_MOD_FTW_HI: 0, R_CTRL: 0,

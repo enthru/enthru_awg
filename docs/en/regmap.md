@@ -1,4 +1,4 @@
-# AWG register map (v3.16)
+# AWG register map (v3.17)
 
 **English** · [Русский](../regmap.md)
 
@@ -58,7 +58,7 @@ shadow value) and moved to the working registers atomically by writing
 | 0xBC | TRG_STAT | R | bit 0 — J6.5 level, bit 1 — burst running, `[31:16]` trigger counter |
 | 0xC0 | ATT | RW | PE4302 attenuator: `[5:0]` code, 0.5 dB/LSB (0…31.5 dB). A write starts the transfer at once (~15 µs); a write during a transfer — the last code is sent. Read: `[31]` transfer in progress. 0 is sent after reset |
 | 0xC4 | LCD | RW | `[2:0]` — stored and read back; not routed to pins for now (J7/J8 went to DAC2, the display will move to SCL/SDA) |
-| 0xC8 | FEATURES | R | what the bitstream contains (v3.16+): `[0]` RESAMP — polyphase Arb resampler (any ARB_STEP, coefficients ARB_CADDR/CDATA), `[1]` CIC — CIC interpolator ×2^k (z010 profile), `[2]` channel 2, `[3]` multitone, `[4]` BLEP, `[5]` inv-sinc, `[6]` sequencer, `[7]` 10 MHz reference; `[31:28]` build profile: 0 — z020, 1 — z010. Absent before v3.16 (0xDEADBEEF) — the set follows from the version |
+| 0xC8 | FEATURES | R | what the bitstream contains (v3.16+): `[0]` RESAMP — polyphase Arb resampler (any ARB_STEP, coefficients ARB_CADDR/CDATA), `[1]` CIC — CIC interpolator ×2^k (z010 profile), `[2]` channel 2, `[3]` multitone, `[4]` BLEP, `[5]` inv-sinc, `[6]` sequencer, `[7]` 10 MHz reference, `[8]` INTCLK — clock from PS FCLK0 through an MMCM, no VCXO (v3.17+; no 10 MHz reference then); `[31:28]` build profile: 0 — z020, 1 — z010. Absent before v3.16 (0xDEADBEEF) — the set follows from the version |
 | 0xD0 | ARB_CTRL | RW | Arb, immediate (no APPLY): `[0]` enable, `[1]` mode: 0 — loop, 1 — one pass per trigger (source — TRG_CTRL), `[2]` I/Q — word pairs (I, Q), `[3]` resampling (ARB_STEP; 0 — one sample per clock), `[4]` sequencer — play the SEQ table (mode `[1]` ignored), `[5]` split (with `[2]`): I → channel 1 without upconversion, Q → channel 2 (CH2 in ARB mode). Any write restarts reading from ARB_BASE (BASE/LEN are latched at that moment) |
 | 0xD4 | ARB_BASE | RW | buffer byte address in DDR, `[6:0]` = 0 (multiple of 128). 0x2000_0000 after reset |
 | 0xD8 | ARB_LEN | RW | pass length in 16-bit words (I/Q — 2 words per sample), `[5:0]` = 0 (multiple of 64), up to 2^28−64 |
