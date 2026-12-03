@@ -11,7 +11,7 @@ A message ends with `\n`. Commands in one message are separated by `;`, and
 the replies to the queries in one message come back on one line, also
 separated by `;`. Case does not matter; both the short (`FREQ`) and long
 (`FREQuency`) forms work, nodes in `[ ]` are optional, and the channel suffix
-`1` is accepted (`SOUR1`, `OUTP1`). After a command with a path, the next one
+`1` is accepted (`SOUR1`, `OUTP1`); channel 2 is `SOUR2`, `OUTP2` (its own command set, below). After a command with a path, the next one
 in the same message starts from the same node: `FREQ:STAR 1kHz;STOP 1MHz`,
 `AM:STAT ON;DEPT 80`. A leading `:` starts from the root; a new message
 always starts from the root.
@@ -167,6 +167,27 @@ Bitstream v3.13+ required; the loop runs in the web service (details — `docs/r
 | `[SOURce:]ROSCillator:FERRor?` | clock frequency error against the reference, ppb (`9.91E+37` — no reference) |
 | `[SOURce:]ROSCillator:LOCKed?` | locked |
 | `[SOURce:]ROSCillator:CONDition?` | stage: `OFF MANUAL NOREF CAL FLL PLL LOCKED HOLDOVER NOVC` |
+
+## Channel 2
+
+Requires bitstream v3.14+ (the second DAC904, CH2_* registers — `docs/en/regmap.md`).
+Channel 2 has no attenuator; it takes modulation, sweep and burst from channel 1
+only in `TRACk` mode (through the phase) and `COPY` mode (through the waveform).
+
+| Command | Values |
+|---|---|
+| `OUTPut2[:STATe]` | `ON`/`OFF` |
+| `OUTPut2:CLIP?` | channel 2 clipped (cleared by `OUTP:CLIP:CLE`, shared) |
+| `SOURce2:MODE` | `INDependent` (own DDS), `TRACk` (channel 1 phase + `PHAS`), `COPY` (channel 1 waveform, own level; `VOLT` < 0 — inverted), `ARB` (Q of Arb pairs, channel 1 — I without upconversion) |
+| `SOURce2:FUNCtion[:SHAPe]` | `SIN SQU TRI RAMP NOIS DC` (square and saw without BLEP) |
+| `SOURce2:FUNCtion:SQUare:DCYCle` | 0…100 % |
+| `SOURce2:FREQuency[:CW]` | frequency for `IND`, 0…0.4·fs |
+| `SOURce2:PHASe[:ADJust]` | ° — own phase (`IND`, the reset is shared — `PHAS:SYNC`) or offset from channel 1 (`TRAC`) |
+| `SOURce2:VOLTage[:AMPLitude]` | −1…1 FS |
+| `SOURce2:VOLTage:OFFSet` | −1…1 FS |
+| `SOURce2:POWer[:AMPLitude]` | level, dBFS (inv-sinc included) |
+
+Example — quadrature: `SOUR2:MODE TRAC;PHAS 90;:OUTP2 ON`.
 
 ## Multitone
 

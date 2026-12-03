@@ -64,27 +64,32 @@ set_property DRIVE 4 [get_ports {att_clk_o att_le_o att_data_o}]
 set_property SLEW SLOW [get_ports {att_clk_o att_le_o att_data_o}]
 
 # ---------------------------------------------------------------------------
-# Дисплей ILI9341: SPI от PS SPI0 через EMIO (до 25 МГц), DC/RST/LED — регистр LCD
+# Второй ЦАП (DAC2): данные на J6.11/J6.12, J7, J8, J9; такт — общий J4.5.
+# Порядок внутри разъёма как у DAC1: PLUG(5), RST(15), RXD(12), TXD(11) — по
+# возрастанию бита. Комментарий: ножка / цепь / разъём.контакт / метка модуля
 # ---------------------------------------------------------------------------
-set_property PACKAGE_PIN T20 [get_ports lcd_sck_o]    ;# PLUG7  J7.5   IO_L15P_T2_DQS_34
-set_property PACKAGE_PIN V20 [get_ports lcd_mosi_o]   ;# TXD7   J7.11  IO_L16P_T2_34
-set_property PACKAGE_PIN U20 [get_ports lcd_cs_o]     ;# RST7   J7.15  IO_L15N_T2_DQS_34
-set_property PACKAGE_PIN W20 [get_ports lcd_dc_o]     ;# RXD7   J7.12  IO_L16N_T2_34
-set_property PACKAGE_PIN Y18 [get_ports lcd_rst_o]    ;# PLUG8  J8.5   IO_L17P_T2_34
-set_property PACKAGE_PIN V16 [get_ports lcd_bl_o]     ;# TXD8   J8.11  IO_L18P_T2_34
-set_property PACKAGE_PIN W16 [get_ports lcd_miso_i]   ;# RXD8   J8.12  IO_L18N_T2_34
-set_property IOSTANDARD LVCMOS33 [get_ports {lcd_*}]
-set_property DRIVE 8 [get_ports {lcd_sck_o lcd_mosi_o lcd_cs_o lcd_dc_o lcd_rst_o lcd_bl_o}]
-set_property PULLTYPE PULLUP [get_ports lcd_miso_i]
-# пути PS SPI0 (EMIO) <-> выводы: асинхронны к PL, не анализируются
-set_false_path -to   [get_ports {lcd_*_o}]
-set_false_path -from [get_ports lcd_miso_i]
+set_property PACKAGE_PIN U18 [get_ports {dac2_dat_o[0]}]   ;# IO_L12P_T1_MRCC_34  TXD6   J6.11  DAC14
+set_property PACKAGE_PIN U19 [get_ports {dac2_dat_o[1]}]   ;# IO_L12N_T1_MRCC_34  RXD6   J6.12  DAC13
+set_property PACKAGE_PIN T20 [get_ports {dac2_dat_o[2]}]   ;# IO_L15P_T2_DQS_34   PLUG7  J7.5   DAC12
+set_property PACKAGE_PIN U20 [get_ports {dac2_dat_o[3]}]   ;# IO_L15N_T2_DQS_34   RST7   J7.15  DAC11
+set_property PACKAGE_PIN W20 [get_ports {dac2_dat_o[4]}]   ;# IO_L16N_T2_34       RXD7   J7.12  DAC10
+set_property PACKAGE_PIN V20 [get_ports {dac2_dat_o[5]}]   ;# IO_L16P_T2_34       TXD7   J7.11  DAC09
+set_property PACKAGE_PIN Y18 [get_ports {dac2_dat_o[6]}]   ;# IO_L17P_T2_34       PLUG8  J8.5   DAC08
+set_property PACKAGE_PIN Y19 [get_ports {dac2_dat_o[7]}]   ;# IO_L17N_T2_34       RST8   J8.15  DAC07
+set_property PACKAGE_PIN W16 [get_ports {dac2_dat_o[8]}]   ;# IO_L18N_T2_34       RXD8   J8.12  DAC06
+set_property PACKAGE_PIN V16 [get_ports {dac2_dat_o[9]}]   ;# IO_L18P_T2_34       TXD8   J8.11  DAC05
+set_property PACKAGE_PIN R16 [get_ports {dac2_dat_o[10]}]  ;# IO_L19P_T3_34       PLUG9  J9.5   DAC04
+set_property PACKAGE_PIN R17 [get_ports {dac2_dat_o[11]}]  ;# IO_L19N_T3_VREF_34  RST9   J9.15  DAC03
+set_property PACKAGE_PIN R18 [get_ports {dac2_dat_o[12]}]  ;# IO_L20N_T3_34       RXD9   J9.12  DAC02
+set_property PACKAGE_PIN T17 [get_ports {dac2_dat_o[13]}]  ;# IO_L20P_T3_34       TXD9   J9.11  DAC01
+set_property IOSTANDARD LVCMOS33 [get_ports {dac2_dat_o[*]}]
+set_property DRIVE 8             [get_ports {dac2_dat_o[*]}]
+set_property SLEW SLOW           [get_ports {dac2_dat_o[*]}]
 
 # ---------------------------------------------------------------------------
 # Предложения, пока не подключено
 # ---------------------------------------------------------------------------
-# DAC PD:          Y17 = IO_L7N_T1_34 = RST4  = J4.15
-# Vc VCXO (PWM):   W15 = IO_L10N_T1_34 = RXD5 = J5.12, либо провод от Y2.1
+# Дисплей (ST7789, позже): SCL1/SDA1 (W18/W19, через 1 кОм) или SCL2/SDA2 (N17/P18)
 
 # ---------------------------------------------------------------------------
 # Светодиоды на плате (bank 35, анод на 3.3 В через 220 Ом -> активный 0)
@@ -100,7 +105,7 @@ set_property CONFIG_VOLTAGE 3.3 [current_design]
 
 # Опора 10 МГц: ΣΔ на Vc генератора (через RC) и вход опоры
 set_property PACKAGE_PIN W15 [get_ports vc_o]       ;# RXD5   J5.12
-set_property PACKAGE_PIN U18 [get_ports ref_in_i]   ;# IO_L12P_T1_MRCC_34  J6.11
+set_property PACKAGE_PIN Y17 [get_ports ref_in_i]   ;# IO_L7N_T1_34  RST4  J4.15
 set_property IOSTANDARD LVCMOS33 [get_ports {vc_o ref_in_i}]
 set_property DRIVE 4 [get_ports vc_o]
 set_property PULLTYPE PULLDOWN [get_ports ref_in_i]

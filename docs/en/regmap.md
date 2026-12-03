@@ -1,4 +1,4 @@
-# AWG register map (v3.13)
+# AWG register map (v3.14)
 
 **English** · [Русский](../regmap.md)
 
@@ -24,7 +24,7 @@ shadow value) and moved to the working registers atomically by writing
 | 0x20 | DUTY | RW* | square: fraction of the period at "1", 2^32 = 100 % (reset: 50 %) |
 | 0x24 | AMPL | RW* | signed Q1.15, `0x7FFF` ≈ 1.0 (reset), negative inverts |
 | 0x28 | OFFS | RW* | signed 16 bits, ±32767 = ±full scale |
-| 0x2C | STATUS | R/W1C | bit 0 — saturation (clip) occurred after AMPL·x + OFFS |
+| 0x2C | STATUS | R/W1C | bit 0 — saturation (clip) occurred after AMPL·x + OFFS; bit 1 — the same for channel 2 |
 | 0x30 | CLKCNT | R | free-running 122.88 MHz clock counter |
 | 0x34 | FS | R | sample rate, Hz (122880000) |
 | 0x38 | DACPH | RW | DAC clock phase relative to data (MMCM fine phase shift). Write `[8:0]` — target step 0..447 (18.16 ps step, 448 = one period), applied immediately. Read: `[31]` MMCM LOCKED, `[24:16]` target, `[8:0]` current position |
@@ -57,8 +57,8 @@ shadow value) and moved to the working registers atomically by writing
 | 0xB8 | SYNC_CTRL | RW* | J6.15 output: `[3:0]` 0 — 0, 1 carrier square, 2 burst gate, 3 trigger (1 µs), 4 sweep marker, 5 sweep pass start (1 µs), 6 Arb pass start (1 µs), 7 Arb pass active, 8 sequencer step with MARK active; `[8]` invert |
 | 0xBC | TRG_STAT | R | bit 0 — J6.5 level, bit 1 — burst running, `[31:16]` trigger counter |
 | 0xC0 | ATT | RW | PE4302 attenuator: `[5:0]` code, 0.5 dB/LSB (0…31.5 dB). A write starts the transfer at once (~15 µs); a write during a transfer — the last code is sent. Read: `[31]` transfer in progress. 0 is sent after reset |
-| 0xC4 | LCD | RW | ILI9341 display control lines (immediate, no APPLY): `[0]` DC, `[1]` RST (pin level, 0 — reset), `[2]` backlight. 0 after reset. The SPI itself is PS SPI0 via EMIO (/dev/spidevN.0) |
-| 0xD0 | ARB_CTRL | RW | Arb, immediate (no APPLY): `[0]` enable, `[1]` mode: 0 — loop, 1 — one pass per trigger (source — TRG_CTRL), `[2]` I/Q — word pairs (I, Q), `[3]` resampling (ARB_STEP; 0 — one sample per clock), `[4]` sequencer — play the SEQ table (mode `[1]` ignored). Any write restarts reading from ARB_BASE (BASE/LEN are latched at that moment) |
+| 0xC4 | LCD | RW | `[2:0]` — stored and read back; not routed to pins for now (J7/J8 went to DAC2, the display will move to SCL/SDA) |
+| 0xD0 | ARB_CTRL | RW | Arb, immediate (no APPLY): `[0]` enable, `[1]` mode: 0 — loop, 1 — one pass per trigger (source — TRG_CTRL), `[2]` I/Q — word pairs (I, Q), `[3]` resampling (ARB_STEP; 0 — one sample per clock), `[4]` sequencer — play the SEQ table (mode `[1]` ignored), `[5]` split (with `[2]`): I → channel 1 without upconversion, Q → channel 2 (CH2 in ARB mode). Any write restarts reading from ARB_BASE (BASE/LEN are latched at that moment) |
 | 0xD4 | ARB_BASE | RW | buffer byte address in DDR, `[6:0]` = 0 (multiple of 128). 0x2000_0000 after reset |
 | 0xD8 | ARB_LEN | RW | pass length in 16-bit words (I/Q — 2 words per sample), `[5:0]` = 0 (multiple of 64), up to 2^28−64 |
 | 0xDC | ARB_STAT | R/W1C | `[0]` FIFO filled (ready), `[1]` pass active, `[2]` underrun occurred (write 1 to clear), `[3]` waiting for a trigger, `[4]` sequence stopped (STOP), `[15:8]` playing step |
@@ -77,6 +77,14 @@ shadow value) and moved to the working registers atomically by writing
 | 0x190 | REF_NCLK | R | 122.88 MHz clocks in the last window (nominal 3072·GATE) |
 | 0x194 | REF_PHSUM | R | signed sum of phases over the window (clock counter modulo 3072 at a reference tick − 1536) |
 | 0x198 | REF_BW | RW | loop bandwidth, mHz — kept for software (unused by the PL). Reset 100 |
+| 0x1A0 | CH2_CTRL | RW | channel 2, immediate: `[0]` output enabled (0: mid-scale). Read: `[2]` channel 2 clip (= STATUS[1]) |
+| 0x1A4 | CH2_CFG | RW* | `[2:0]` waveform (WAVE codes 0…5: sine, square, triangle, saw, noise, DC), `[5:4]` mode: 0 DDS (own accumulator), 1 TRACK (CH1 phase + CH2_POFF), 2 COPY (CH1 waveform after AM), 3 ARB (Q of Arb pairs) |
+| 0x1A8 | CH2_FTW_LO | RW* | channel 2 frequency (DDS mode) [31:0] |
+| 0x1AC | CH2_FTW_HI | RW* | [47:32]; f = FTW · fs / 2^48 |
+| 0x1B0 | CH2_POFF | RW* | phase, 2^32 = 360°: in DDS — its own, in TRACK — offset from the CH1 phase |
+| 0x1B4 | CH2_DUTY | RW* | channel 2 square duty, 2^32 = 100 % (reset: 50 %) |
+| 0x1B8 | CH2_AMPL | RW* | Q1.15, negative inverts (reset 0x7FFF) |
+| 0x1BC | CH2_OFFS | RW* | offset, ±32767 = ±full scale |
 | 0x100 + 0x10·k | MTk_FTW_LO | RW* | multitone, tone k = 0…7: frequency [31:0]. Tone 0 uses FTW (write ignored, reads 0) |
 | 0x104 + 0x10·k | MTk_FTW_HI | RW* | tone k frequency [47:32] |
 | 0x108 + 0x10·k | MTk_POFF | RW* | tone k phase, 2^32 = 360°. Tone 0 uses POFF (write ignored, reads 0) |
@@ -146,11 +154,21 @@ Pins: J6.5 (U14) — trigger input, pulled down, 0…3.3 V only; J6.15 (U15) —
 PE4302: serial mode (P/S = 1 on the module), J5.5 CLK, J5.15 LE, J5.11 DATA;
 6 bits MSB first on the CLK rising edge (~1 MHz), then an LE pulse.
 
-ILI9341 display: SPI — PS SPI0 controller (Cadence) via EMIO, 200 MHz ref
-clock (overlay `sw/awg/spi0-lcd.dts`), SCLK up to 25 MHz; in Linux —
-`spidev.ko` built for the board kernel. Pins: J7.5 SCK, J7.11 SDI (MOSI),
-J7.15 CS, J7.12 DC, J8.5 RESET, J8.11 LED, J8.12 SDO (MISO). DC/RST/LED — the
-LCD register.
+Display: PS SPI0 (EMIO) and the LCD register are still in the bitstream, but
+since v3.14 they have no pins — J7/J8 went to the second DAC. The new display
+(ST7789) goes to SCL/SDA, later.
+
+Channel 2 (ch2_core, v3.14): its own simplified path to DAC2. Phase: DDS — own
+48-bit accumulator (CH2_FTW), reset together with CH1 (CTRL[1]), so at equal
+frequencies the channels are coherent; TRACK — the CH1 phase (FTW, sweep, FM/PM,
+burst: 0 outside a burst) + CH2_POFF. Waveforms — sine (sine_taylor), square,
+triangle, saw (no BLEP), noise (own xorshift), DC. COPY — the CH1 waveform after
+AM (before inv-sinc). ARB — Q (second word of a pair) from arb_resamp; with
+ARB_CTRL[5] CH1 outputs I without upconversion. Then inv-sinc with the CH1
+coefficients, `x·CH2_AMPL >> 15 + CH2_OFFS`, saturation, 14 bits. Latency equals
+CH1: in TRACK with POFF = 0, COPY, and DDS at the same frequency after a reset the
+output matches CH1 bit for bit (tb_ch2). DAC2 data — J6.11/J6.12, J7, J8, J9; the
+DAC2 clock is the shared J4.5 pin.
 
 Arb (arb_engine): the buffer is N signed 16-bit samples (little-endian) in
 DDR, by default the `awg_buf` region 0x2000_0000…0x3FFF_FFFF (512 MB, see
@@ -187,7 +205,7 @@ Test — tb_arb (tests 5–7).
 
 10 MHz reference (ref_unit): first-order 24-bit ΣΔ at 122.88 MHz → J5.12 →
 RC filter 2 × (1 kΩ, 10 µF) → CVHD-950 Vc; Vc = REF_DAC/2^24 · 3.3 V; with
-REF_CTRL[0] = 0 the pin is high-Z. The reference on J6.11 (3.3 V, pull-down) —
+REF_CTRL[0] = 0 the pin is high-Z. The reference on J4.15 (3.3 V, pull-down; J6.11 before v3.14) —
 two synchronizer flops, divide by 250 (40 kHz); a local counter modulo 3072
 (also 40 kHz). On each reference tick the phase e = counter − 1536 (±1536
 clocks = ±12.5 µs, 8.14 ns per clock). Every REF_GATE ticks (default 4000 =
@@ -198,4 +216,4 @@ in the web service): Vc slope measurement, frequency acquisition, then a phase
 PI loop (bandwidth REF_BW). Tests — tb_ref, `sw/awg/test_refloop.py`
 (oscillator model).
 
-An unknown address reads as `0xDEADBEEF` (including 0x19C…0xFFFF).
+An unknown address reads as `0xDEADBEEF` (including 0x19C, 0x1C0…0xFFFF).

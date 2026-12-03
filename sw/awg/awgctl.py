@@ -19,6 +19,10 @@
   sudo ./awgctl.py set ref_mode=off|manual|lock ref_vc=0.5 ref_bw=0.1
       опора 10 МГц (v3.13+): off — вывод Vc в Z, manual — Vc = ref_vc·3.3 В,
       lock — подстройка по опоре (петля работает в веб-сервисе)
+  sudo ./awgctl.py set ch2_on=1 ch2_mode=track ch2_phase=90 ch2_wave=sine ch2_level=-6
+      второй канал (v3.14+): ch2_mode — dds (свой DDS, ch2_freq) / track (фаза CH1
+      + ch2_phase) / copy (форма CH1, ch2_ampl<0 — инверсия) / arb (Q пар Arb, CH1 — I);
+      ch2_wave sine|square|triangle|saw|noise|dc, ch2_ampl, ch2_offset, ch2_duty
   sudo ./awgctl.py on | off | reset | trig | burst | stop | clock
       (trig — запуск свипа SWP_TRIG, burst — общий триггер, stop — стоп пачки)
 
@@ -60,6 +64,10 @@ DOC_EN = """Command-line control of the AWG.
   sudo ./awgctl.py set ref_mode=off|manual|lock ref_vc=0.5 ref_bw=0.1
       10 MHz reference (v3.13+): off — Vc pin high-Z, manual — Vc = ref_vc·3.3 V,
       lock — discipline to the reference (the loop runs in the web service)
+  sudo ./awgctl.py set ch2_on=1 ch2_mode=track ch2_phase=90 ch2_wave=sine ch2_level=-6
+      channel 2 (v3.14+): ch2_mode — dds (own DDS, ch2_freq) / track (CH1 phase
+      + ch2_phase) / copy (CH1 waveform, ch2_ampl<0 — inverted) / arb (Q of Arb pairs, CH1 — I);
+      ch2_wave sine|square|triangle|saw|noise|dc, ch2_ampl, ch2_offset, ch2_duty
   sudo ./awgctl.py on | off | reset | trig | burst | stop | clock
       (trig — sweep start SWP_TRIG, burst — common trigger, stop — stop burst)
 
@@ -117,6 +125,11 @@ def show(st):
             "ref", st["ref_mode"], st["ref_vc_volt"], "present" if st["ref_present"] else "absent",
             ", ferr %.1f ppb" % fe if fe is not None else "", st["ref_loop"],
             ", phase %.1f ns" % st["ref_phase_ns"] if st.get("ref_phase_ns") is not None else ""))
+    if st.get("ch2_avail"):
+        print("%-14s %s, %s, %s, %.9g Hz, %.2f dBFS, ampl %.4f, offset %.4f, %.1f°%s" % (
+            "ch2", "on" if st["ch2_on"] else "off", st["ch2_mode"], st["ch2_wave"], st["ch2_freq"],
+            st["ch2_level"], st["ch2_ampl"], st["ch2_offset"], st["ch2_phase"],
+            ", CLIP" if st["ch2_clip"] else ""))
     if st.get("invsinc"):
         print("%-14s on, up to %.4g MHz, level %.2f dB" % ("invsinc", st["invsinc_fmax"] / 1e6, st["invsinc_loss"]))
     if st["wave"] == "multitone":
@@ -241,7 +254,7 @@ def arb_cmd(awg, args):
 
 def conv(k, v):
     if k in ("wave", "mod", "mod_shape", "key_src", "sweep", "burst", "trig_src",
-             "trig_edge", "sync_src", "mt_norm", "ref_mode"):
+             "trig_edge", "sync_src", "mt_norm", "ref_mode", "ch2_mode", "ch2_wave"):
         return v
     if k == "mt_comb":
         p = v.split(",")
@@ -251,7 +264,7 @@ def conv(k, v):
         if len(p) > 4:
             c["level"] = float(p[4])
         return c
-    if k in ("am_dsbsc", "bandlimit", "swp_single", "sync_inv", "level_auto", "invsinc"):
+    if k in ("am_dsbsc", "bandlimit", "swp_single", "sync_inv", "level_auto", "invsinc", "ch2_on"):
         return v.lower() in ("1", "true", "on", "yes")
     if k == "bst_cycles":
         return int(v)

@@ -10,7 +10,7 @@
 Сообщение заканчивается `\n`; команды в одном сообщении — через `;`, ответы
 на запросы в одном сообщении — тоже через `;` одной строкой. Регистр букв не
 важен, допустимы короткая (`FREQ`) и длинная (`FREQuency`) формы,
-необязательные узлы в `[ ]`, суффикс канала `1` (`SOUR1`, `OUTP1`).
+необязательные узлы в `[ ]`, суффикс канала `1` (`SOUR1`, `OUTP1`); канал 2 — `SOUR2`, `OUTP2` (свой набор команд, ниже).
 После команды с путём следующая в том же сообщении начинается от того же
 узла: `FREQ:STAR 1kHz;STOP 1MHz`, `AM:STAT ON;DEPT 80`. С `:` — от корня;
 новое сообщение всегда начинается от корня.
@@ -166,6 +166,27 @@ pyvisa: ресурс `TCPIP::192.168.100.21::5025::SOCKET`,
 | `[SOURce:]ROSCillator:FERRor?` | ошибка частоты такта относительно опоры, ppb (`9.91E+37` — опоры нет) |
 | `[SOURce:]ROSCillator:LOCKed?` | захвачено |
 | `[SOURce:]ROSCillator:CONDition?` | этап: `OFF MANUAL NOREF CAL FLL PLL LOCKED HOLDOVER NOVC` |
+
+## Канал 2
+
+Нужен битстрим v3.14+ (второй DAC904, регистры CH2_* — `docs/regmap.md`).
+Аттенюатора у канала 2 нет; модуляции, свип, бурст канал 2 берёт от канала 1
+только в режиме `TRACk` (по фазе) и `COPY` (по форме).
+
+| Команда | Значения |
+|---|---|
+| `OUTPut2[:STATe]` | `ON`/`OFF` |
+| `OUTPut2:CLIP?` | было насыщение в канале 2 (сброс — `OUTP:CLIP:CLE`, общий) |
+| `SOURce2:MODE` | `INDependent` (свой DDS), `TRACk` (фаза канала 1 + `PHAS`), `COPY` (форма канала 1, свой уровень; `VOLT` < 0 — инверсия), `ARB` (Q пар Arb, канал 1 — I без переноса) |
+| `SOURce2:FUNCtion[:SHAPe]` | `SIN SQU TRI RAMP NOIS DC` (меандр и пила без BLEP) |
+| `SOURce2:FUNCtion:SQUare:DCYCle` | 0…100 % |
+| `SOURce2:FREQuency[:CW]` | частота для `IND`, 0…0.4·fs |
+| `SOURce2:PHASe[:ADJust]` | ° — своя фаза (`IND`, сброс общий — `PHAS:SYNC`) или сдвиг от канала 1 (`TRAC`) |
+| `SOURce2:VOLTage[:AMPLitude]` | −1…1 FS |
+| `SOURce2:VOLTage:OFFSet` | −1…1 FS |
+| `SOURce2:POWer[:AMPLitude]` | уровень, dBFS (с учётом inv-sinc) |
+
+Пример — квадратура: `SOUR2:MODE TRAC;PHAS 90;:OUTP2 ON`.
 
 ## Мультитон
 

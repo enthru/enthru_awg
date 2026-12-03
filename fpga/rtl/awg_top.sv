@@ -2,14 +2,15 @@
 //
 //   CVHD-950 -> K17 -> BUFG -> clk (122.88 МГц): DDS, регистры, AXI GP0
 //   PS M_AXI_GP0 -> AXI4-Lite -> awg_regs -> sweep_gen -> dds_core -> dac904_if -> ЦАП
+//                                                         \-> ch2_core -> dac904_if -> DAC2
 //
 // Внимание: интерфейс AXI тактуется от внешнего VCXO. Без такта 122.88 МГц
 // обращение CPU к 0x4000_0000 повесит систему.
 //
 // Светодиоды (активный 0):
 //   led[0] — мигает ~0.9 Гц: такт есть
-//   led[1] — выход включён (CTRL.enable)
-//   led[2] — было насыщение (STATUS.clip)
+//   led[1] — выход включён (CTRL.enable или CH2_CTRL.enable)
+//   led[2] — было насыщение (STATUS.clip, любой канал)
 //   led[3] — MMCM такта ЦАП захвачен (LOCKED)
 module awg_top (
     inout  wire  [14:0] DDR_addr,
@@ -40,17 +41,11 @@ module awg_top (
     output logic        att_clk_o,     // PE4302: J5.5 CLK
     output logic        att_le_o,      //         J5.15 LE
     output logic        att_data_o,    //         J5.11 DATA
-    output logic        lcd_sck_o,     // ILI9341: J7.5  SCK  (PS SPI0 EMIO)
-    output logic        lcd_mosi_o,    //          J7.11 SDI
-    output logic        lcd_cs_o,      //          J7.15 CS
-    output logic        lcd_dc_o,      //          J7.12 DC
-    output logic        lcd_rst_o,     //          J8.5  RESET
-    output logic        lcd_bl_o,      //          J8.11 LED (подсветка)
-    input  logic        lcd_miso_i,    //          J8.12 SDO
     output wire         vc_o,          // J5.12: ΣΔ -> RC -> Vc генератора (Z, когда выкл.)
-    input  logic        ref_in_i,      // J6.11: опора 10 МГц, 3.3 В
+    input  logic        ref_in_i,      // J4.15: опора 10 МГц, 3.3 В
     output logic [13:0] dac_dat_o,
-    output logic        dac_clk_o,
+    output logic        dac_clk_o,     // J4.5: такт обоих ЦАП
+    output logic [13:0] dac2_dat_o,    // DAC2: J6.11/J6.12, J7, J8, J9
     output logic [3:0]  led_n_o
 );
 
@@ -100,8 +95,9 @@ module awg_top (
         .M_AXI_arvalid (arvalid), .M_AXI_arready(arready),
         .M_AXI_rdata   (rdata),   .M_AXI_rresp  (rresp),
         .M_AXI_rvalid  (rvalid),  .M_AXI_rready (rready),
-        .SPI0_SCLK_O   (lcd_sck_o), .SPI0_MOSI_O (lcd_mosi_o),
-        .SPI0_MISO_I   (lcd_miso_i), .SPI0_SS_O  (lcd_cs_o),
+        // PS SPI0 (EMIO) пока без выводов: J7/J8 отданы DAC2, дисплей переедет
+        .SPI0_SCLK_O   (), .SPI0_MOSI_O (),
+        .SPI0_MISO_I   (1'b1), .SPI0_SS_O  (),
         // HP0: только чтение DDR (arb_engine), запись не используется
         .S_AXI_HP0_araddr (hp_araddr),  .S_AXI_HP0_arburst(hp_arburst),
         .S_AXI_HP0_arcache(hp_arcache), .S_AXI_HP0_arid   (hp_arid),
@@ -156,7 +152,14 @@ module awg_top (
     logic [2:0]         lcd_ctl;
     logic               arb_en, arb_mode, arb_restart, arb_ready, arb_play, arb_under, arb_pass;
     logic               arb_iq, arb_rs, arb_armed, arb_adv, coef_we;
-    logic               arb_seq, arb_done, arb_mark, seq_we;
+    logic               arb_seq, arb_done, arb_mark, seq_we, arb_dual;
+    logic               ch2_en, ch2_clip, gate_ch2;
+    logic [1:0]         ch2_mode;
+    logic [2:0]         ch2_wave;
+    logic [47:0]        ch2_ftw;
+    logic [31:0]        ch2_poff, ch2_duty, ph_ch1;
+    logic signed [15:0] ch2_ampl, ch2_offs, y_ch1;
+    logic signed [13:0] sample2;
     logic [7:0]         arb_entry;
     logic [9:0]         seq_waddr;
     logic [31:0]        seq_wdata;
@@ -204,7 +207,7 @@ module awg_top (
         .lcd_ctl_o(lcd_ctl),
         .arb_en_o(arb_en), .arb_mode_o(arb_mode), .arb_base_o(arb_base),
         .arb_iq_o(arb_iq), .arb_rs_o(arb_rs), .arb_step_o(arb_step),
-        .arb_seq_o(arb_seq), .seq_we_o(seq_we), .seq_waddr_o(seq_waddr), .seq_wdata_o(seq_wdata),
+.arb_seq_o(arb_seq), .arb_dual_o(arb_dual), .seq_we_o(seq_we), .seq_waddr_o(seq_waddr), .seq_wdata_o(seq_wdata),
         .coef_we_o(coef_we), .coef_addr_o(coef_addr), .coef_data_o(coef_data),
         .arb_len_o(arb_len), .arb_restart_o(arb_restart),
         .arb_ready_i(arb_ready), .arb_play_i(arb_play),
@@ -212,6 +215,9 @@ module awg_top (
         .arb_armed_i(arb_armed), .arb_done_i(arb_done), .arb_entry_i(arb_entry),
         .ref_oe_o(ref_oe), .ref_dac_o(ref_dac), .ref_gate_o(ref_gate),
         .ref_ok_i(ref_ok), .ref_seq_i(ref_seq), .ref_nclk_i(ref_nclk), .ref_phsum_i(ref_phsum),
+        .ch2_en_o(ch2_en), .ch2_mode_o(ch2_mode), .ch2_wave_o(ch2_wave),
+        .ch2_ftw_o(ch2_ftw), .ch2_poff_o(ch2_poff), .ch2_duty_o(ch2_duty),
+        .ch2_ampl_o(ch2_ampl), .ch2_offs_o(ch2_offs), .ch2_clip_i(ch2_clip),
         .dacph_o(dacph), .dacph_pos_i(dacph_pos), .dacph_locked_i(dacph_locked)
     );
 
@@ -249,9 +255,19 @@ module awg_top (
         .mt_ftw_i(mt_ftw), .mt_poff_i(mt_poff), .mt_amp_i(mt_amp),
         .bst_en_i(bst_en), .bst_gated_i(bst_gated), .bst_ncyc_i(bst_ncyc),
         .bst_trig_i(trg), .bst_stop_i(bst_stop), .gate_i(gate),
-        .arb_i(arb_yi), .arb_q_i(arb_yq), .arb_iq_i(arb_iq), .invs_c_i(invs_c),
+        .arb_i(arb_yi), .arb_q_i(arb_yq), .arb_iq_i(arb_iq && !arb_dual), .invs_c_i(invs_c),
         .bst_run_o(bst_run), .cyc_o(cyc), .ph_msb_o(ph_msb),
+        .ph_o(ph_ch1), .y_am_o(y_ch1), .gate_o(gate_ch2),
         .sample_o(sample), .clip_o(clip)
+    );
+
+    // второй канал: свой DDS / фаза CH1 / копия CH1 / Q из Arb
+    ch2_core u_ch2 (
+        .clk, .enable_i(ch2_en), .phase_rst_i(phase_rst), .mode_i(ch2_mode),
+        .ftw_i(ch2_ftw), .poff_i(ch2_poff), .wave_i(ch2_wave), .duty_i(ch2_duty),
+        .ampl_i(ch2_ampl), .offs_i(ch2_offs), .invs_c_i(invs_c),
+        .ph_i(ph_ch1), .x_i(y_ch1), .gate_i(gate_ch2), .arb_q_i(arb_yq),
+        .sample_o(sample2), .clip_o(ch2_clip)
     );
 
     // Arb: отсчёты из DDR через HP0 -> пересчёт частоты -> dds_core
@@ -318,11 +334,12 @@ module awg_top (
         .sclk_o(att_clk_o), .sdata_o(att_data_o), .le_o(att_le_o)
     );
 
-    // дисплей: DC/RST/подсветка из регистра LCD
-    assign {lcd_bl_o, lcd_rst_o, lcd_dc_o} = lcd_ctl;
-
     dac904_if u_dac (
         .clk, .clk_dac, .sample_i(sample), .dac_dat_o, .dac_clk_o
+    );
+
+    dac904_if #(.CLK_OUT(0)) u_dac2 (
+        .clk, .clk_dac, .sample_i(sample2), .dac_dat_o(dac2_dat_o), .dac_clk_o()
     );
 
     // --- светодиоды ----------------------------------------------------------
@@ -330,9 +347,9 @@ module awg_top (
     logic        clip_led = 1'b0;
     always_ff @(posedge clk) begin
         hb <= hb + 27'd1;
-        if (clip) clip_led <= 1'b1;
+        if (clip || ch2_clip) clip_led <= 1'b1;
         else if (&hb[22:0]) clip_led <= 1'b0;   // гаснет через ~70 мс
     end
-    assign led_n_o = ~{dacph_locked, clip_led, enable, hb[26]};
+    assign led_n_o = ~{dacph_locked, clip_led, enable || ch2_en, hb[26]};
 
 endmodule

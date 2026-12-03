@@ -28,7 +28,7 @@ buffers or pull-ups.
 | Signal | Ball | From / to |
 |---|---|---|
 | 122.88 MHz input | K17 = IO_L12P_T1_MRCC_35 | CVHD-950 on Y2 (100 MHz NC) → R49 |
-| DAC CLK | Y16 = IO_L7P_T1_34 | ODDR, inverted clock → J4.5 (PLUG4), label CLK_OUT |
+| DAC CLK | Y16 = IO_L7P_T1_34 | ODDR, inverted clock → J4.5 (PLUG4), label CLK_OUT; shared by DAC1 and DAC2 |
 
 Check on the board:
 - R49 (33 Ω, NC in the schematic) is fitted, otherwise the clock does not
@@ -77,14 +77,13 @@ left (triangle). Checked against a photo of the wiring.
 
 | Resource | Balls | Proposal |
 |---|---|---|
-| J4.15 RST4 | Y17 | DAC PD |
-| J6.11 / J6.12 | U18 / U19 (MRCC_34) | **J6.11 used**: 10 MHz reference input (3.3 V, pull-down); J6.12 free |
+| J4.15 RST4 | Y17 | **used**: 10 MHz reference input (3.3 V, pull-down), since v3.14 |
+| J6.11 / J6.12 | U18 / U19 (MRCC_34) | **used**: DAC2 D0 / D1 |
 | J6.5 / J6.15 | U14 / U15 (SRCC) | **used**: trigger input / sync output (M3c) |
 | J5.5 PLUG5 / J5.15 RST5 / J5.11 TXD5 | T16 / U17 / V15 | **used**: PE4302 serial CLK / LE / DATA |
 | J5.12 RXD5 | W15 | **used**: ΣΔ to the oscillator Vc (via RC 2 × 1 kΩ / 10 µF to the Y2 side of the R47 pad), high-Z when off |
-| J7, J8 | T20 U20 V20 W20 / Y18 Y19 V16 W16 | **used**: ILI9341 display (see below), J8.15 RST8 (Y19) free |
-| J9 | 4 PL lines | free |
-| SCL1/SDA1 | shared on J1..J8 | I²C to the DAC board (offset, attenuator, calibration EEPROM) |
+| J7, J8, J9 | see below | **used**: DAC2 D2…D13 |
+| SCL1/SDA1, SCL2/SDA2 | W18/W19, N17/P18 (via R50…R54, 1 kΩ) | ST7789 display (later); not suitable for fast signals |
 | EN1..EN9 | PS MIO28..36 | slow control lines from Linux (gpiochip) |
 | Y3 pad (100 MHz, NC) | N18 (L13P_MRCC_34) via R51 | free |
 | TP1 CLOCK_OUT | K18 (L12N_MRCC_35) | test point (clock/debug output to a scope) |
@@ -104,18 +103,31 @@ common ground. Jumpers under the shield (checked 2026-12-02):
 In serial mode the DIP switches C16…C0.5 only set the power-up attenuation,
 PUP1/PUP2 are not used. Bit order (MSB first) verified: 0 ↔ 16 dB.
 
-## ILI9341 display (SPI, 240×320)
+## Second DAC (DAC2, v3.14)
 
-SPI — PS SPI0 via EMIO, DC/RST/LED — the LCD register (0xC4). Module supply —
-J7.16 (3.3 V), ground — J7.1.
+The second DAC904E module. The clock is **shared** with the first: pin J4.5 (CLK)
+is wired to both modules, preferably with equal-length clock wires. Data — as for
+DAC1 (label DACnn on the module = `dac2_dat_o[14-nn]`); within a connector the
+bits go up in the order PLUG(5), RST(15), RXD(12), TXD(11). Module supply and
+ground — as for DAC1.
 
-| Module | Signal | Connector | Ball | Pair |
+| Bit | Label | Ball | Pair | Connector |
 |---|---|---|---|---|
-| SCK | SPI0 SCLK | J7.5 PLUG7 | T20 | IO_L15P_T2_DQS_34 |
-| SDI (MOSI) | SPI0 MOSI | J7.11 TXD7 | V20 | IO_L16P_T2_34 |
-| CS | SPI0 SS0 | J7.15 RST7 | U20 | IO_L15N_T2_DQS_34 |
-| DC | LCD[0] | J7.12 RXD7 | W20 | IO_L16N_T2_34 |
-| RESET | LCD[1] | J8.5 PLUG8 | Y18 | IO_L17P_T2_34 |
-| LED | LCD[2] | J8.11 TXD8 | V16 | IO_L18P_T2_34 |
-| SDO (MISO) | SPI0 MISO | J8.12 RXD8 | W16 | IO_L18N_T2_34 (pull-up) |
-| VCC / GND | | J7.16 / J7.1 | | |
+| D0 (LSB) | DAC14 | U18 | IO_L12P_T1_MRCC_34 | J6.11 TXD6 |
+| D1 | DAC13 | U19 | IO_L12N_T1_MRCC_34 | J6.12 RXD6 |
+| D2 | DAC12 | T20 | IO_L15P_T2_DQS_34 | J7.5 PLUG7 |
+| D3 | DAC11 | U20 | IO_L15N_T2_DQS_34 | J7.15 RST7 |
+| D4 | DAC10 | W20 | IO_L16N_T2_34 | J7.12 RXD7 |
+| D5 | DAC09 | V20 | IO_L16P_T2_34 | J7.11 TXD7 |
+| D6 | DAC08 | Y18 | IO_L17P_T2_34 | J8.5 PLUG8 |
+| D7 | DAC07 | Y19 | IO_L17N_T2_34 | J8.15 RST8 |
+| D8 | DAC06 | W16 | IO_L18N_T2_34 | J8.12 RXD8 |
+| D9 | DAC05 | V16 | IO_L18P_T2_34 | J8.11 TXD8 |
+| D10 | DAC04 | R16 | IO_L19P_T3_34 | J9.5 PLUG9 |
+| D11 | DAC03 | R17 | IO_L19N_T3_VREF_34 | J9.15 RST9 |
+| D12 | DAC02 | R18 | IO_L20N_T3_34 | J9.12 RXD9 |
+| D13 (MSB) | DAC01 | T17 | IO_L20P_T3_34 | J9.11 TXD9 |
+
+The display (ILI9341 on J7/J8, v3.7…v3.13) is removed: the new ST7789 display goes
+to SCL/SDA, later. PS SPI0 (EMIO) and the LCD register stay in the bitstream, but
+without pins.

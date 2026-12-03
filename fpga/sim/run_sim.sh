@@ -20,9 +20,9 @@ with open('invsinc_coef.mem', 'w') as f:
     for v in invsinc.taps(0.4)[0]: f.write('%05x\\n' % (v & 0x3FFFF))
 "
 
-rtl="$root/fpga/rtl/sine_taylor.sv $root/fpga/rtl/wave_blep.sv $root/fpga/rtl/mod_src.sv $root/fpga/rtl/dds_core.sv $root/fpga/rtl/awg_regs.sv $root/fpga/rtl/sweep_gen.sv $root/fpga/rtl/trig_unit.sv $root/fpga/rtl/pe4302_if.sv $root/fpga/rtl/arb_engine.sv $root/fpga/rtl/arb_resamp.sv $root/fpga/rtl/invsinc_fir.sv $root/fpga/rtl/ref_unit.sv"
+rtl="$root/fpga/rtl/sine_taylor.sv $root/fpga/rtl/wave_blep.sv $root/fpga/rtl/mod_src.sv $root/fpga/rtl/dds_core.sv $root/fpga/rtl/awg_regs.sv $root/fpga/rtl/sweep_gen.sv $root/fpga/rtl/trig_unit.sv $root/fpga/rtl/pe4302_if.sv $root/fpga/rtl/arb_engine.sv $root/fpga/rtl/arb_resamp.sv $root/fpga/rtl/invsinc_fir.sv $root/fpga/rtl/ref_unit.sv $root/fpga/rtl/ch2_core.sv"
 fail=0
-for tb in tb_sine_taylor tb_awg_regs tb_wave_blep tb_mod tb_sweep tb_burst tb_arb tb_resamp tb_arb_rs tb_invsinc tb_ref; do
+for tb in tb_sine_taylor tb_ch2 tb_awg_regs tb_wave_blep tb_mod tb_sweep tb_burst tb_arb tb_resamp tb_arb_rs tb_invsinc tb_ref; do
     xvlog -sv $rtl "$root/fpga/sim/$tb.sv" > "$tb.xvlog.log"
     xelab -debug off --timescale 1ns/1ps "$tb" -s "$tb" > "$tb.xelab.log"
     xsim "$tb" -R > "$tb.log"

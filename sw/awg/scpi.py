@@ -21,7 +21,7 @@ import sys
 import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from awg import (ARB_DIR, MOD_DEFAULTS, SWEEP_DEFAULTS, TRIG_DEFAULTS,  # noqa: E402
+from awg import (ARB_DIR, CH2_DEFAULTS, MOD_DEFAULTS, SWEEP_DEFAULTS, TRIG_DEFAULTS,  # noqa: E402
                  TT_DEFAULTS, Awg, AwgError)
 from i18n import tr  # noqa: E402
 
@@ -371,7 +371,10 @@ class Session:
         toks = h.lstrip(":").upper().split(":")
         if "" in toks:
             raise ScpiError(-102, hdr)
-        cands = [toks] if h.startswith(":") or not self.path else [self.path + toks, toks]
+        # от текущего узла вверх до корня: после SOUR2:FUNC:SQU:DCYC команда POW
+        # найдётся как SOUR2:POW (канал 2), а не как корневая POW (канал 1)
+        cands = ([toks] if h.startswith(":") or not self.path
+                 else [self.path[:k] + toks for k in range(len(self.path), -1, -1)])
         for t in cands:
             fn = _lookup(t, q)
             if fn:
@@ -413,6 +416,8 @@ def reset(dev):
     aw.set(wave="sine", freq=1e6, ampl=1.0, offset=0.0, duty=0.5, phase=0.0,
            bandlimit=True, **kw)
     aw.set_atten(0.0)
+    if aw._ch2_avail():
+        aw.set(**CH2_DEFAULTS)
     dev.mem = dict(MEM_DEFAULTS)
     dev.last = {}
 
@@ -961,6 +966,48 @@ cmd("[SOURce]:ROSCillator:FERRor",
                                      else 9.91e37))[1])
 cmd("[SOURce]:ROSCillator:LOCKed", query=lambda s, a: (_none(a), nb(_ref_st(s)["ref_locked"]))[1])
 cmd("[SOURce]:ROSCillator:CONDition", query=lambda s, a: (_none(a), _ref_st(s)["ref_loop"].upper())[1])
+
+# ---- второй канал (v3.14+): SOURce2 / OUTPut2 ------------------------------------------
+CH2_WAVE_T = [("SINusoid", "sine"), ("SQUare", "square"), ("TRIangle", "triangle"), ("RAMP", "saw"),
+              ("NOISe", "noise"), ("DC", "dc")]
+CH2_MODE_T = [("INDependent", "dds"), ("TRACk", "track"), ("COPY", "copy"), ("ARB", "arb")]
+
+
+def _ch2_st(s):
+    st = s.st()
+    if not st.get("ch2_avail"):
+        raise ScpiError(-200, "channel 2: bitstream v3.14+ required")
+    return st
+
+
+def setting2(pattern, key, parse, fmt=nr, conv=None):
+    """Как setting(), но с проверкой, что CH2 есть в битстриме."""
+    def _set(s, a):
+        _ch2_st(s)
+        v = parse(s, _one(a))
+        s.set(**{key: v})
+        s.dev.last[key] = v
+
+    def _q(s, a):
+        _none(a)
+        v = s.dev.shown(key, _ch2_st(s)[key])
+        return fmt(conv(v) if conv else v)
+    cmd(pattern, set=_set, query=_q)
+
+
+setting2("OUTPut2:[STATe]", "ch2_on", lambda s, p: boolean(p), nb)
+cmd("OUTPut2:CLIP", query=lambda s, a: (_none(a), nb(_ch2_st(s)["ch2_clip"]))[1])
+setting2("SOURce2:MODE", "ch2_mode", kw(CH2_MODE_T), kwr(CH2_MODE_T))
+setting2("SOURce2:FUNCtion:[SHAPe]", "ch2_wave", kw(CH2_WAVE_T), kwr(CH2_WAVE_T))
+setting2("SOURce2:FUNCtion:SQUare:DCYCle", "ch2_duty", pct(0, 100), conv=lambda v: v * 100)
+setting2("SOURce2:FREQuency:[CW]", "ch2_freq", hz)
+setting2("SOURce2:VOLTage:[LEVel]:[IMMediate]:[AMPLitude]", "ch2_ampl",
+         lambda s, p: number(p, "FS", -1, 1, 0, 1, 1))
+setting2("SOURce2:VOLTage:[LEVel]:[IMMediate]:OFFSet", "ch2_offset",
+         lambda s, p: number(p, "FS", -1, 1, -1, 1, 0))
+setting2("SOURce2:POWer:[LEVel]:[IMMediate]:[AMPLitude]", "ch2_level",
+         lambda s, p: number(p, ("DBFS", "DB"), -100, 0, -100, 0, 0))
+setting2("SOURce2:PHASe:[ADJust]", "ch2_phase", deg(-360, 360))
 
 # ---- MMEMory: файлы форм в каталоге Arb ----------------------------------------------
 

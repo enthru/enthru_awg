@@ -21,13 +21,13 @@ controlled over Ethernet (SCPI + web), suitable for amateur radio work
 testing) and general use.
 
 **In scope for v1:**
-- 1 analog output, DC-coupled, bandwidth up to ~50 MHz.
+- 1 analog output, DC-coupled, bandwidth up to ~50 MHz; a second channel (v3.14)
+  — simplified, on a second DAC904 (see §4.5).
 - DDS mode (sine and standard waveforms), Arb from memory, modulation, sweep, burst.
 - Control: SCPI over TCP, a simple web UI, a Python client.
 
-**Out of scope for v1** (candidates for later): a second channel, external
-modulation through an ADC, a standalone UI (display — the link is ready, the
-screen is in progress; encoder). The I/Q mode (upconverting a complex
+**Out of scope for v1** (candidates for later): external modulation through an
+ADC, a standalone UI (ST7789 display on SCL/SDA; encoder). The I/Q mode (upconverting a complex
 waveform to the carrier) was done as part of Arb.
 
 ---
@@ -131,7 +131,7 @@ Jitter limits SNR: SNR ≈ −20·log10(2π·f_out·t_j).
   the PL (`ref_unit`, registers 0x180…), the loop is in software
   (`refloop.py`: Vc slope → FLL → phase PI, bandwidth 0.01…0.5 Hz, holdover
   without a reference). Modes: off (pin high-Z), manual (Vc), lock. The
-  hardware (RC to Vc, J6.11 input) is not built on the board yet.
+  hardware (RC to Vc, J4.15 input; J6.11 before v3.14) is not built on the board yet.
 
 ---
 
@@ -201,6 +201,26 @@ Everything runs at 122.88 MHz, 1 sample per clock.
   coefficients with the same delay. The same coefficients can later include
   the board's analog filter roll-off (M5).
 - Clip detector → flag in the status register.
+
+### 4.5 Second channel — done in code (v3.14), no module yet
+
+A full copy of the path does not fit (181/220 DSP before CH2: the Arb
+resampler takes 126, the DDS 53), so `ch2_core` is a simplified path to the
+second DAC904:
+- **DDS** — own 48-bit accumulator, sine / square / triangle / saw (no BLEP) /
+  noise / DC, frequency, phase, duty; the phase reset is shared with CH1, so at
+  equal frequencies the channels are coherent;
+- **TRACK** — the CH1 phase (with sweep, FM/PM, burst) + offset: quadrature and
+  any angle, its own waveform;
+- **COPY** — the CH1 waveform after AM with its own level/offset, AMPL < 0 —
+  inverted (differential output);
+- **ARB** — Arb pairs split: I → CH1, Q → CH2 without upconversion (I/Q
+  baseband, stereo).
+
+Inv-sinc and the output stage are the same as CH1 (shared coefficients), the
+latency equals CH1: with equal settings the outputs match bit for bit (tb_ch2).
+CH2 has no attenuator. The DAC2 clock is the shared J4.5 pin, data — J6.11/J6.12,
+J7, J8, J9 (the ILI9341 display is removed from J7/J8).
 
 ---
 
@@ -282,7 +302,8 @@ DAC resolution is barely lost at small amplitudes. To check in the datasheet:
     PS↔PL level shifters must be enabled (SLCR `LVL_SHFTR_EN`).
   - Done: `reserved-memory` for the Arb buffer in the boot DT (`sw/boot`,
     512 MB at 0x2000_0000, the original is kept); PS SPI0 for the display — a DT
-    overlay via configfs (`sw/awg/spi0-lcd.dts`, applied by `start.sh`).
+    overlay via configfs (`sw/awg/spi0-lcd.dts`, applied by `start.sh`);
+    since v3.14 SPI0 has no pins (J7/J8 — DAC2), the display moves to SCL/SDA.
     Interrupts are not used (register polling).
 - **Done (Python):** driver `sw/awg/awg.py` (mmap of `/dev/mem`, SI units, all
   functions), web `web.py`, CLI `awgctl.py`; settings in
@@ -413,10 +434,11 @@ sw/
 | M1 | DAC | DAC board, ramp / fixed-frequency sine output, phase trim, first spectrum |
 | M2 | Core | 48-bit DDS, standard waveforms, register map, **web UI** — done |
 | M2.1 | Edges | BLEP for square and saw — done |
-| M3 | Functions | AM/FM/PM/FSK/PSK/PWM modulation — done (M3a); lin/log sweep — done (M3b); two-tone (IMD3), burst, trigger, sync — done (M3c); PE4302 attenuator — done; ILI9341 display link — done, status screen — next; SCPI — done |
+| M3 | Functions | AM/FM/PM/FSK/PSK/PWM modulation — done (M3a); lin/log sweep — done (M3b); two-tone (IMD3), burst, trigger, sync — done (M3c); PE4302 attenuator — done; SCPI — done; display — moving to ST7789 (SCL/SDA) |
 | M3d | Arb / IQ | DDR buffer + HP0 reader, interpolator, I/Q, file formats, web, CLI — done |
 | M3e | Languages | web, CLI and docs in Russian and English — done |
 | M4 | Bells and whistles | multitone (8 tones), inv-sinc, sequencer, 10 MHz reference (PL + software) — done; reference to be checked on hardware |
+| M4b | Second channel | ch2_core (DDS / TRACK / COPY / ARB), DAC2 on J6.11/J6.12, J7–J9, web, SCPI `SOUR2`/`OUTP2`, CLI — done in code (v3.14); to be checked when the module arrives |
 | M5 | Analog v2 | attenuator, offset, **calibration in volts (Vpp / dBm)**, DAC clock phase tuning — postponed: functionality first, accuracy later |
 
 ---
@@ -443,6 +465,7 @@ sw/
    logic). What is in the output stage, where is PD wired?
 3. ~~Bitstream loading~~ — from Linux, `fpgautil -b` (fpga_manager), kernel 6.6 xilinx.
 4. ~~DDR~~ — 1 GB, configured by the image's FSBL.
-5. Standalone UI: the ILI9341 display is chosen, encoder/buttons — open.
-6. A second channel (a second DAC or interleaving) — open: free PL lines are
-   tight (see `docs/en/pinout.md`).
+5. Standalone UI: ST7789 display on SCL/SDA (the ILI9341 on J7/J8 was removed
+   for DAC2), encoder/buttons — open.
+6. ~~Second channel~~ — the second DAC904 on J6.11/J6.12, J7–J9, shared clock
+   (v3.14). No fast PL lines are left free on the connectors.

@@ -43,6 +43,9 @@ module dds_core (
     output logic               bst_run_o,    // пачка идёт (с аккумулятора)
     output logic               cyc_o,        // импульс: переход фазы несущей через 0
     output logic               ph_msb_o,     // старший бит фазы (меандр на частоте несущей)
+    output logic [31:0]        ph_o,         // CH2: фаза несущей (за 14 тактов до y_am_o)
+    output logic signed [15:0] y_am_o,       // CH2: форма после AM, до inv-sinc
+    output logic               gate_o,       // CH2: пачка бурста идёт (для отсчёта y_am_o)
     output logic signed [13:0] sample_o,
     output logic               clip_o        // импульс: было насыщение
 );
@@ -135,6 +138,7 @@ module dds_core (
     end
     assign bst_run_o = run && bst_en_i;
     assign ph_msb_o  = ph[31];
+    assign ph_o      = ph;
 
     // run по конвейеру — до выбора формы (acc -> ph -> форма -> sel)
     localparam int GD = LAT + 1;   // sel(k+LAT+2) <- acc(k), run(k) = gd[LAT]
@@ -268,6 +272,12 @@ module dds_core (
         else if (pa < -34'sd1073709056) y_am <= -16'sd32767;
         else                          y_am <= 16'(pa >>> 15);
     end
+
+    // пачка для CH2: gd[LAT] (sel) -> y_am — ещё 3 такта; Arb не стробируется
+    logic [2:0] gq = '0;
+    always_ff @(posedge clk) gq <= {gq[1:0], gd[LAT] || wave_i == WAVE_ARB};
+    assign y_am_o = y_am;
+    assign gate_o = gq[2];
 
     // --- inv-sinc: КИХ 17 отводов (после сброса — δ, y = x) --------------------
     logic signed [15:0] y_is;

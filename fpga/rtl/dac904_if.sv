@@ -7,7 +7,11 @@
 //
 // DAC904 принимает прямой двоичный код, поэтому вход в доп. коде
 // преобразуется инверсией MSB.
-module dac904_if (
+//
+// CLK_OUT = 0 — только данные (второй ЦАП тактуется тем же выводом такта).
+module dac904_if #(
+    parameter bit CLK_OUT = 1
+) (
     input  logic               clk,        // такт данных
     input  logic               clk_dac,    // такт для ODDR (может быть сдвинут)
     input  logic signed [13:0] sample_i,   // доп. код
@@ -22,6 +26,7 @@ module dac904_if (
 
     assign dac_dat_o = dat_q;
 
+    if (CLK_OUT) begin : g_clk
     ODDR #(
         .DDR_CLK_EDGE("OPPOSITE_EDGE"),
         .INIT        (1'b0),
@@ -35,5 +40,8 @@ module dac904_if (
         .R (1'b0),
         .S (1'b0)
     );
+    end else begin : g_noclk
+        assign dac_clk_o = 1'b0;
+    end
 
 endmodule

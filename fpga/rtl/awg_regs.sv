@@ -5,7 +5,7 @@
 // атомарно записью в APPLY: частота, фаза, форма и амплитуда меняются
 // в одном такте.
 module awg_regs #(
-    parameter logic [31:0] VERSION = 32'h0003_000D,
+    parameter logic [31:0] VERSION = 32'h0003_000E,
     parameter logic [31:0] FS_HZ   = 32'd122_880_000
 ) (
     input  logic        clk,
@@ -103,6 +103,7 @@ module awg_regs #(
     output logic               arb_iq_o,      // 1 — пары (I, Q) с переносом на несущую
     output logic               arb_rs_o,      // 1 — пересчёт частоты (STEP), 0 — fs
     output logic               arb_seq_o,     // 1 — по таблице сегментов
+    output logic               arb_dual_o,    // 1 — пары: I -> CH1, Q -> CH2 (без переноса)
     output logic               seq_we_o,      // импульс: запись слова таблицы
     output logic [9:0]         seq_waddr_o,
     output logic [31:0]        seq_wdata_o,
@@ -129,6 +130,17 @@ module awg_regs #(
     input  logic [15:0]        ref_seq_i,
     input  logic [31:0]        ref_nclk_i,
     input  logic [31:0]        ref_phsum_i,
+
+    // второй канал (ch2_core): CH2_CTRL — сразу, остальное — по APPLY
+    output logic               ch2_en_o,
+    output logic [1:0]         ch2_mode_o,
+    output logic [2:0]         ch2_wave_o,
+    output logic [47:0]        ch2_ftw_o,
+    output logic [31:0]        ch2_poff_o,
+    output logic [31:0]        ch2_duty_o,
+    output logic signed [15:0] ch2_ampl_o,
+    output logic signed [15:0] ch2_offs_o,
+    input  logic               ch2_clip_i,
 
     // фаза такта ЦАП (MMCM)
     output logic [8:0]         dacph_o,
@@ -234,7 +246,12 @@ module awg_regs #(
     logic [1:0]         sh_trg_src;
     logic [3:0]         sh_sync_src;
 
-    logic        clip_sticky;
+    logic        clip_sticky, clip2_sticky;
+    logic [1:0]         sh_ch2_mode;
+    logic [2:0]         sh_ch2_wave;
+    logic [47:0]        sh_ch2_ftw;
+    logic [31:0]        sh_ch2_poff, sh_ch2_duty;
+    logic signed [15:0] sh_ch2_ampl, sh_ch2_offs;
     logic        arb_under_sticky;
     logic [9:0]  seq_addr;
     logic [5:0]  ref_tag;                     // REF_CTRL[7:2]: режим для ПО
@@ -258,6 +275,7 @@ module awg_regs #(
         seq_we_o      <= 1'b0;
         if (arb_underrun_i) arb_under_sticky <= 1'b1;
         if (clip_i) clip_sticky <= 1'b1;
+        if (ch2_clip_i) clip2_sticky <= 1'b1;
 
         if (!rstn) begin
             s_awready <= 1'b0;  s_wready <= 1'b0;  s_bvalid <= 1'b0;
@@ -316,7 +334,17 @@ module awg_regs #(
             arb_len_o    <= 28'd64;
             arb_under_sticky <= 1'b0;
             clip_sticky <= 1'b0;
+            clip2_sticky <= 1'b0;
             dacph_o     <= '0;
+            arb_dual_o  <= 1'b0;
+            ch2_en_o    <= 1'b0;
+            sh_ch2_mode <= '0;            ch2_mode_o <= '0;
+            sh_ch2_wave <= '0;            ch2_wave_o <= '0;
+            sh_ch2_ftw  <= '0;            ch2_ftw_o  <= '0;
+            sh_ch2_poff <= '0;            ch2_poff_o <= '0;
+            sh_ch2_duty <= 32'h8000_0000; ch2_duty_o <= 32'h8000_0000;
+            sh_ch2_ampl <= 16'sh7FFF;     ch2_ampl_o <= 16'sh7FFF;
+            sh_ch2_offs <= '0;            ch2_offs_o <= '0;
         end else begin
             // ---- запись: адрес и данные принимаются вместе ----
             // Такт N: решение + запись регистра, AWREADY/WREADY := 1.
@@ -338,12 +366,27 @@ module awg_regs #(
                         2'd2: if (wk != 0) sh_mt_poff[wk]       <= s_wdata;
                         2'd3: sh_mt_amp[wk] <= s_wdata[15:0];
                     endcase
-                end else if (s_awaddr[15:7] == 9'b0_0000_0011) begin   // 0x180..: опора
+                end else if (s_awaddr[15:5] == 11'h00C) begin   // 0x180..0x19F: опора
                     unique case (s_awaddr[6:0])
                         7'h00: begin ref_oe_o <= s_wdata[0];  ref_tag <= s_wdata[7:2]; end
                         7'h04: ref_dac_o  <= s_wdata[23:0];
                         7'h08: ref_gate_o <= (s_wdata[15:0] != 0) ? s_wdata[15:0] : 16'd1;
                         7'h18: ref_bw     <= s_wdata;
+                        default: ;
+                    endcase
+                end else if (s_awaddr[15:5] == 11'h00D) begin   // 0x1A0..0x1BF: CH2
+                    unique case (s_awaddr[4:0])
+                        5'h00: ch2_en_o <= s_wdata[0];          // сразу, без APPLY
+                        5'h04: begin
+                            sh_ch2_wave <= s_wdata[2:0];
+                            sh_ch2_mode <= s_wdata[5:4];
+                        end
+                        5'h08: sh_ch2_ftw[31:0]  <= s_wdata;
+                        5'h0C: sh_ch2_ftw[47:32] <= s_wdata[15:0];
+                        5'h10: sh_ch2_poff <= s_wdata;
+                        5'h14: sh_ch2_duty <= s_wdata;
+                        5'h18: sh_ch2_ampl <= s_wdata[15:0];
+                        5'h1C: sh_ch2_offs <= s_wdata[15:0];
                         default: ;
                     endcase
                 end else if (s_awaddr[15:8] == 8'd0)
@@ -375,6 +418,10 @@ module awg_regs #(
                         trg_sweep_o <= sh_trg_sweep;
                         trg_period_o <= sh_trg_period;  trg_delay_o <= sh_trg_delay;
                         sync_src_o <= sh_sync_src;  sync_inv_o <= sh_sync_inv;
+                        ch2_mode_o <= sh_ch2_mode;  ch2_wave_o <= sh_ch2_wave;
+                        ch2_ftw_o  <= sh_ch2_ftw;   ch2_poff_o <= sh_ch2_poff;
+                        ch2_duty_o <= sh_ch2_duty;  ch2_ampl_o <= sh_ch2_ampl;
+                        ch2_offs_o <= sh_ch2_offs;
                     end
                     A_FTW_LO: sh_ftw[31:0]  <= s_wdata;
                     A_FTW_HI: sh_ftw[47:32] <= s_wdata[15:0];
@@ -446,6 +493,7 @@ module awg_regs #(
                         arb_iq_o      <= s_wdata[2];
                         arb_rs_o      <= s_wdata[3];
                         arb_seq_o     <= s_wdata[4];
+                        arb_dual_o    <= s_wdata[5];
                         arb_restart_o <= 1'b1;
                     end
                     A_ARB_BASE: arb_base_o <= {s_wdata[31:7], 7'd0};
@@ -475,7 +523,10 @@ module awg_regs #(
                         sh_sync_src <= s_wdata[3:0];
                         sh_sync_inv <= s_wdata[8];
                     end
-                    A_STATUS: if (s_wdata[0]) clip_sticky <= 1'b0;  // W1C
+                    A_STATUS: begin                       // W1C
+                        if (s_wdata[0]) clip_sticky  <= 1'b0;
+                        if (s_wdata[1]) clip2_sticky <= 1'b0;
+                    end
                     A_DACPH:  dacph_o <= s_wdata[8:0];
                     default: ;
                 endcase
@@ -497,7 +548,7 @@ module awg_regs #(
                         2'd2: s_rdata <= sh_mt_poff[rk];
                         2'd3: s_rdata <= {{16{sh_mt_amp[rk][15]}}, sh_mt_amp[rk]};
                     endcase
-                else if (s_araddr[15:7] == 9'b0_0000_0011)
+                else if (s_araddr[15:5] == 11'h00C)
                     unique case (s_araddr[6:0])
                         7'h00:   s_rdata <= {24'd0, ref_tag, 1'b0, ref_oe_o};
                         7'h04:   s_rdata <= {8'd0, ref_dac_o};
@@ -506,6 +557,18 @@ module awg_regs #(
                         7'h10:   s_rdata <= ref_nclk_i;
                         7'h14:   s_rdata <= ref_phsum_i;
                         7'h18:   s_rdata <= ref_bw;
+                        default: s_rdata <= 32'hDEAD_BEEF;
+                    endcase
+                else if (s_araddr[15:5] == 11'h00D)
+                    unique case (s_araddr[4:0])
+                        5'h00: s_rdata <= {29'd0, clip2_sticky, 1'b0, ch2_en_o};
+                        5'h04: s_rdata <= {26'd0, sh_ch2_mode, 1'b0, sh_ch2_wave};
+                        5'h08: s_rdata <= sh_ch2_ftw[31:0];
+                        5'h0C: s_rdata <= {16'd0, sh_ch2_ftw[47:32]};
+                        5'h10: s_rdata <= sh_ch2_poff;
+                        5'h14: s_rdata <= sh_ch2_duty;
+                        5'h18: s_rdata <= {{16{sh_ch2_ampl[15]}}, sh_ch2_ampl};
+                        5'h1C: s_rdata <= {{16{sh_ch2_offs[15]}}, sh_ch2_offs};
                         default: s_rdata <= 32'hDEAD_BEEF;
                     endcase
                 else if (s_araddr[15:8] != 8'd0)
@@ -555,7 +618,7 @@ module awg_regs #(
                     A_TRG_STAT:   s_rdata <= {trg_count_i, 14'd0, bst_run_i, trg_ext_i};
                     A_ATT:        s_rdata <= {att_busy_i, 25'd0, att_code_o};
                     A_LCD:        s_rdata <= {29'd0, lcd_ctl_o};
-                    A_ARB_CTRL:   s_rdata <= {27'd0, arb_seq_o, arb_rs_o, arb_iq_o, arb_mode_o, arb_en_o};
+                    A_ARB_CTRL:   s_rdata <= {26'd0, arb_dual_o, arb_seq_o, arb_rs_o, arb_iq_o, arb_mode_o, arb_en_o};
                     A_ARB_BASE:   s_rdata <= arb_base_o;
                     A_ARB_LEN:    s_rdata <= {4'd0, arb_len_o};
                     A_ARB_STAT:   s_rdata <= {16'd0, arb_entry_i, 3'd0, arb_done_i, arb_armed_i,
@@ -567,7 +630,7 @@ module awg_regs #(
                     A_SEQ_ADDR:   s_rdata <= {22'd0, seq_addr};
                     A_INVS_CDATA: s_rdata <= (invs_addr <= 4'd8)
                                   ? {{14{sh_invs[invs_addr][17]}}, sh_invs[invs_addr]} : 32'd0;
-                    A_STATUS:  s_rdata <= {31'd0, clip_sticky};
+                    A_STATUS:  s_rdata <= {30'd0, clip2_sticky, clip_sticky};
                     A_CLKCNT:  s_rdata <= clk_cnt;
                     A_FS:      s_rdata <= FS_HZ;
                     A_DACPH:   s_rdata <= {dacph_locked_i, 6'd0, dacph_o, 7'd0, dacph_pos_i};

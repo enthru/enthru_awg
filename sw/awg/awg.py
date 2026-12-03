@@ -118,7 +118,7 @@ MT_N = 8
 R_INVS_CADDR, R_INVS_CDATA = 0xF0, 0xF4
 INVS_DEFAULTS = {"invsinc": False, "invsinc_fmax": 49.152e6}
 # Опора 10 МГц (битстрим v3.13+): ΣΔ-ЦАП на Vc генератора (J5.12 -> RC ->
-# Vc CVHD-950) и измеритель опоры (J6.11). REF_CTRL: [0] вывод Vc включён (0 —
+# Vc CVHD-950) и измеритель опоры (J4.15). REF_CTRL: [0] вывод Vc включён (0 —
 # Z, ничего не подаём), [7:2] режим для ПО; REF_DAC — Vc = DAC/2^24 · 3.3 В;
 # REF_GATE — окно измерения в тиках 40 кГц; REF_STAT: [0] опора есть, [31:16]
 # номер окна; REF_NCLK — тактов за окно (номинал 3072·GATE), REF_PHSUM — сумма
@@ -135,6 +135,18 @@ REF_TICK = 40e3            # 10 МГц / 250 = 122.88 МГц / 3072
 REF_DIV = 3072
 REF_VDD = 3.3
 REF_BW_MIN, REF_BW_MAX = 0.01, 0.5
+
+# Второй канал (битстрим v3.14+): DAC2, ch2_core. CH2_CTRL — сразу, остальное
+# — теневые регистры, применяются общим APPLY вместе с CH1.
+R_CH2_CTRL, R_CH2_CFG, R_CH2_FTW, R_CH2_POFF = 0x1A0, 0x1A4, 0x1A8, 0x1B0   # FTW: LO, HI (+4)
+R_CH2_DUTY, R_CH2_AMPL, R_CH2_OFFS = 0x1B4, 0x1B8, 0x1BC
+ARB_CTL_DUAL = 32               # ARB_CTRL: пары -> I на CH1, Q на CH2 (без переноса)
+# dds — свой DDS; track — фаза CH1 (свип/FM/PM/бурст) + ch2_phase; copy — форма
+# CH1 со своим уровнем (ch2_ampl < 0 — инверсия); arb — Q (правый канал) пар Arb
+CH2_MODES = ["dds", "track", "copy", "arb"]
+CH2_WAVES = ["sine", "square", "triangle", "saw", "noise", "dc"]   # меандр/пила без BLEP
+CH2_DEFAULTS = {"ch2_on": False, "ch2_mode": "dds", "ch2_wave": "sine", "ch2_freq": 1e6,
+                "ch2_ampl": 1.0, "ch2_offset": 0.0, "ch2_phase": 0.0, "ch2_duty": 0.5}
 MT_NORMS = ["sum", "peak"]
 MT_PHASES = ["zero", "schroeder", "random"]
 MT_LEVEL_MIN = -80.0
@@ -183,7 +195,7 @@ class _SimRegs:
     """Модель регистров для отладки без платы (поведение как у awg_regs)."""
 
     def __init__(self):
-        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_000D, R_SEQ_ADDR: 0,
+        self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_000E, R_SEQ_ADDR: 0,
                   R_ARB_STEP: 0x8000_0000, R_ARB_CADDR: 0, R_ARB_CTRL: 0, R_ARB_BASE: ARB_BUF_BASE, R_ARB_LEN: 64, R_ARB_STAT: 0, R_ARB_POS: 0, R_ATT: 0, R_BST_NCYC: 1, R_TRG_PERIOD: 122880,
                   R_BST_CTRL: 0, R_TRG_CTRL: 0, R_TRG_DELAY: 0, R_SYNC_CTRL: 0, R_TRG_STAT: 0,
                   R_TT_FTW: 0, R_TT_FTW + 4: 0, R_TT_POFF: 0, R_TT_AMP: 0x4000_4000, R_MOD_FTW_HI: 0, R_CTRL: 0,
@@ -199,6 +211,8 @@ class _SimRegs:
         self.r.update({R_REF_CTRL: 0, R_REF_DAC: 0x80_0000, R_REF_GATE: 4000, R_REF_STAT: 0,
                        R_REF_NCLK: 0, R_REF_PHSUM: 0, R_REF_BW: 100})
         self.r[R_INVS_CADDR] = 0
+        self.r.update({R_CH2_CTRL: 0, R_CH2_CFG: 0, R_CH2_FTW: 0, R_CH2_FTW + 4: 0,
+                       R_CH2_POFF: 0, R_CH2_DUTY: 0x8000_0000, R_CH2_AMPL: 0x7FFF, R_CH2_OFFS: 0})
         self.t0 = time.monotonic()
 
     _TT_ALIAS = {R_TT_FTW: R_MT + 0x10, R_TT_FTW + 4: R_MT + 0x14, R_TT_POFF: R_MT + 0x18}
@@ -224,7 +238,9 @@ class _SimRegs:
         if off == R_CLKCNT:
             return int((time.monotonic() - self.t0) * 122_880_000) & 0xFFFF_FFFF
         v = self.r.get(off, 0xDEAD_BEEF)
-        if off in (R_AMPL, R_OFFS, R_MOD_AMC) and v & 0x8000:
+        if off == R_CH2_CTRL:
+            v = v & 1 | (self.r[R_STATUS] & 2) << 1
+        if off in (R_AMPL, R_OFFS, R_MOD_AMC, R_CH2_AMPL, R_CH2_OFFS) and v & 0x8000:
             v |= 0xFFFF_0000
         return v
 
@@ -247,8 +263,11 @@ class _SimRegs:
         elif off == R_CTRL:
             self.r[R_CTRL] = val & 1
         elif off == R_STATUS:
-            if val & 1:
-                self.r[R_STATUS] = 0
+            self.r[R_STATUS] &= ~val & 3
+        elif off == R_CH2_CTRL:
+            self.r[off] = val & 1
+        elif off == R_CH2_CFG:
+            self.r[off] = val & 0x37
         elif off in (R_APPLY, R_SWP_TRIG, R_TRG_CMD):
             pass
         elif off in (R_SWP_START + 4, R_SWP_STOP + 4):
@@ -259,7 +278,8 @@ class _SimRegs:
             self.r[off] = val & 0x3F
         elif off == R_MOD:
             self.r[off] = val & 0x707
-        elif off in (R_FTW_HI, R_AMPL, R_OFFS, R_MOD_AMC, R_MOD_FTW_HI):
+        elif off in (R_FTW_HI, R_AMPL, R_OFFS, R_MOD_AMC, R_MOD_FTW_HI,
+                     R_CH2_FTW + 4, R_CH2_AMPL, R_CH2_OFFS):
             self.r[off] = val & 0xFFFF
         elif off == R_WAVE:
             self.r[off] = val & 0x1F7
@@ -279,7 +299,7 @@ class _SimRegs:
             self.seq_tab[self.r[R_SEQ_ADDR]] = val & 0xFFFF_FFFF
             self.r[R_SEQ_ADDR] = (self.r[R_SEQ_ADDR] + 1) & 0x3FF
         elif off == R_ARB_CTRL:
-            self.r[off] = val & 31
+            self.r[off] = val & 63
             self.r[R_ARB_STAT] = (self.r[R_ARB_STAT] & 4) | (1 if val & 1 else 0)
         elif off == R_ARB_STAT:
             if val & 4:
@@ -626,6 +646,8 @@ class Awg:
             if st["ref_mode"] == "lock":           # перезапуск — с последнего Vc
                 d["ref"]["ref_vc"] = st["ref_vc_now"]
             d["ref"]["ref_kv"] = self.ref_kv
+        if st.get("ch2_avail"):
+            d["ch2"] = {k: st[k] for k in CH2_DEFAULTS}
         if "arb_on" in st:
             src = st.get("arb_src")
             d["arb"] = {"on": st["arb_on"], "mode": st["arb_mode"],
@@ -638,6 +660,7 @@ class Awg:
         en, att, ph = d.pop("enabled", False), d.pop("atten", None), d.pop("dac_phase", None)
         arb = d.pop("arb", None)
         ref = d.pop("ref", None)
+        ch2 = d.pop("ch2", None)
         if ref and self._ref_avail():
             ref = dict(ref)
             self.ref_kv = ref.pop("ref_kv", None)
@@ -667,6 +690,11 @@ class Awg:
         if params.get("wave") in ("twotone", "multitone"):   # сначала выйти из модуляции/свипа
             params["mod"], params["sweep"] = "off", "off"
         self.set(**params)
+        if ch2 and self._ch2_avail():
+            try:
+                self.set(**{k: v for k, v in ch2.items() if k in CH2_DEFAULTS})
+            except (AwgError, TypeError, ValueError) as e:
+                print("CH2: не удалось восстановить: %s" % e, flush=True)
         if att is not None:
             self.set_atten(att)
         if ph is not None:
@@ -772,7 +800,8 @@ class Awg:
                 self.regs.write(R_ARB_LEN, total * wps)
                 if self.version >= 0x0003_0009:
                     self.regs.write(R_ARB_STEP, step & 0xFFFF_FFFF if rs else 0x8000_0000)
-                    self.regs.write(R_ARB_CTRL, (ARB_CTL_IQ if iq else 0) | (ARB_CTL_RS if rs else 0))
+                    self.regs.write(R_ARB_CTRL, (ARB_CTL_IQ if iq else 0) | (ARB_CTL_RS if rs else 0)
+                                    | self._arb_dual())
                 self.arb_src_len = n
         return total
 
@@ -864,7 +893,8 @@ class Awg:
                 self.regs.write(R_ARB_BASE, ARB_BUF_BASE)
                 self.regs.write(R_ARB_LEN, lens[0] * wps)
                 self.regs.write(R_ARB_STEP, step & 0xFFFF_FFFF if rs else 0x8000_0000)
-                self.regs.write(R_ARB_CTRL, (ARB_CTL_IQ if iq else 0) | (ARB_CTL_RS if rs else 0))
+                self.regs.write(R_ARB_CTRL, (ARB_CTL_IQ if iq else 0) | (ARB_CTL_RS if rs else 0)
+                                    | self._arb_dual())
                 self.arb_src_len = lens[0]
         self.arb_seq_set([{"seg": i} for i in range(len(info))], _save=False)
         if all(srcs):
@@ -1045,13 +1075,13 @@ class Awg:
                 self.regs.write(R_ARB_BASE, ARB_BUF_BASE)
                 self.regs.write(R_ARB_LEN, self.seq["segs"][0]["len"] * wps)
         with self.lock:
-            fmt = self.regs.read(R_ARB_CTRL) & (ARB_CTL_IQ | ARB_CTL_RS)
+            fmt = self.regs.read(R_ARB_CTRL) & (ARB_CTL_IQ | ARB_CTL_RS | ARB_CTL_DUAL)
             self.regs.write(R_ARB_CTRL, fmt | 1 | (2 if mode == "single" else 0)
                             | (ARB_CTL_SEQ if mode == "seq" else 0))
 
     def arb_stop(self):
         with self.lock:
-            fmt = self.regs.read(R_ARB_CTRL) & (ARB_CTL_IQ | ARB_CTL_RS)
+            fmt = self.regs.read(R_ARB_CTRL) & (ARB_CTL_IQ | ARB_CTL_RS | ARB_CTL_DUAL)
             self.regs.write(R_ARB_CTRL, fmt)
 
     def arb_state(self):
@@ -1066,7 +1096,7 @@ class Awg:
                    "arb_step": st >> 8 & 0xFF, "arb_seq": self.seq}
         return dict(st_, **{"arb_on": bool(c & 1),
                 "arb_mode": "seq" if c & ARB_CTL_SEQ else ARB_MODES[c >> 1 & 1],
-                "arb_iq": iq, "arb_rate": rate, "arb_src": self.arb_source(),
+                "arb_iq": iq, "arb_dual": bool(c & ARB_CTL_DUAL), "arb_rate": rate, "arb_src": self.arb_source(),
                 "arb_len": ns, "arb_src_len": self.arb_src_len,
                 "arb_duration": ns / rate, "arb_ready": bool(st & 1),
                 "arb_playing": bool(st & 2), "arb_underrun": bool(st & 4),
@@ -1442,6 +1472,7 @@ class Awg:
                           mt_levels=levels, mt_gain=20 * math.log10(sum(amps)))
             if self.version >= 0x0003_0008:
                 st.update(self.arb_state())
+            st.update(self.ch2_state())
             if self._ref_avail():
                 self._load_ref()
                 st.update(self.ref_state())
@@ -1456,6 +1487,73 @@ class Awg:
                   dac_phase_step_ps=1e12 / (self.fs * DACPH_STEPS))
         st.update(fs=self.fs, version="%d.%d" % (self.version >> 16, self.version & 0xFFFF),
                   sim=self.sim, freq_max=self.fmax)
+        return st
+
+    # ---- второй канал ------------------------------------------------------
+    def _ch2_avail(self):
+        return self.version >= 0x0003_000E
+
+    def _ch2_read(self):
+        """Параметры CH2 из регистров (теневые = применённые после APPLY)."""
+        rd = self.regs.read
+        cfg = rd(R_CH2_CFG)
+        ftw = rd(R_CH2_FTW) | (rd(R_CH2_FTW + 4) & 0xFFFF) << 32
+        w, m = cfg & 7, cfg >> 4 & 3
+        return {"ch2_on": bool(rd(R_CH2_CTRL) & 1), "ch2_mode": CH2_MODES[m],
+                "ch2_wave": CH2_WAVES[w] if w < len(CH2_WAVES) else "sine",
+                "ch2_freq": ftw * self.fs / 2**48,
+                "ch2_ampl": _s16(rd(R_CH2_AMPL)) / 32767,
+                "ch2_offset": _s16(rd(R_CH2_OFFS)) / 32767,
+                "ch2_phase": rd(R_CH2_POFF) * 360.0 / 2**32,
+                "ch2_duty": rd(R_CH2_DUTY) / 2**32}
+
+    def _ch2_write(self, c2):
+        """CH2 -> теневые регистры (APPLY — общий, в set()). Возвращает
+        ch2_on, если его меняют (CH2_CTRL пишется после APPLY), иначе None.
+        Вызывать под self.lock."""
+        wr, rd = self.regs.write, self.regs.read
+        c2 = dict(c2)
+        lv = c2.pop("ch2_level", None)
+        p = dict(self._ch2_read(), **c2)
+        if p["ch2_mode"] not in CH2_MODES:
+            raise AwgError("%s: неизвестное значение %r" % ("ch2_mode", p["ch2_mode"]))
+        if p["ch2_wave"] not in CH2_WAVES:
+            raise AwgError("%s: неизвестное значение %r" % ("ch2_wave", p["ch2_wave"]))
+        ampl = _clamp(float(p["ch2_ampl"]), -1.0, 1.0)
+        if lv is not None:        # уровень dBFS (аттенюатора у CH2 нет), знак сохраняется
+            loss = self._invs_loss()
+            a = 10 ** ((_clamp(float(lv), LEVEL_MIN_DB, loss) - loss) / 20)
+            ampl = -a if ampl < 0 else a
+        ftw = int(round(_clamp(float(p["ch2_freq"]), 0.0, self.fmax) * 2**48 / self.fs))
+        wr(R_CH2_CFG, CH2_WAVES.index(p["ch2_wave"]) | CH2_MODES.index(p["ch2_mode"]) << 4)
+        wr(R_CH2_FTW, ftw & 0xFFFF_FFFF)
+        wr(R_CH2_FTW + 4, ftw >> 32)
+        wr(R_CH2_POFF, int(round((float(p["ch2_phase"]) % 360.0) / 360.0 * 2**32)) & 0xFFFF_FFFF)
+        wr(R_CH2_DUTY, min(int(round(_clamp(float(p["ch2_duty"]), 0.0, 1.0) * 2**32)), 2**32 - 1))
+        wr(R_CH2_AMPL, int(round(ampl * 32767)) & 0xFFFF)
+        wr(R_CH2_OFFS, int(round(_clamp(float(p["ch2_offset"]), -1.0, 1.0) * 32767)) & 0xFFFF)
+        # arb: пары Arb выводятся раздельно (I -> CH1, Q -> CH2); запись ARB_CTRL
+        # перезапускает воспроизведение — только при смене
+        c = rd(R_ARB_CTRL)
+        dual = ARB_CTL_DUAL if p["ch2_mode"] == "arb" else 0
+        if c & ARB_CTL_DUAL != dual:
+            wr(R_ARB_CTRL, c & ~ARB_CTL_DUAL | dual)
+        return bool(p["ch2_on"]) if "ch2_on" in c2 else None
+
+    def _arb_dual(self):
+        """Бит ARB_CTRL dual: CH2 в режиме arb."""
+        if self._ch2_avail() and self.regs.read(R_CH2_CFG) >> 4 & 3 == CH2_MODES.index("arb"):
+            return ARB_CTL_DUAL
+        return 0
+
+    def ch2_state(self):
+        """Состояние CH2 (под self.lock)."""
+        if not self._ch2_avail():
+            return {"ch2_avail": False}
+        st = self._ch2_read()
+        a = abs(st["ch2_ampl"])
+        st.update(ch2_avail=True, ch2_clip=bool(self.regs.read(R_STATUS) & 2),
+                  ch2_level=(20 * math.log10(a) if a > 0 else LEVEL_MIN_DB) + self._invs_loss())
         return st
 
     # ---- запись -----------------------------------------------------------
@@ -1504,7 +1602,7 @@ class Awg:
         level_auto — только флаг интерфейса (какие органы показывать)."""
         bad = (set(mod) - set(MOD_DEFAULTS) - set(SWEEP_DEFAULTS) - set(TT_DEFAULTS)
                - set(MT_DEFAULTS) - set(INVS_DEFAULTS) - set(TRIG_DEFAULTS) - set(REF_DEFAULTS)
-               - {"mt_comb"})
+               - set(CH2_DEFAULTS) - {"mt_comb", "ch2_level"})
         if bad:
             raise AwgError("неизвестные параметры: %s" % ", ".join(sorted(bad)))
         wr, rd = self.regs.write, self.regs.read
@@ -1513,6 +1611,9 @@ class Awg:
             kw = dict(mod)
             comb = kw.pop("mt_comb", None)
             rf = {k: kw.pop(k) for k in list(kw) if k in REF_DEFAULTS}
+            c2 = {k: kw.pop(k) for k in list(kw) if k in CH2_DEFAULTS or k == "ch2_level"}
+            if c2 and not self._ch2_avail():
+                raise AwgError("второй канал: нужен битстрим v3.14+")
             if rf:
                 if not self._ref_avail():
                     raise AwgError("опора 10 МГц: нужен битстрим v3.13+")
@@ -1666,7 +1767,10 @@ class Awg:
                     wr(R_ATT, int(att_new * 2))
                     att_new = None
             mt_reset = mt and (mt_new or not cur_mt or phase is not None)
+            ch2_on = self._ch2_write(c2) if c2 else None
             wr(R_APPLY, 1)
+            if ch2_on is not None:
+                wr(R_CH2_CTRL, 1 if ch2_on else 0)
             if mt_reset:      # фазы тонов заданы от общего нуля
                 wr(R_CTRL, (rd(R_CTRL) & 1) | 2)
             if mt:
@@ -1800,7 +1904,7 @@ class Awg:
 
     def clear_clip(self):
         with self.lock:
-            self.regs.write(R_STATUS, 1)
+            self.regs.write(R_STATUS, 3)    # CH1 и CH2
 
     def measure_clock(self, seconds=1.0):
         """Частота такта PL по системным часам Linux (точность — как у них,

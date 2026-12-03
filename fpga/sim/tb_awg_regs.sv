@@ -50,6 +50,12 @@ module tb_awg_regs;
     always @(posedge clk) if (arb_restart) n_restart++;
     logic               arb_iq, arb_rs, coef_we, arb_seq, seq_we;
     logic               ref_oe;
+    logic               arb_dual, ch2_en, ch2_clip = 0;
+    logic [1:0]         ch2_mode;
+    logic [2:0]         ch2_wave;
+    logic [47:0]        ch2_ftw;
+    logic [31:0]        ch2_poff, ch2_duty;
+    logic signed [15:0] ch2_ampl, ch2_offs;
     logic [23:0]        ref_dac;
     logic [15:0]        ref_gate;
     logic [9:0]         seq_waddr;
@@ -98,13 +104,16 @@ module tb_awg_regs;
         .arb_en_o(arb_en), .arb_mode_o(arb_mode), .arb_base_o(arb_base),
         .arb_len_o(arb_len), .arb_restart_o(arb_restart),
         .arb_iq_o(arb_iq), .arb_rs_o(arb_rs), .arb_step_o(arb_step),
-        .arb_seq_o(arb_seq), .seq_we_o(seq_we), .seq_waddr_o(seq_waddr), .seq_wdata_o(seq_wdata),
+        .arb_seq_o(arb_seq), .arb_dual_o(arb_dual), .seq_we_o(seq_we), .seq_waddr_o(seq_waddr), .seq_wdata_o(seq_wdata),
         .arb_armed_i(1'b1), .arb_done_i(1'b0), .arb_entry_i(8'hA5),
         .coef_we_o(coef_we), .coef_addr_o(coef_addr), .coef_data_o(coef_data),
         .arb_ready_i(1'b1), .arb_play_i(1'b0), .arb_underrun_i(arb_under),
         .arb_pos_i(28'h123_4567),
         .ref_oe_o(ref_oe), .ref_dac_o(ref_dac), .ref_gate_o(ref_gate),
         .ref_ok_i(1'b1), .ref_seq_i(16'h1234), .ref_nclk_i(32'd12_288_000), .ref_phsum_i(-32'sd5),
+        .ch2_en_o(ch2_en), .ch2_mode_o(ch2_mode), .ch2_wave_o(ch2_wave),
+        .ch2_ftw_o(ch2_ftw), .ch2_poff_o(ch2_poff), .ch2_duty_o(ch2_duty),
+        .ch2_ampl_o(ch2_ampl), .ch2_offs_o(ch2_offs), .ch2_clip_i(ch2_clip),
         .dacph_o(), .dacph_pos_i(9'd0), .dacph_locked_i(1'b1)
     );
 
@@ -237,7 +246,7 @@ module tb_awg_regs;
         check("mod_dev", mod_dev, 32'hF000_0001);
         axi_write(16'h40, 32'h0);
         axi_write(16'h0C, 32'd1);
-        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_000D);
+        axi_read (16'h04, r);  check("VERSION", r, 32'h0003_000E);
 
         // PE4302: после сброса передан 0; запись 0x2D (22.5 дБ), две подряд — передаётся последняя
         wait (!att_busy);
@@ -305,6 +314,43 @@ module tb_awg_regs;
         axi_write(16'h198, 32'd2500);
         axi_read (16'h198, r);  check("REF_BW", r, 32'd2500);
         axi_read (16'h19C, r);  check("0x19C unmapped", r, 32'hDEAD_BEEF);
+        // второй канал: 0x1A0..0x1BC
+        axi_read (16'h1A0, r);  check("CH2_CTRL reset", r, 32'h0);
+        axi_read (16'h1A4, r);  check("CH2_CFG reset", r, 32'h0);
+        axi_read (16'h1B4, r);  check("CH2_DUTY reset", r, 32'h8000_0000);
+        axi_read (16'h1B8, r);  check("CH2_AMPL reset", r, 32'h7FFF);
+        axi_write(16'h1A0, 32'hFFFF_FFFF);
+        axi_read (16'h1A0, r);  check("CH2_CTRL en", r, 32'h1);
+        check("CH2 en out (immediate)", {31'd0, ch2_en}, 32'h1);
+        axi_write(16'h1A4, 32'hFFFF_FF35);
+        axi_read (16'h1A4, r);  check("CH2_CFG", r, 32'h35);
+        axi_write(16'h1A8, 32'h89AB_CDEF);
+        axi_write(16'h1AC, 32'hFFFF_4567);
+        axi_read (16'h1AC, r);  check("CH2_FTW_HI", r, 32'h4567);
+        axi_write(16'h1B0, 32'h4000_0000);
+        axi_write(16'h1B4, 32'h2000_0000);
+        axi_write(16'h1B8, 32'h0000_C000);
+        axi_read (16'h1B8, r);  check("CH2_AMPL signed", r, 32'hFFFF_C000);
+        axi_write(16'h1BC, 32'h0000_FF00);
+        check("CH2 mode before APPLY", {30'd0, ch2_mode}, 32'h0);
+        axi_write(16'h0C, 32'd1);
+        check("CH2 mode/wave", {26'd0, ch2_mode, 1'b0, ch2_wave}, 32'h35);
+        check("CH2 ftw lo", ch2_ftw[31:0], 32'h89AB_CDEF);
+        check("CH2 ftw hi", {16'd0, ch2_ftw[47:32]}, 32'h4567);
+        check("CH2 poff", ch2_poff, 32'h4000_0000);
+        check("CH2 duty", ch2_duty, 32'h2000_0000);
+        check("CH2 ampl", {{16{ch2_ampl[15]}}, ch2_ampl}, 32'hFFFF_C000);
+        check("CH2 offs", {{16{ch2_offs[15]}}, ch2_offs}, 32'hFFFF_FF00);
+        @(posedge clk) ch2_clip <= 1;  @(posedge clk) ch2_clip <= 0;
+        axi_read (16'h2C, r);  check("STATUS clip2", r, 32'h2);
+        axi_read (16'h1A0, r);  check("CH2_CTRL clip2", r, 32'h5);
+        axi_write(16'h2C, 32'h2);
+        axi_read (16'h2C, r);  check("STATUS clip2 cleared", r, 32'h0);
+        axi_read (16'h1C0, r);  check("0x1C0 unmapped", r, 32'hDEAD_BEEF);
+        axi_write(16'hD0, 32'h25);
+        axi_read (16'hD0, r);  check("ARB_CTRL dual", r, 32'h25);
+        check("ARB dual out", {31'd0, arb_dual}, 32'h1);
+        axi_write(16'hD0, 32'h1D);
         check("ARB iq/rs out", {30'd0, arb_rs, arb_iq}, 32'h3);
         axi_read (16'hE4, r);  check("ARB_STEP reset", r, 32'h8000_0000);
         axi_write(16'hE4, 32'h1234_5678);

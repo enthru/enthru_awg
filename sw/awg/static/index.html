@@ -102,6 +102,7 @@ canvas { width: 100%; height: 180px; display: block; border-radius: 8px; backgro
 .frow input[type=number] { text-align: right; }
 .frow .span2 { grid-column: 2 / -1; }
 .frow.hidden, .mgrid.hidden, .status.hidden, .btn.hidden { display: none; }
+.outbtn.hidden, .tabs button.hidden, .waves.hidden, .freq.hidden { display: none; }
 section.card.off { display: none !important; }
 .ttinfo { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
 .ttinfo td { padding: 4px 0; border-top: 1px solid var(--line); }
@@ -165,7 +166,8 @@ body[data-tab="mod"]     section[data-tab="mod"],
 body[data-tab="sweep"]   section[data-tab="sweep"],
 body[data-tab="settings"] section[data-tab="settings"],
 body[data-tab="burst"]   section[data-tab="burst"],
-body[data-tab="arb"]     section[data-tab="arb"] { display: block; }
+body[data-tab="arb"]     section[data-tab="arb"],
+body[data-tab="ch2"]     section[data-tab="ch2"] { display: block; }
 </style>
 </head>
 <body>
@@ -178,6 +180,7 @@ body[data-tab="arb"]     section[data-tab="arb"] { display: block; }
     <button class="pill" id="lang" title="Язык / Language" style="cursor:pointer;background:none">EN</button>
     <div class="out">
       <button class="outbtn" id="out">OUTPUT OFF</button>
+      <button class="outbtn hidden" id="out2">CH2 OFF</button>
     </div>
   </header>
 
@@ -187,6 +190,7 @@ body[data-tab="arb"]     section[data-tab="arb"] { display: block; }
     <button data-tab="sweep">Свип<i></i></button>
     <button data-tab="burst">Бурст<i></i></button>
     <button data-tab="arb">Arb/IQ<i></i></button>
+    <button data-tab="ch2" id="tab_ch2">Канал 2<i></i></button>
     <button data-tab="settings">Настройки</button>
   </nav>
   <div class="err" id="err"></div>
@@ -604,6 +608,50 @@ body[data-tab="arb"]     section[data-tab="arb"] { display: block; }
       </div>
     </section>
 
+    <section data-tab="ch2" class="card full" id="ch2_card">
+      <h2>Канал 2 (DAC2)</h2>
+      <div class="seg" id="ch2_modes"></div>
+      <div class="note" id="ch2_mnote"></div>
+      <div class="waves" id="ch2_waves" style="margin-top:10px"></div>
+      <div class="freq" id="ch2_freq_row" style="margin-top:10px">
+        <input id="ch2_freq" type="number" min="0" step="any" inputmode="decimal" aria-label="Частота">
+        <select id="ch2_freq_u" aria-label="Единицы">
+          <option value="1">Hz</option><option value="1e3">kHz</option><option value="1e6" selected>MHz</option>
+        </select>
+      </div>
+      <div class="row" id="ch2_phase_row">
+        <label for="ch2_phase">Фаза, °</label>
+        <input id="ch2_phase_r" type="range" min="0" max="360" step="1">
+        <input id="ch2_phase" type="number" min="0" max="360" step="0.1">
+      </div>
+      <div class="row">
+        <label for="ch2_level">Уровень, dBFS</label>
+        <input id="ch2_level_r" type="range" min="-100" max="0" step="0.1">
+        <input id="ch2_level" type="number" min="-100" max="0" step="0.1">
+      </div>
+      <div class="row">
+        <label for="ch2_ampl">Амплитуда, %</label>
+        <input id="ch2_ampl_r" type="range" min="-100" max="100" step="0.1">
+        <input id="ch2_ampl" type="number" min="-100" max="100" step="0.1">
+      </div>
+      <div class="row">
+        <label for="ch2_offset">Смещение, %</label>
+        <input id="ch2_offset_r" type="range" min="-100" max="100" step="0.1">
+        <input id="ch2_offset" type="number" min="-100" max="100" step="0.1">
+      </div>
+      <div class="row" id="ch2_duty_row">
+        <label for="ch2_duty">Скважн., %</label>
+        <input id="ch2_duty_r" type="range" min="0" max="100" step="0.1">
+        <input id="ch2_duty" type="number" min="0" max="100" step="0.1">
+      </div>
+      <div class="kv" id="ch2_info"></div>
+      <div class="status"><span class="pill" id="ch2_stat">—</span>
+        <button class="btn clip" id="ch2_clip" title="Сбросить">CLIP</button></div>
+      <div class="note">Второй ЦАП: данные на J6.11/J6.12, J7, J8, J9, такт общий с первым (J4.5).
+        Аттенюатора у канала 2 нет, уровень — только ЦАП. Меандр и пила — без BLEP; inv-sinc — как у канала 1.
+        Фаза собственного DDS сбрасывается вместе с каналом 1 (кнопка «Сброс фазы»).</div>
+    </section>
+
     <section data-tab="settings" class="card full" id="ref_card">
       <h2>Опора 10 МГц</h2>
       <div class="seg" id="ref_modes"></div>
@@ -619,7 +667,7 @@ body[data-tab="arb"]     section[data-tab="arb"] { display: block; }
       <div class="kv" id="ref_info"></div>
       <div class="status"><span class="pill" id="ref_stat">—</span></div>
       <div class="note">Выкл — вывод J5.12 отключён (Z), Vc генератора не трогаем. Вручную — постоянное
-        напряжение на Vc. По опоре — подстройка такта 122.88 МГц к внешним 10 МГц (меандр 3.3 В на J6.11):
+        напряжение на Vc. По опоре — подстройка такта 122.88 МГц к внешним 10 МГц (меандр 3.3 В на J4.15):
         замер крутизны Vc, захват по частоте, затем по фазе. Нужен RC-фильтр J5.12 → Vc (2 × 1 кОм / 10 мкФ).
         Ошибка частоты видна и без подстройки, если опора подключена.</div>
     </section>
@@ -784,8 +832,8 @@ const EN = {
   "неактивно: низкая частота или свип/ЧМ": "inactive: low frequency or sweep/FM",
   "Опора 10 МГц": "10 MHz reference", "Vc, В": "Vc, V", "Полоса петли, Гц": "Loop bandwidth, Hz",
   "Вручную": "Manual", "По опоре": "Lock to ref",
-  "Выкл — вывод J5.12 отключён (Z), Vc генератора не трогаем. Вручную — постоянное напряжение на Vc. По опоре — подстройка такта 122.88 МГц к внешним 10 МГц (меандр 3.3 В на J6.11): замер крутизны Vc, захват по частоте, затем по фазе. Нужен RC-фильтр J5.12 → Vc (2 × 1 кОм / 10 мкФ). Ошибка частоты видна и без подстройки, если опора подключена.":
-    "Off — pin J5.12 is high-Z, the oscillator Vc is left alone. Manual — a fixed voltage on Vc. Lock to ref — the 122.88 MHz clock is disciplined to an external 10 MHz (3.3 V square on J6.11): Vc slope calibration, frequency acquisition, then phase lock. Needs the RC filter J5.12 → Vc (2 × 1 kΩ / 10 µF). The frequency error is shown even without locking when the reference is connected.",
+  "Выкл — вывод J5.12 отключён (Z), Vc генератора не трогаем. Вручную — постоянное напряжение на Vc. По опоре — подстройка такта 122.88 МГц к внешним 10 МГц (меандр 3.3 В на J4.15): замер крутизны Vc, захват по частоте, затем по фазе. Нужен RC-фильтр J5.12 → Vc (2 × 1 кОм / 10 мкФ). Ошибка частоты видна и без подстройки, если опора подключена.":
+    "Off — pin J5.12 is high-Z, the oscillator Vc is left alone. Manual — a fixed voltage on Vc. Lock to ref — the 122.88 MHz clock is disciplined to an external 10 MHz (3.3 V square on J4.15): Vc slope calibration, frequency acquisition, then phase lock. Needs the RC filter J5.12 → Vc (2 × 1 kΩ / 10 µF). The frequency error is shown even without locking when the reference is connected.",
   "Опора": "Reference", "есть": "present", "нет": "absent", "Ошибка частоты": "Frequency error",
   "Vc сейчас": "Vc now", "Крутизна Vc": "Vc slope", "Фаза": "Phase", "не замерена": "not measured",
   "выкл (Z)": "off (Z)", "вручную": "manual", "нет опоры": "no reference", "удержание (опоры нет)": "holdover (no reference)",
@@ -800,6 +848,21 @@ const EN = {
   // единицы
   " с": " s", " мс": " ms", " мкс": " µs", " дБ": " dB", " ГБ": " GB", " МБ": " MB", " КБ": " KB", " Б": " B",
   "Язык / Language": "Language / Язык",
+  // канал 2
+  "Канал 2": "Channel 2", "Канал 2 (DAC2)": "Channel 2 (DAC2)", "Свой DDS": "Own DDS", "Фаза CH1": "CH1 phase",
+  "Копия CH1": "CH1 copy", "Arb: Q / правый": "Arb: Q / right",
+  "Свой генератор: частота, фаза, форма. При равных частотах с CH1 после сброса фазы каналы когерентны.":
+    "Own generator: frequency, phase, waveform. At equal frequencies with CH1 the channels are coherent after a phase reset.",
+  "Фаза CH1 + сдвиг: квадратура или любой угол. Следует за частотой, свипом, FM/PM и бурстом CH1; форма — своя.":
+    "CH1 phase + offset: quadrature or any angle. Follows CH1 frequency, sweep, FM/PM and burst; the waveform is its own.",
+  "Форма CH1 (после AM, до inv-sinc) со своим уровнем и смещением; амплитуда < 0 — инверсия (дифференциальный выход).":
+    "CH1 waveform (after AM, before inv-sinc) with its own level and offset; amplitude < 0 inverts it (differential output).",
+  "Пары Arb (I/Q или стерео) раздельно: CH1 — I / левый, CH2 — Q / правый, без переноса на несущую. Файл — как I/Q на вкладке «Arb/IQ».":
+    "Arb pairs (I/Q or stereo) split: CH1 — I / left, CH2 — Q / right, no upconversion. Load the file as I/Q on the Arb/IQ tab.",
+  "Второй ЦАП: данные на J6.11/J6.12, J7, J8, J9, такт общий с первым (J4.5). Аттенюатора у канала 2 нет, уровень — только ЦАП. Меандр и пила — без BLEP; inv-sinc — как у канала 1. Фаза собственного DDS сбрасывается вместе с каналом 1 (кнопка «Сброс фазы»).":
+    "Second DAC: data on J6.11/J6.12, J7, J8, J9, clock shared with the first one (J4.5). Channel 2 has no attenuator, the level is the DAC only. Square and saw have no BLEP; inv-sinc is the same as channel 1. The own DDS phase resets together with channel 1 (Reset phase button).",
+  "Частота CH1": "CH1 frequency", "Сдвиг от CH1": "Offset from CH1",
+  "Arb: форма CH1 не Arb или файл не I/Q — на CH2 ноль": "Arb: CH1 waveform is not Arb or the file is not I/Q — CH2 outputs zero",
 };
 function t(s, ...a) {
   const r = LANG === "en" && EN[s] !== undefined ? EN[s] : s;
@@ -851,6 +914,13 @@ const MOD_NOTES = {
   psk: "Фаза «0» — фаза несущей; 180° — BPSK. Скорость — символов в секунду.",
   pwm: "Частота ШИМ — частота несущей. Скважность ходит между «от» и «до» с частотой изменения: треугольник — плавно туда и обратно, пила — в одну сторону и сброс, меандр — скачками.",
 };
+const CH2_MODES = [["dds", "Свой DDS"], ["track", "Фаза CH1"], ["copy", "Копия CH1"], ["arb", "Arb: Q / правый"]];
+const CH2_NOTES = {
+  dds: "Свой генератор: частота, фаза, форма. При равных частотах с CH1 после сброса фазы каналы когерентны.",
+  track: "Фаза CH1 + сдвиг: квадратура или любой угол. Следует за частотой, свипом, FM/PM и бурстом CH1; форма — своя.",
+  copy: "Форма CH1 (после AM, до inv-sinc) со своим уровнем и смещением; амплитуда < 0 — инверсия (дифференциальный выход).",
+  arb: "Пары Arb (I/Q или стерео) раздельно: CH1 — I / левый, CH2 — Q / правый, без переноса на несущую. Файл — как I/Q на вкладке «Arb/IQ».",
+};
 const SWEEPS = [["off", "Выкл"], ["lin", "Линейный"], ["log", "Логарифм."]];
 const SWP_KEYS = ["swp_start", "swp_stop", "swp_marker", "swp_time", "swp_return",
                   "swp_hold_stop", "swp_hold_start"];
@@ -898,6 +968,19 @@ function buildWaves() {
     b.dataset.mod = id; b.textContent = t(name);
     b.onclick = () => push(id === "pwm" && st.mod !== "pwm" ? { mod: id, mod_shape: "triangle" } : { mod: id });
     $("mods").appendChild(b);
+  }
+  for (const [id, name] of CH2_MODES) {
+    const b = document.createElement("button");
+    b.dataset.v = id; b.textContent = t(name);
+    b.onclick = () => push({ ch2_mode: id });
+    $("ch2_modes").appendChild(b);
+  }
+  for (const [id, name, path] of WAVES.slice(0, 6)) {
+    const b = document.createElement("button");
+    b.dataset.wave = id;
+    b.innerHTML = `<svg viewBox="0 0 36 18"><path d="${path}"/></svg>${t(name)}`;
+    b.onclick = () => push({ ch2_wave: id });
+    $("ch2_waves").appendChild(b);
   }
   for (const [id, name] of [["off", "Выкл"], ["manual", "Вручную"], ["lock", "По опоре"]]) {
     const b = document.createElement("button");
@@ -998,8 +1081,10 @@ function render(s) {
     b.classList.toggle("active", (b.dataset.tab === "mod" && s.mod !== "off") ||
                                  (b.dataset.tab === "sweep" && s.sweep !== "off") ||
                                  (b.dataset.tab === "burst" && s.burst !== "off") ||
-                                 (b.dataset.tab === "arb" && s.wave === "arb"));
+                                 (b.dataset.tab === "arb" && s.wave === "arb") ||
+                                 (b.dataset.tab === "ch2" && !!s.ch2_on));
   $("clip").classList.toggle("on", s.clip);
+  renderCh2(s);
   renderRef(s);
   if (s.dac_phase_steps !== undefined) {
     setIfIdle($("dacph"), s.dac_phase); setIfIdle($("dacph_r"), s.dac_phase);
@@ -1010,6 +1095,38 @@ function render(s) {
     $("locked").classList.toggle("bad", !s.dac_locked);
   }
   draw();
+}
+
+function renderCh2(s) {
+  const av = !!s.ch2_avail;
+  $("tab_ch2").classList.toggle("hidden", !av);
+  $("out2").classList.toggle("hidden", !av);
+  if (!av) return;
+  $("out2").textContent = s.ch2_on ? "CH2 ON" : "CH2 OFF";
+  $("out2").classList.toggle("on", s.ch2_on);
+  const m = s.ch2_mode, own = m === "dds" || m === "track";
+  for (const b of $("ch2_modes").children) b.classList.toggle("sel", b.dataset.v === m);
+  for (const b of $("ch2_waves").children) b.classList.toggle("sel", b.dataset.wave === s.ch2_wave);
+  $("ch2_mnote").textContent = t(CH2_NOTES[m] || "");
+  $("ch2_waves").classList.toggle("hidden", !own);
+  $("ch2_freq_row").classList.toggle("hidden", m !== "dds");
+  $("ch2_phase_row").classList.toggle("hidden", !own);
+  $("ch2_duty_row").classList.toggle("hidden", !own || s.ch2_wave !== "square");
+  setIfIdle($("ch2_freq"), +(s.ch2_freq / +$("ch2_freq_u").value).toPrecision(10));
+  for (const [k, v, d] of [["ch2_phase", s.ch2_phase, 1], ["ch2_level", s.ch2_level, 2],
+                           ["ch2_ampl", s.ch2_ampl * 100, 2], ["ch2_offset", s.ch2_offset * 100, 2],
+                           ["ch2_duty", s.ch2_duty * 100, 2]]) {
+    const r = +v.toFixed(d);
+    setIfIdle($(k), r); setIfIdle($(k + "_r"), r);
+  }
+  const items = [];
+  if (m === "track") items.push([t("Частота CH1"), fmtFreq(s.freq)], [t("Сдвиг от CH1"), s.ch2_phase.toFixed(1) + "°"]);
+  kv("ch2_info", items);
+  const arbOff = m === "arb" && !(s.wave === "arb" && s.arb_iq);
+  $("ch2_stat").textContent = arbOff ? t("Arb: форма CH1 не Arb или файл не I/Q — на CH2 ноль") :
+    `${s.ch2_on ? "ON" : "OFF"} · ${s.ch2_level.toFixed(2)} dBFS`;
+  $("ch2_stat").classList.toggle("bad", arbOff);
+  $("ch2_clip").classList.toggle("on", !!s.ch2_clip);
 }
 
 function renderRef(s) {
@@ -1306,6 +1423,15 @@ function drawTT(g, W, y) {
 
 // ---------- события ----------
 $("out").onclick = () => push({ enabled: !st.enabled });
+$("out2").onclick = () => push({ ch2_on: !st.ch2_on });
+$("ch2_freq").onchange = () => {
+  const v = parseFloat($("ch2_freq").value) * +$("ch2_freq_u").value;
+  if (!isNaN(v)) push({ ch2_freq: v });
+};
+$("ch2_freq_u").onchange = () => $("ch2_freq").onchange();  // число остаётся, меняется частота
+bindPair("ch2_phase", 1); bindPair("ch2_level", 1); bindPair("ch2_ampl", 100);
+bindPair("ch2_offset", 100); bindPair("ch2_duty", 100);
+$("ch2_clip").onclick = async () => { try { render(await api("/api/clear_clip", {})); } catch (e) { setErr(e.message); } };
 $("freq").onchange = () => {
   const v = parseFloat($("freq").value) * +$("funit").value;
   if (!isNaN(v)) push({ freq: v });
@@ -1745,7 +1871,7 @@ $("a_upl").onclick = async () => {
 window.addEventListener("resize", () => { if (document.body.dataset.tab === "arb") drawArbPv(); });
 
 // ---------- вкладки ----------
-const TABS = ["signal", "mod", "sweep", "burst", "arb", "settings"];
+const TABS = ["signal", "mod", "sweep", "burst", "arb", "ch2", "settings"];
 function showTab(t) {
   if (t === "service") t = "settings";      // старая ссылка
   if (!TABS.includes(t)) t = "signal";

@@ -43,7 +43,7 @@ def main():
     def err():
         return q("SYST:ERR?")
 
-    check("*IDN?", q("*IDN?"), "enthru,AWG1,0,3.13")
+    check("*IDN?", q("*IDN?"), "enthru,AWG1,0,3.14")
     q("*RST")
     check("*RST -> output off", q("OUTP?"), "0")
     close("*RST -> 1 MHz", q("FREQ?"), 1e6)
@@ -214,6 +214,19 @@ def main():
     check("errors do not stop the message", tq('FREQ 1 V;FREQ?'), "7100000")
     check("  ... error queued", tq("SYST:ERR?").split(",")[0], "-131")
     check("no temp files left", [x for x in os.listdir(tmp) if x.endswith(".part")], [])
+    # второй канал
+    check("OUTP2?", q("*RST;:OUTP2?;:SOUR2:MODE?;FUNC?"), "0;IND;SIN")
+    check("SOUR2 track", q("SOUR2:MODE TRAC;PHAS 90;FREQ 2.5 MHz;:SOUR2:MODE?;PHAS?;FREQ?"),
+          "TRAC;90;2500000")
+    check("SOUR2 func/dcyc", q("SOUR2:FUNC SQU;FUNC:SQU:DCYC 25;:SOUR2:FUNC?;FUNC:SQU:DCYC?"), "SQU;25")
+    check("SOUR2 volt/offs", q("SOUR2:VOLT -0.5;VOLT:OFFS 0.1;:SOUR2:VOLT?;VOLT:OFFS?"), "-0.5;0.1")
+    check("SOUR2 pow", q("SOUR2:POW -6;:SOUR2:POW?"), "-6")
+    check("SOUR2 path: POW after FUNC:SQU", q("SOUR2:FUNC:SQU:DCYC?;POW?"), "25;-6")
+    check("OUTP2 on", q("OUTP2 ON;:OUTP2?;:OUTP2:CLIP?;:OUTP?"), "1;0;0")
+    check("SOUR2:MODE ARB dual", (q("SOUR2:MODE ARB"), aw.state()["arb_dual"])[1], True)
+    check("SOUR2:FUNC TWOT -> -224", (q("*CLS;:SOUR2:FUNC TWOT"), err()[:4])[1], "-224")
+    check("SOUR3 -> -113", (q("*CLS;:SOUR3:FREQ 1"), err()[:4])[1], "-113")
+    check("*RST CH2", q("*RST;:OUTP2?;:SOUR2:MODE?"), "0;IND")
     c.close()
     srv.shutdown()
 
