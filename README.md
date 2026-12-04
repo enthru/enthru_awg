@@ -7,6 +7,13 @@ board reworked with a **Zynq XC7Z020** and a **DAC904** (14-bit) DAC, clocked
 at **122.88 MHz** by a Crystek CVHD-950 VCXO. It is controlled from a web UI
 (English/Russian), SCPI over TCP (port 5025), the command line and Python.
 
+| | |
+|---|---|
+| ![Channel 1](docs/img/en_signal.png) | ![Arb/IQ](docs/img/en_arb.png) |
+| ![Modulation](docs/img/en_mod.png) | ![Sweep](docs/img/en_sweep.png) |
+
+Web UI: channel 1, Arb/IQ with file preview, modulation, sweep (screenshots taken in simulation mode, `web.py --sim`).
+
 ## Features
 
 | | |
