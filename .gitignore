@@ -6,3 +6,5 @@ build/
 usage_statistics_webtalk.*
 __pycache__/
 release/
+# third-party schematic, kept locally only
+docs/AntMiner_ControlBoard.pdf

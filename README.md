@@ -21,11 +21,14 @@ at **122.88 MHz** by a Crystek CVHD-950 VCXO. It is controlled from a web UI
 | Burst and trigger | N cycles / infinite / gated by input; trigger: manual, timer, external (J6.5); sync output (J6.15) |
 | Arb / IQ | 512 MB buffer in DDR read by the PL over HP0; real waveform or I/Q upconverted to the DDS carrier (y = I·cos − Q·sin); any sample rate up to 122.88 Msps via a polyphase interpolator in the PL (32 taps × 512 phases, images −95 dB); loop or one pass per trigger |
 | Files | SigMF, WAV (I/Q, auxi chunk), raw cu8/cs8/cs16/cf32/cfile, CSV, NPY; upload from the web UI with envelope and spectrum preview |
+| Sequencer | up to 256 steps over segments in the Arb buffer: repeats, wait for trigger, marker on sync, stop, jumps; seamless transitions |
+| 10 MHz reference | external 10 MHz input (J4.15): the VCXO is locked by a software PLL through a sigma-delta DAC on its Vc input |
+| Boards | XC7Z020 (all features); stock XC7Z010 boards: CIC resampling instead of the polyphase interpolator, optionally without the 122.88 MHz oscillator (clock from the PS) - see the build section |
 | Level | digital amplitude and offset + PE4302 step attenuator (0…31.5 dB); "level as one number" mode |
 | SCPI | raw TCP 5025, IEEE 488.2, function-generator style command tree, file upload as a block, error queue — [commands](docs/en/scpi.md) |
 | Service | DAC clock phase trim (MMCM, 18 ps step), PL clock measurement, persistent settings and autostart |
 | Channel 2 | second DAC904 (code ready, module not connected yet): own waveform (sine, square, triangle, saw, noise, DC), modulation, sweep and burst; channel 1 phase with an offset (quadrature), copy/inverse of channel 1, Q of Arb pairs (I/Q baseband, stereo); frequency and amplitude coupling, settings copy |
-| Outputs | each channel to either connector: DAC1 through the PE4302 or DAC2 (DC); combining both channels on one connector — [wiring page](docs/wiring.html) (Russian) |
+| Outputs | each channel to either connector: DAC1 through the PE4302 or DAC2 (DC); combining both channels on one connector — [wiring page](docs/en/wiring.html) |
 | Display | moving to ST7789 (SCL/SDA); J7/J8 went to the second DAC |
 
 Details: [specification](docs/en/SPEC.md), [register map](docs/en/regmap.md),
@@ -113,10 +116,14 @@ Without a board: `python3 sw/awg/web.py --sim` runs the UI on a register model.
 ## Status
 
 Done: DDS core and waveforms, BLEP, modulation, sweep, two-tone, multitone, inv-sinc,
-burst/trigger/sync, attenuator, Arb/IQ with resampling and file formats,
-bilingual web UI, display link, SCPI. Next: display status screen,
-calibration in volts, 10 MHz reference (PLL on the VCXO Vc input).
+burst/trigger/sync, attenuator, Arb/IQ with resampling, file formats and a sequencer,
+two channels with output routing, 10 MHz reference, 7Z010 profiles, bilingual web UI,
+SCPI. Next: display status screen (ST7789), calibration in volts.
 
 Measured on the board: a 10.1 MHz sine at 0.45 of full scale has its second
-harmonic at about −47 dBc (DAC and analog front end); the VCXO is about
-−50 ppm off (the Vc input is not connected).
+harmonic at about −47 dBc (DAC and analog front end). The internal-clock 7Z010
+build was checked on a stock board: fs 122.880351 MHz (+2.9 ppm vs NTP).
+
+## License
+
+MIT - see [LICENSE](LICENSE).

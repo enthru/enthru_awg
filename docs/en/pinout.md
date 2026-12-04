@@ -2,8 +2,9 @@
 
 **English** · [Русский](../pinout.md)
 
-Source: `docs/AntMiner_ControlBoard.pdf` (XC7010 V1.0 schematic, sheets 6
-and 13). On the 7Z020-CLG400 banks 34/35 are on the same balls. VCCO of banks
+Source: the Antminer S9 control board schematic "AntMiner_ControlBoard.pdf" (XC7010 V1.0,
+sheets 6 and 13). It is not included in the repository (a Bitmain document) - search for it
+by name. On the 7Z020-CLG400 banks 34/35 are on the same balls. VCCO of banks
 34 and 35 = 3.3 V.
 
 Hash board connectors J1..J9 (2×9), the contact assignment is the same on all:
@@ -106,7 +107,7 @@ PUP1/PUP2 are not used. Bit order (MSB first) verified: 0 ↔ 16 dB.
 
 ## Second DAC (DAC2, v3.14+)
 
-Wiring sheet with the connectors — [wiring.html](../wiring.html) (Russian). Which generator channel goes
+Wiring sheet with the connectors — [wiring.html](wiring.html). Which generator channel goes
 to which connector — the ROUTE register (v3.15): DAC1 goes through the PE4302, DAC2 is DC.
 
 The second DAC904E module. The clock is **shared** with the first: pin J4.5 (CLK)
