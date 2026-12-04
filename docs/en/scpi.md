@@ -1,6 +1,6 @@
 # SCPI: network control
 
-**English** · [Русский](../scpi.md)
+**English** · [Русский](../ru/scpi.md)
 
 The server is `sw/awg/scpi.py`. It starts together with the web UI
 (`web.py`) and shares its `Awg` object: the web UI sees changes immediately
@@ -156,7 +156,7 @@ Compensation of the DAC sin(x)/x droop (bitstream v3.11+ required). The level
 
 ## 10 MHz reference
 
-Bitstream v3.13+ required; the loop runs in the web service (details — `docs/regmap.md`).
+Bitstream v3.13+ required; the loop runs in the web service (details — `docs/en/regmap.md`).
 
 | Command | Values |
 |---|---|
@@ -260,7 +260,7 @@ q('ARB:SRAT AUTO;FORM AUTO;LOAD "wefax.wav";MODE SING;RUN;:FUNC ARB;*OPC?')
 q("FREQ %s;:OUTP ON;:TRIG;*OPC?" % q("ARB:CENT?"))
 ```
 
-Sequencer (bitstream v3.12+, details — `docs/arb.md`): a preamble on a
+Sequencer (bitstream v3.12+, details — `docs/en/arb.md`): a preamble on a
 trigger, 10 loops of data, then idle until the next trigger:
 
 ```python

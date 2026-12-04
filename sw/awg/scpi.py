@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """AWG SCPI server: raw TCP (port 5025), IEEE 488.2 + a command tree in the style
-of common function generators. Command list - docs/scpi.md.
+of common function generators. Command list - docs/en/scpi.md.
 
 Usually started from web.py (--scpi-port, the same Awg object, shared
 settings persistence and Arb directory). Standalone:

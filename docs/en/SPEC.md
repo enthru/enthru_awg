@@ -1,6 +1,6 @@
 # enthru_awg — specification
 
-**English** · [Русский](../SPEC.md)
+**English** · [Русский](../ru/SPEC.md)
 
 An arbitrary waveform generator (AWG/DDS) on an Antminer S9 control board
 reworked with a **Zynq XC7Z020-CLG400** and a **DAC904E** DAC (14 bits, up to
@@ -188,7 +188,7 @@ Everything runs at 122.88 MHz, 1 sample per clock.
   interpolator covers them.
 - **Sequencer — done (v3.12):** up to 256 steps {segment, loops (0 — until a
   trigger), wait for trigger, marker, stop, jump}, gapless transitions (pass
-  descriptors in a FIFO next to the data). Details — `docs/arb.md`.
+  descriptors in a FIFO next to the data). Details — `docs/en/arb.md`.
 
 ### 4.4 Output processing
 
@@ -410,7 +410,7 @@ Timing at 122.88 MHz on the 7 series is not a problem.
 ## 10. Repository layout
 
 ```
-docs/            spec, register map, pinout, Arb/IQ (Russian); docs/en/ — English versions
+docs/            docs/en/ — English, docs/ru/ — Russian (spec, register map, pinout, Arb/IQ, SCPI, wiring); docs/img/ — screenshots
 fpga/
   rtl/           SystemVerilog + .mem tables
   sim/           xsim testbenches + Python analysis (run_sim.sh)

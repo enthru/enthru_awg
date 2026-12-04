@@ -39,7 +39,7 @@ Web UI: channel 1, Arb/IQ with file preview, modulation, sweep (screenshots take
 | Display | moving to ST7789 (SCL/SDA); J7/J8 went to the second DAC |
 
 Details: [specification](docs/en/SPEC.md), [register map](docs/en/regmap.md),
-[pinout](docs/en/pinout.md), [Arb/IQ](docs/en/arb.md), [SCPI](docs/en/scpi.md), [boot device tree](sw/boot/README.en.md).
+[pinout](docs/en/pinout.md), [Arb/IQ](docs/en/arb.md), [SCPI](docs/en/scpi.md), [boot device tree](sw/boot/README.md).
 
 ## Architecture
 

@@ -1,6 +1,6 @@
 # Arb / IQ: playing waveforms and recordings
 
-**English** · [Русский](../arb.md)
+**English** · [Русский](../ru/arb.md)
 
 The buffer is 512 MB in DDR (`awg_buf`, see `sw/boot`); the PL reads it over
 HP0 and feeds the DAC. Registers and the signal chain — `docs/en/regmap.md`.

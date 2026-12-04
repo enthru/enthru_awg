@@ -1,6 +1,6 @@
 # Pinout: S9 control board → DAC904 board
 
-**English** · [Русский](../pinout.md)
+**English** · [Русский](../ru/pinout.md)
 
 Source: the Antminer S9 control board schematic "AntMiner_ControlBoard.pdf" (XC7010 V1.0,
 sheets 6 and 13). It is not included in the repository (a Bitmain document) - search for it

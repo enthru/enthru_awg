@@ -1,6 +1,6 @@
 # enthru_awg - pinout of the S9 control board (XC7Z020-CLG400) + DAC904E
 # Source: the S9 control board schematic (AntMiner_ControlBoard.pdf), sheet 6 (PL bank 34/35) and sheet 13
-# (hash board connectors J1..J9). Detailed table - docs/pinout.md.
+# (hash board connectors J1..J9). Detailed table - docs/en/pinout.md.
 # Banks 34 and 35: VCCO = 3.3 V.
 
 # ---------------------------------------------------------------------------

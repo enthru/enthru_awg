@@ -1,12 +1,12 @@
 // AWG registers, AXI4-Lite slave (32-bit, full 32-bit writes only).
-// Register map - docs/regmap.md.
+// Register map - docs/en/regmap.md.
 //
 // Generator parameters are written to shadow registers and copied to the working
 // ones atomically by a write to APPLY: frequency, phase, waveform and amplitude change
 // in the same clock.
 module awg_regs #(
     parameter logic [31:0] VERSION  = 32'h0003_0011,
-    parameter logic [31:0] FEATURES = 32'h0000_00FD,   // see awg_top, docs/regmap.md
+    parameter logic [31:0] FEATURES = 32'h0000_00FD,   // see awg_top, docs/en/regmap.md
     parameter logic [31:0] FS_HZ   = 32'd122_880_000
 ) (
     input  logic        clk,

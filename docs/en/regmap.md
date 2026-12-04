@@ -1,6 +1,6 @@
 # AWG register map (v3.17)
 
-**English** · [Русский](../regmap.md)
+**English** · [Русский](../ru/regmap.md)
 
 AXI4-Lite via PS M_AXI_GP0, base **0x4000_0000**, 64 KB window.
 32-bit accesses only (the registers ignore WSTRB: a 16-bit write is executed

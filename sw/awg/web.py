@@ -34,7 +34,7 @@ Arb (waveform files - in --arb-dir, default /var/lib/enthru_awg/arb):
   GET  /api/arb/preview      preview of the loaded waveform
 
 SCPI (raw TCP, port 5025 by default, --scpi-port 0 - off) - scpi.py,
-the same Awg object; commands - docs/scpi.md.
+the same Awg object; commands - docs/en/scpi.md.
 
 Settings are saved to --state (default /var/lib/enthru_awg/state.json,
 not saved with --sim) at most once per 3 s and restored at startup -

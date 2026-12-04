@@ -1,4 +1,4 @@
-"""AWG driver: PL registers through mmap of /dev/mem (map - docs/regmap.md).
+"""AWG driver: PL registers through mmap of /dev/mem (map - docs/en/regmap.md).
 
 Python 3.8, stdlib only. For debugging without hardware: Awg(sim=True).
 """

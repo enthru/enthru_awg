@@ -1,6 +1,6 @@
 # Пинаут: S9 control board → плата DAC904
 
-[English](en/pinout.md) · **Русский**
+[English](../en/pinout.md) · **Русский**
 
 Источник: схема платы управления Antminer S9 «AntMiner_ControlBoard.pdf» (XC7010 V1.0,
 листы 6 и 13). В репозиторий она не входит (документ Bitmain) — ищется в сети по названию.
