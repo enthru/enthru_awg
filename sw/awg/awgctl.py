@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-"""AWG control from the command line.
+"""AWG command-line control. Help text: DOC_RU / DOC_EN below (printed by usage)."""
+import os
+import sys
 
-  sudo ./awgctl.py                         state
+DOC_RU = """Управление AWG из командной строки.
+
+  sudo ./awgctl.py                         состояние
   sudo ./awgctl.py set freq=10e6 wave=sine ampl=0.5
   sudo ./awgctl.py set mod=fm mod_shape=sine mod_freq=1e3 fm_dev=5e3
   sudo ./awgctl.py set freq=1e3 mod=pwm pwm_min=0 pwm_max=1 mod_shape=triangle mod_freq=0.5
@@ -10,45 +14,43 @@
   sudo ./awgctl.py set sweep=lin swp_single=1 ...; sudo ./awgctl.py trig
   sudo ./awgctl.py set wave=twotone tt_center=7.1e6 tt_spacing=1e3 ampl=0.9
   sudo ./awgctl.py set wave=multitone mt_comb=1e6,100e3,8,schroeder mt_norm=peak
-      comb: start,step,count[,zero|schroeder|random[,level dB]]
-  sudo ./awgctl.py set mt3=2.5e6,-6,90 mt8=off   tone N: freq[,level dB[,phase deg]] / off
+      гребёнка: начало,шаг,число[,zero|schroeder|random[,уровень дБ]]
+  sudo ./awgctl.py set mt3=2.5e6,-6,90 mt8=off   тон N: частота[,уровень дБ[,фаза °]] / off
   sudo ./awgctl.py set burst=ncyc bst_cycles=5 trig_src=timer trig_period=1e-3 sync_src=burst
-  sudo ./awgctl.py att 10.5                PE4302 attenuator, dB
-  sudo ./awgctl.py set level=-23.7         final level: attenuator + DAC
-  sudo ./awgctl.py set invsinc=1 invsinc_fmax=49e6   inv-sinc: flat response up to 49 MHz
+  sudo ./awgctl.py att 10.5                аттенюатор PE4302, дБ
+  sudo ./awgctl.py set level=-23.7         итоговый уровень: аттенюатор + ЦАП
+  sudo ./awgctl.py set invsinc=1 invsinc_fmax=49e6   inv-sinc: ровная АЧХ до 49 МГц
   sudo ./awgctl.py set ref_mode=off|manual|lock ref_vc=0.5 ref_bw=0.1
-      10 MHz reference (v3.13+): off - Vc output in Z, manual - Vc = ref_vc*3.3 V,
-      lock - tracking the reference (the loop runs in the web service)
+      опора 10 МГц (v3.13+): off — вывод Vc в Z, manual — Vc = ref_vc·3.3 В,
+      lock — подстройка по опоре (петля работает в веб-сервисе)
   sudo ./awgctl.py set ch2_on=1 ch2_mode=track ch2_phase=90 ch2_wave=sine ch2_level=-6
-      channel 2 (v3.14+): ch2_mode - dds (own DDS, ch2_freq) / track (CH1 phase
-      + ch2_phase) / copy (CH1 waveform, ch2_ampl<0 - inverted) / arb (Q of Arb pairs, CH1 - I);
+      второй канал (v3.14+): ch2_mode — dds (свой DDS, ch2_freq) / track (фаза CH1
+      + ch2_phase) / copy (форма CH1, ch2_ampl<0 — инверсия) / arb (Q пар Arb, CH1 — I);
       ch2_wave sine|square|triangle|saw|noise|dc, ch2_ampl, ch2_offset, ch2_duty;
-      own modulation/sweep/burst - the same keys with ch2_: ch2_mod=fm ch2_fm_dev=1e3,
+      свои модуляция/свип/бурст — те же ключи с ch2_: ch2_mod=fm ch2_fm_dev=1e3,
       ch2_sweep=lin ch2_swp_start=..., ch2_burst=ncyc ch2_bst_cycles=5; ch2_copy=1 — CH1 -> CH2
   sudo ./awgctl.py set route_ch1=dac1|dac2 combine=0|1
-      CH1 connector (dac1 - through the PE4302, dac2 - without it, DC); combine - the CH1 connector carries CH1+CH2
+      разъём CH1 (dac1 — через PE4302, dac2 — без него, DC); combine — на разъёме CH1 сумма CH1+CH2
   sudo ./awgctl.py set ch2_fcouple=off|ratio|offset ch2_fratio=2 ch2_foffset=1e3 ch2_acouple=1
-      couplings: CH2 frequency = f1*ratio / f1 + offset, CH2 amplitude and offset = CH1
+      связки: частота CH2 = f1·ratio / f1 + offset, амплитуда и смещение CH2 = CH1
   sudo ./awgctl.py on | off | reset | trig | burst | stop | clock
-      (trig - start the SWP_TRIG sweep, burst - shared trigger, stop - stop the packet)
+      (trig — запуск свипа SWP_TRIG, burst — общий триггер, stop — стоп пачки)
 
-Arb (SigMF, WAV, raw .cu8/.cs8/.cs16/.cf32/.cfile, CSV, NPY - see arbfile.py):
-  sudo ./awgctl.py arb                     state
+Arb (SigMF, WAV, raw .cu8/.cs8/.cs16/.cf32/.cfile, CSV, NPY — см. arbfile.py):
+  sudo ./awgctl.py arb                     состояние
   sudo ./awgctl.py arb info FILE [fmt=ci16_le] [rate=2e6]
   sudo ./awgctl.py arb load FILE [fmt=..] [rate=..] [gain=1] [norm=1] [start=0]
-                   [count=..] [periodic=1] [play=1] [mode=loop|single] [freq=Hz|center]
-      play - start and select the Arb waveform; freq - I/Q carrier (center - from the file)
+                   [count=..] [periodic=1] [play=1] [mode=loop|single] [freq=Гц|center]
+      play — запустить и выбрать форму Arb; freq — несущая I/Q (center — из файла)
   sudo ./awgctl.py arb start [loop|single|seq] | arb stop
-  sudo ./awgctl.py arb seq FILE,repeats[,flags[,next]] ... [rate=..] [norm=1] [gain=1] [play=1]
-      sequencer (v3.12+): steps in order, 0 repeats - until a trigger; flags - letters
-      w (wait for a trigger), m (marker, sync_src=arb_mark), s (stop after the step);
-      next - step number from 1 (default: the following one, after the last - 1).
-      Example: arb seq pulse.npy,1,w idle.npy,0,m pulse.npy,5,s play=1
+  sudo ./awgctl.py arb seq FILE,повторов[,флаги[,следующий]] ... [rate=..] [norm=1] [gain=1] [play=1]
+      секвенсор (v3.12+): шаги по порядку, повторов 0 — до триггера; флаги — буквы
+      w (ждать триггер), m (маркер, sync_src=arb_mark), s (стоп после шага);
+      следующий — номер шага с 1 (по умолчанию — следующий, после последнего — 1).
+      Пример: arb seq pulse.npy,1,w idle.npy,0,m pulse.npy,5,s play=1
 
-Language: AWG_LANG=ru|en (default - from LANG).
+Язык: AWG_LANG=ru|en (по умолчанию — из LANG).
 """
-import os
-import sys
 
 DOC_EN = """Command-line control of the AWG.
 
@@ -107,7 +109,7 @@ LANG = lang_from_env()
 
 
 def usage():
-    sys.exit(__doc__ if LANG == "ru" else DOC_EN)
+    sys.exit(DOC_RU if LANG == "ru" else DOC_EN)
 
 
 def die(msg):
