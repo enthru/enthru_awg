@@ -1,29 +1,29 @@
-// M2/M3: AWG с управлением из Linux (DDS, формы, модуляции, свип, двухтон).
+// M2/M3: AWG controlled from Linux (DDS, waveforms, modulation, sweep, two-tone).
 //
-//   CVHD-950 -> K17 -> BUFG -> clk (122.88 МГц): DDS, регистры, AXI GP0
-//   PS M_AXI_GP0 -> AXI4-Lite -> awg_regs -> sweep_gen -> dds_core -> dac904_if -> ЦАП
-//                                                         \-> ch2_core -> маршрут -> DAC1 / DAC2
+//   CVHD-950 -> K17 -> BUFG -> clk (122.88 MHz): DDS, registers, AXI GP0
+//   PS M_AXI_GP0 -> AXI4-Lite -> awg_regs -> sweep_gen -> dds_core -> dac904_if -> DAC
+//                                                         \-> ch2_core -> routing -> DAC1 / DAC2
 //
-// Внимание: интерфейс AXI тактуется от внешнего VCXO. Без такта 122.88 МГц
-// обращение CPU к 0x4000_0000 повесит систему.
+// Warning: the AXI interface is clocked from the external VCXO. Without the 122.88 MHz clock
+// a CPU access to 0x4000_0000 hangs the system.
 //
-// Светодиоды (активный 0):
-//   led[0] — мигает ~0.9 Гц: такт есть
-//   led[1] — выход включён (CTRL.enable или CH2_CTRL.enable)
-//   led[2] — было насыщение (STATUS.clip, любой канал)
-//   led[3] — MMCM такта ЦАП захвачен (LOCKED)
+// LEDs (active low):
+//   led[0] - blinks ~0.9 Hz: clock present
+//   led[1] - output on (CTRL.enable or CH2_CTRL.enable)
+//   led[2] - saturation occurred (STATUS.clip, any channel)
+//   led[3] - DAC clock MMCM locked (LOCKED)
 //
-// Профиль сборки (build_awg.tcl): z020 — всё; z010 (XC7Z010: 80 DSP) — вместо
-// полифазного arb_resamp (126 DSP) CIC-интерполятор ×2^k (arb_cic, 0 DSP).
-// Регистр FEATURES (0xC8) говорит программе, что есть в битстриме:
-//   [0] RESAMP — полифазный пересчёт Arb (любой STEP, коэффициенты)
+// Build profile (build_awg.tcl): z020 - everything; z010 (XC7Z010: 80 DSP) - instead of
+// the polyphase arb_resamp (126 DSP) a CIC interpolator x2^k (arb_cic, 0 DSP).
+// The FEATURES register (0xC8) tells the software what the bitstream contains:
+//   [0] RESAMP - polyphase Arb resampling (any STEP, coefficients)
 //   [1] CIC    — CIC ×2^k (STEP = 2^(32-k), k = 1…16)
-//   [2] CH2  [3] мультитон  [4] BLEP  [5] инв-синк  [6] секвенсор  [7] опора 10 МГц
-//   [8] INTCLK — такт от PS (без VCXO)
-//   [31:28] профиль: 0 — z020, 1 — z010
-// INT_CLK (стоковая плата без генератора 122.88 МГц): такт из PS FCLK0 =
-// DDR PLL / 10 = 106.667 МГц (ставит start.sh) -> MMCM ×36/5/6.25 -> 122.88 МГц
-// (точно относительно кварца PS 33.333 МГц). Опоры 10 МГц нет (нечего подстраивать).
+//   [2] CH2  [3] multitone  [4] BLEP  [5] inv-sinc  [6] sequencer  [7] 10 MHz reference
+//   [8] INTCLK - clock from the PS (no VCXO)
+//   [31:28] profile: 0 - z020, 1 - z010
+// INT_CLK (stock board without the 122.88 MHz oscillator): clock from PS FCLK0 =
+// DDR PLL / 10 = 106.667 MHz (set by start.sh) -> MMCM x36/5/6.25 -> 122.88 MHz
+// (exact relative to the 33.333 MHz PS crystal). No 10 MHz reference (nothing to tune).
 module awg_top #(
     parameter bit HAS_RESAMP = 1'b1,
     parameter bit INT_CLK    = 1'b0,
@@ -52,20 +52,20 @@ module awg_top #(
     inout  wire         FIXED_IO_ps_srstb,
 
     input  logic        clk_122m88_i,
-    input  logic        trig_in_i,     // J6.5: внешний триггер, 3.3 В
-    output logic        sync_o,        // J6.15: sync / маркер
+    input  logic        trig_in_i,     // J6.5: external trigger, 3.3 V
+    output logic        sync_o,        // J6.15: sync / marker
     output logic        att_clk_o,     // PE4302: J5.5 CLK
     output logic        att_le_o,      //         J5.15 LE
     output logic        att_data_o,    //         J5.11 DATA
-    output wire         vc_o,          // J5.12: ΣΔ -> RC -> Vc генератора (Z, когда выкл.)
-    input  logic        ref_in_i,      // J4.15: опора 10 МГц, 3.3 В
+    output wire         vc_o,          // J5.12: sigma-delta -> RC -> oscillator Vc (Z when off)
+    input  logic        ref_in_i,      // J4.15: 10 MHz reference, 3.3 V
     output logic [13:0] dac_dat_o,
-    output logic        dac_clk_o,     // J4.5: такт обоих ЦАП
+    output logic        dac_clk_o,     // J4.5: clock of both DACs
     output logic [13:0] dac2_dat_o,    // DAC2: J6.11/J6.12, J7, J8, J9
     output logic [3:0]  led_n_o
 );
 
-    // --- такт и сброс --------------------------------------------------------
+    // --- clock and reset -------------------------------------------------------
     logic clk, fclk0, clk_ok;
     if (INT_CLK) begin : g_iclk
         logic c0, fb;
@@ -88,7 +88,7 @@ module awg_top #(
         assign clk_ok = 1'b1;
     end
 
-    // Сброс после старта такта (и захвата MMCM): ~0.5 мс.
+    // Reset after the clock starts (and the MMCM locks): ~0.5 ms.
     logic [15:0] por_cnt = '0;
     logic        rstn    = 1'b0;
     logic [1:0]  ok_s    = '0;
@@ -133,10 +133,10 @@ module awg_top #(
         .M_AXI_arvalid (arvalid), .M_AXI_arready(arready),
         .M_AXI_rdata   (rdata),   .M_AXI_rresp  (rresp),
         .M_AXI_rvalid  (rvalid),  .M_AXI_rready (rready),
-        // PS SPI0 (EMIO) пока без выводов: J7/J8 отданы DAC2, дисплей переедет
+        // PS SPI0 (EMIO) has no pins for now: J7/J8 went to DAC2, the display will move
         .SPI0_SCLK_O   (), .SPI0_MOSI_O (),
         .SPI0_MISO_I   (1'b1), .SPI0_SS_O  (),
-        // HP0: только чтение DDR (arb_engine), запись не используется
+        // HP0: DDR read only (arb_engine), writes unused
         .S_AXI_HP0_araddr (hp_araddr),  .S_AXI_HP0_arburst(hp_arburst),
         .S_AXI_HP0_arcache(hp_arcache), .S_AXI_HP0_arid   (hp_arid),
         .S_AXI_HP0_arlen  (hp_arlen),   .S_AXI_HP0_arlock (hp_arlock),
@@ -156,7 +156,7 @@ module awg_top #(
         .S_AXI_HP0_wready (),      .S_AXI_HP0_wstrb  (8'd0),  .S_AXI_HP0_wvalid (1'b0)
     );
 
-    // --- регистры и DDS ------------------------------------------------------
+    // --- registers and DDS -----------------------------------------------------
     logic               enable, phase_rst, clip;
     logic [47:0]        ftw;
     logic [31:0]        poff, duty;
@@ -282,20 +282,20 @@ module awg_top #(
         .dacph_o(dacph), .dacph_pos_i(dacph_pos), .dacph_locked_i(dacph_locked)
     );
 
-    // опора 10 МГц: ΣΔ на Vc (вывод в Z, пока выключен) и измеритель
+    // 10 MHz reference: sigma-delta to Vc (output in Z while off) and a meter
     ref_unit u_ref (
         .clk, .rstn, .dac_i(ref_dac), .gate_i(ref_gate), .ref_i(ref_in_i),
         .vc_o(vc_sd), .nclk_o(ref_nclk), .phsum_o(ref_phsum), .seq_o(ref_seq), .ref_ok_o(ref_ok)
     );
     OBUFT u_vc (.I(vc_sd), .T(!ref_oe), .O(vc_o));
 
-    // такт ЦАП со сдвигом фазы (регистр DACPH)
+    // DAC clock with a phase shift (DACPH register)
     dac_clk_phase u_ph (
         .clk, .target_i(dacph), .clk_dac_o(clk_dac),
         .pos_o(dacph_pos), .locked_o(dacph_locked)
     );
 
-    // свип: подменяет FTW несущей (маркер/sync — на выводы в M3c)
+    // sweep: replaces the carrier FTW (marker/sync - to pins in M3c)
     sweep_gen u_swp (
         .clk, .mode_i(swp_mode), .single_i(swp_single),
         .start_i(swp_start), .stop_i(swp_stop),
@@ -322,7 +322,7 @@ module awg_top #(
         .sample_o(sample), .clip_o(clip)
     );
 
-    // второй канал: свой DDS / фаза CH1 / копия CH1 / Q из Arb
+    // channel 2: own DDS / CH1 phase / CH1 copy / Q from Arb
     sweep_gen u_swp2 (
         .clk, .mode_i(ch2_swp_mode), .single_i(ch2_swp_single),
         .start_i(ch2_swp_start), .stop_i(ch2_swp_stop),
@@ -346,8 +346,8 @@ module awg_top #(
         .sample_o(sample2), .clip_o(ch2_clip)
     );
 
-    // Arb: отсчёты из DDR через HP0 -> пересчёт частоты -> dds_core
-    // (вещественный — как форма, I/Q — перенос на несущую DDS)
+    // Arb: samples from DDR over HP0 -> rate conversion -> dds_core
+    // (real - as a waveform, I/Q - upconverted to the DDS carrier)
     arb_engine u_arb (
         .clk, .rstn, .en_i(arb_en), .mode_i(arb_mode), .iq_i(arb_iq), .seq_i(arb_seq),
         .base_i(arb_base), .len_i(arb_len), .restart_i(arb_restart),
@@ -371,27 +371,27 @@ module awg_top #(
             .coef_we_i(coef_we), .coef_addr_i(coef_addr), .coef_data_i(coef_data)
         );
     end else begin : g_cic
-        // z010: CIC ×2^k, запись коэффициентов игнорируется
+        // z010: CIC x2^k, coefficient writes are ignored
         arb_cic u_rs (
             .clk, .bypass_i(!arb_rs), .hold_i(arb_armed), .step_i(arb_step),
             .adv_o(arb_adv), .xi_i(arb_xi), .xq_i(arb_xq), .yi_o(arb_yi), .yq_o(arb_yq)
         );
     end
 
-    // триггер
+    // trigger
     trig_unit u_trg (
         .clk, .src_i(trg_src), .edge_i(trg_edge), .period_i(trg_period),
         .delay_i(trg_delay), .sw_i(trg_sw), .ext_i(trig_in_i),
         .trig_o(trg), .gate_o(gate), .ext_lvl_o(trg_ext), .count_o(trg_count)
     );
 
-    // выход sync: источник по SYNC_CTRL. Фаза несущей и пачка бурста
-    // задержаны примерно до выхода ЦАП (±1 такт, с учётом маршрута выходов);
-    // импульсы — 1 мкс. CH2: фаза p2 на такт позже фазы CH1.
+    // sync output: source per SYNC_CTRL. The carrier phase and the burst packet
+    // are delayed to roughly the DAC output (+/-1 clock, including output routing);
+    // pulses - 1 us. CH2: phase p2 one clock later than the CH1 phase.
     localparam int D_PH = 19, D_RUN = 20, PULSE = 123;
     logic [D_PH-1:0]  ph_d  = '0, ph2_d = '0;
     logic [D_RUN-1:0] run_d = '0, run2_d = '0;
-    logic [7:0]       tp = '0, sp = '0, ap = '0, sp2 = '0;  // растяжка импульсов
+    logic [7:0]       tp = '0, sp = '0, ap = '0, sp2 = '0;  // pulse stretching
     logic             sync_r = 1'b0;
     always_ff @(posedge clk) begin
         ph_d  <= {ph_d[D_PH-2:0], ph_msb};
@@ -403,31 +403,31 @@ module awg_top #(
         sp <= swp_sync ? 8'(PULSE) : (sp != 0 ? sp - 8'd1 : 8'd0);
         ap <= arb_pass ? 8'(PULSE) : (ap != 0 ? ap - 8'd1 : 8'd0);
         unique case (sync_src)
-            4'd1:    sync_r <= !ph_d[D_PH-1];          // несущая: 1 в первой половине периода
-            4'd2:    sync_r <= run_d[D_RUN-1] && bst_en; // пачка бурста
-            4'd3:    sync_r <= (tp != 0);              // событие триггера
-            4'd4:    sync_r <= swp_marker;             // маркер свипа
-            4'd5:    sync_r <= (sp != 0);              // начало прохода свипа
-            4'd6:    sync_r <= (ap != 0);              // начало прохода Arb (1 мкс)
-            4'd7:    sync_r <= arb_play;               // идёт проход Arb
-            4'd8:    sync_r <= arb_mark;               // идёт сегмент с MARK (секвенсор)
-            4'd9:    sync_r <= !ph2_d[D_PH-2];         // несущая CH2 (p2 на такт позже)
-            4'd10:   sync_r <= run2_d[D_RUN-1] && ch2_bst_en; // пачка бурста CH2
-            4'd11:   sync_r <= ch2_swp_marker;         // маркер свипа CH2
-            4'd12:   sync_r <= (sp2 != 0);             // начало прохода свипа CH2
+            4'd1:    sync_r <= !ph_d[D_PH-1];          // carrier: 1 in the first half of the period
+            4'd2:    sync_r <= run_d[D_RUN-1] && bst_en; // burst packet
+            4'd3:    sync_r <= (tp != 0);              // trigger event
+            4'd4:    sync_r <= swp_marker;             // sweep marker
+            4'd5:    sync_r <= (sp != 0);              // start of a sweep
+            4'd6:    sync_r <= (ap != 0);              // start of an Arb pass (1 us)
+            4'd7:    sync_r <= arb_play;               // Arb pass in progress
+            4'd8:    sync_r <= arb_mark;               // a segment with MARK is playing (sequencer)
+            4'd9:    sync_r <= !ph2_d[D_PH-2];         // CH2 carrier (p2 one clock later)
+            4'd10:   sync_r <= run2_d[D_RUN-1] && ch2_bst_en; // CH2 burst packet
+            4'd11:   sync_r <= ch2_swp_marker;         // CH2 sweep marker
+            4'd12:   sync_r <= (sp2 != 0);             // start of a CH2 sweep
             default: sync_r <= 1'b0;
         endcase
         sync_o <= sync_r ^ sync_inv;
     end
 
-    // аттенюатор PE4302
+    // PE4302 attenuator
     pe4302_if u_att (
         .clk, .rstn, .code_i(att_code), .load_i(att_load), .busy_o(att_busy),
         .sclk_o(att_clk_o), .sdata_o(att_data_o), .le_o(att_le_o)
     );
 
-    // маршрут выходов: CH1 (полный тракт) — на DAC1 (через PE4302) или DAC2 (DC),
-    // CH2 — на другой; сложение: на разъёме CH1 сумма CH1 + CH2 с насыщением
+    // output routing: CH1 (full path) to DAC1 (through the PE4302) or DAC2 (DC),
+    // CH2 to the other; combine: the CH1 connector carries CH1 + CH2 with saturation
     logic signed [14:0] sum_w;
     logic signed [13:0] sum_s, out1, out2, main_o;
     assign sum_w = 15'(sample) + 15'(sample2);
@@ -446,13 +446,13 @@ module awg_top #(
         .clk, .clk_dac, .sample_i(out2), .dac_dat_o(dac2_dat_o), .dac_clk_o()
     );
 
-    // --- светодиоды ----------------------------------------------------------
+    // --- LEDs ------------------------------------------------------------------
     logic [26:0] hb = '0;
     logic        clip_led = 1'b0;
     always_ff @(posedge clk) begin
         hb <= hb + 27'd1;
         if (clip || ch2_clip) clip_led <= 1'b1;
-        else if (&hb[22:0]) clip_led <= 1'b0;   // гаснет через ~70 мс
+        else if (&hb[22:0]) clip_led <= 1'b0;   // goes off after ~70 ms
     end
     assign led_n_o = ~{dacph_locked, clip_led, enable || ch2_en, hb[26]};
 

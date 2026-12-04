@@ -1,14 +1,14 @@
 #!/bin/bash
-# Добавить в device tree платы буфер Arb (reserved-memory awg_buf) под объём DDR.
+# Add the Arb buffer (reserved-memory awg_buf) to the board's device tree, sized for its DDR.
 #
-#   mk_awg_dtb.sh <исходный.dtb> <результат.dtb> [ОЗУ, МБ]
+#   mk_awg_dtb.sh <source.dtb> <result.dtb> [RAM, MB]
 #
-# ОЗУ по умолчанию — из живого DT (/proc/device-tree/memory@0, после u-boot),
-# то есть запускать на той плате, для которой делается DT. Раскладка:
-#   1024 МБ: awg_buf 512 МБ @ 0x2000_0000 (Linux 512 МБ) — как devicetree_awg.dtb
-#    512 МБ: awg_buf 128 МБ @ 0x1800_0000 (Linux 384 МБ)
-# Драйвер (awg.py) читает базу и размер из /proc/device-tree/reserved-memory/awg_buf@*.
-# Нужны fdtget/fdtput (apt install device-tree-compiler).
+# RAM by default - from the live DT (/proc/device-tree/memory@0, after u-boot),
+# i.e. run it on the board the DT is made for. Layout:
+#   1024 MB: awg_buf 512 MB @ 0x2000_0000 (Linux 512 MB) - as devicetree_awg.dtb
+#    512 MB: awg_buf 128 MB @ 0x1800_0000 (Linux 384 MB)
+# The driver (awg.py) reads the base and size from /proc/device-tree/reserved-memory/awg_buf@*.
+# Needs fdtget/fdtput (apt install device-tree-compiler).
 set -e
 in=$1; out=$2; ram=$3
 [ -n "$in" ] && [ -n "$out" ] || { sed -n '2,12p' "$0"; exit 1; }

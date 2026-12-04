@@ -1,72 +1,72 @@
-// Arb: воспроизведение отсчётов из DDR (буфер awg_buf) через PS S_AXI_HP0,
-// с секвенсором сегментов.
+// Arb: playback of samples from DDR (awg_buf buffer) through the PS S_AXI_HP0,
+// with a segment sequencer.
 //
-// Сегмент: N знаковых 16-битных слов (little-endian) с адреса BASE.
-// iq_i = 0 — слово = отсчёт; iq_i = 1 — пары слов (I, Q), отсчёт комплексный,
-// N/2 отсчётов. N кратно 64 (= 128 байт = один пакет AXI из 16 слов по 64 бита).
+// Segment: N signed 16-bit words (little-endian) from address BASE.
+// iq_i = 0 - word = sample; iq_i = 1 - word pairs (I, Q), the sample is complex,
+// N/2 samples. N is a multiple of 64 (= 128 bytes = one AXI burst of 16 64-bit words).
 //
-// Читатель идёт по последовательности сегментов пакетами по 128 байт, до 4
-// запросов в полёте, в FIFO данных (1024 слова = 4096 отсчётов). В начале
-// каждого прохода сегмента он кладёт описатель прохода (длина, ждать запуска,
-// маркер, номер сегмента) в FIFO описателей. Проигрыватель выдаёт по отсчёту
-// на каждый строб adv_i и на границе прохода берёт следующий описатель —
-// переходы между сегментами и повторами без пропусков.
+// The reader walks the segment sequence in 128-byte bursts, up to 4
+// requests in flight, into the data FIFO (1024 words = 4096 samples). At the start
+// of each segment pass it pushes a pass descriptor (length, wait for trigger,
+// marker, segment number) into the descriptor FIFO. The player outputs one sample
+// per adv_i strobe and takes the next descriptor at a pass boundary -
+// transitions between segments and repeats without gaps.
 //
-// Таблица (seq_i = 1): до 256 записей по 4 слова (SEQ_ADDR/SEQ_DATA):
-//   0 BASE  — байтовый адрес, кратно 128
-//   1 LEN   — слов в сегменте, кратно 64
-//   2 LOOPS — повторов; 0 — повторять до запуска (trig_i), затем дальше
-//   3 CTRL  — [7:0] NEXT (следующая запись), [8] WAIT (перед первым проходом
-//             ждать запуска), [9] MARK (marker_o во время проходов),
-//             [10] STOP (после записи — стоп, выход 0 до перезапуска)
-// Последовательность начинается с записи 0.
+// Table (seq_i = 1): up to 256 entries of 4 words (SEQ_ADDR/SEQ_DATA):
+//   0 BASE  - byte address, multiple of 128
+//   1 LEN   - words in the segment, multiple of 64
+//   2 LOOPS - repeats; 0 - repeat until a trigger (trig_i), then move on
+//   3 CTRL  - [7:0] NEXT (next entry), [8] WAIT (wait for a trigger before
+//             the first pass), [9] MARK (marker_o during the passes),
+//             [10] STOP (stop after the entry, output 0 until restart)
+// The sequence starts at entry 0.
 //
-// Без секвенсора (seq_i = 0) — одна виртуальная запись из base_i/len_i:
-//   mode_i = 0 — LOOPS = 0 (по кругу), mode_i = 1 — LOOPS = 1, WAIT
-//   (один проход на запуск; между проходами 0; начало следующего прохода
-//   уже в FIFO — задержка запуска постоянная).
+// Without the sequencer (seq_i = 0) - one virtual entry from base_i/len_i:
+//   mode_i = 0 - LOOPS = 0 (loop), mode_i = 1 - LOOPS = 1, WAIT
+//   (one pass per trigger; 0 between passes; the start of the next pass
+//   is already in the FIFO - constant trigger latency).
 //
-// «До запуска» (LOOPS = 0): запуск, пришедший, пока играет этот сегмент,
-// читатель учитывает на ближайшей границе прохода, которую он ещё не выдал:
-// играются уже прочитанные проходы (до 4096 отсчётов в FIFO), затем следующий
-// сегмент — переход без пропуска, но с задержкой до одного прохода + FIFO.
+// "Until trigger" (LOOPS = 0): a trigger that arrives while this segment plays
+// is taken by the reader at the nearest pass boundary it has not issued yet:
+// the passes already read (up to 4096 samples in the FIFO) play, then the next
+// segment - a transition without a gap, but with a delay of up to one pass + FIFO.
 //
-// restart_i (или снятие en_i): новые запросы не выдаются, ответы на
-// выданные принимаются и выбрасываются, затем FIFO очищаются и всё
-// начинается сначала. base_i/len_i/mode_i/iq_i/seq_i читаются при перезапуске.
+// restart_i (or en_i deasserted): no new requests are issued, responses to
+// issued ones are accepted and dropped, then the FIFOs are cleared and everything
+// starts over. base_i/len_i/mode_i/iq_i/seq_i are read at restart.
 module arb_engine #(
-    parameter int FIFO_AW = 10            // 2^10 слов по 64 бита
+    parameter int FIFO_AW = 10            // 2^10 64-bit words
 ) (
     input  logic        clk,
     input  logic        rstn,
     input  logic        en_i,
-    input  logic        mode_i,           // 0 — по кругу, 1 — проход на запуск
-    input  logic        iq_i,             // 1 — пары (I, Q)
-    input  logic        seq_i,            // 1 — по таблице сегментов
-    input  logic [31:0] base_i,           // байтовый адрес, кратно 128
-    input  logic [27:0] len_i,            // слов, кратно 64, >= 64
-    input  logic        restart_i,        // импульс
-    input  logic        trig_i,           // импульс: запуск
-    input  logic        adv_i,            // строб: следующий отсчёт
+    input  logic        mode_i,           // 0 - loop, 1 - one pass per trigger
+    input  logic        iq_i,             // 1 - pairs (I, Q)
+    input  logic        seq_i,            // 1 - from the segment table
+    input  logic [31:0] base_i,           // byte address, multiple of 128
+    input  logic [27:0] len_i,            // words, multiple of 64, >= 64
+    input  logic        restart_i,        // pulse
+    input  logic        trig_i,           // pulse: trigger
+    input  logic        adv_i,            // strobe: next sample
 
-    // запись таблицы сегментов: [9:2] запись, [1:0] слово
+    // segment table write: [9:2] entry, [1:0] word
     input  logic        seq_we_i,
     input  logic [9:0]  seq_waddr_i,
     input  logic [31:0] seq_wdata_i,
 
-    output logic signed [15:0] sample_o,  // I (или вещественный отсчёт)
-    output logic signed [15:0] sample_q_o,  // Q (0 при iq_i = 0)
-    output logic        pass_o,           // импульс: начало прохода
-    output logic        play_o,           // идёт проход
-    output logic        ready_o,          // FIFO наполнено, можно играть
-    output logic        armed_o,          // ждёт запуска
-    output logic        done_o,           // последовательность закончилась (STOP)
-    output logic        mark_o,           // идёт проход сегмента с MARK
-    output logic [7:0]  entry_o,          // номер играющей записи
-    output logic        underrun_o,       // импульс: FIFO пусто во время прохода
-    output logic [27:0] pos_o,            // номер текущего слова в проходе
+    output logic signed [15:0] sample_o,  // I (or the real sample)
+    output logic signed [15:0] sample_q_o,  // Q (0 when iq_i = 0)
+    output logic        pass_o,           // pulse: start of a pass
+    output logic        play_o,           // pass in progress
+    output logic        ready_o,          // FIFO filled, ready to play
+    output logic        armed_o,          // waiting for a trigger
+    output logic        done_o,           // sequence finished (STOP)
+    output logic        mark_o,           // a pass of a segment with MARK in progress
+    output logic [7:0]  entry_o,          // number of the entry playing
+    output logic        underrun_o,       // pulse: FIFO empty during a pass
+    output logic [27:0] pos_o,            // index of the current word in the pass
 
-    // AXI3 master, только чтение (S_AXI_HP0)
+    // AXI3 master, read only (S_AXI_HP0)
     output logic [31:0] m_araddr,
     output logic [3:0]  m_arlen,
     output logic [2:0]  m_arsize,
@@ -85,33 +85,33 @@ module arb_engine #(
 );
 
     localparam int DEPTH = 1 << FIFO_AW;
-    localparam int BURST = 16;                       // слов в пакете
-    localparam int MAXOUT = 4;                       // пакетов в полёте
-    localparam int THR = DEPTH / 2;                  // наполнение перед стартом
-    localparam int DAW = 6;                          // FIFO описателей: 64
+    localparam int BURST = 16;                       // words per burst
+    localparam int MAXOUT = 4;                       // bursts in flight
+    localparam int THR = DEPTH / 2;                  // fill level before start
+    localparam int DAW = 6;                          // descriptor FIFO: 64
 
     assign m_arlen   = 4'(BURST - 1);
-    assign m_arsize  = 3'd3;                         // 8 байт
+    assign m_arsize  = 3'd3;                         // 8 bytes
     assign m_arburst = 2'b01;                        // INCR
     assign m_arcache = 4'b0011;
     assign m_arprot  = 3'd0;
     assign m_arlock  = 2'd0;
     assign m_arqos   = 4'd0;
     assign m_arid    = 6'd0;
-    assign m_rready  = 1'b1;                         // место в FIFO зарезервировано
+    assign m_rready  = 1'b1;                         // space in the FIFO reserved
 
-    // --- FIFO данных -------------------------------------------------------------
+    // --- data FIFO ---------------------------------------------------------------
     logic [63:0]        mem [DEPTH];
     logic [FIFO_AW-1:0] wp = '0, rp = '0;
-    logic [FIFO_AW:0]   cnt = '0;                    // слов в FIFO
+    logic [FIFO_AW:0]   cnt = '0;                    // words in the FIFO
     logic               push, pop, flush;
-    logic [63:0]        head;                        // слово, прочитанное из памяти
-    logic               head_v = 1'b0;               // head действительно
-    logic               take;                        // проигрыватель забирает head
+    logic [63:0]        head;                        // word read from memory
+    logic               head_v = 1'b0;               // head valid
+    logic               take;                        // the player takes head
 
     always_ff @(posedge clk) if (push) mem[wp] <= m_rdata;
 
-    // head — регистр чтения BRAM: перезаряжается, когда пуст или забран
+    // head is the BRAM read register: reloaded when empty or taken
     assign pop = (cnt != 0) && (!head_v || take) && !flush;
     always_ff @(posedge clk) if (pop) head <= mem[rp];
 
@@ -127,16 +127,16 @@ module arb_engine #(
         end
     end
 
-    // --- таблица сегментов (BRAM, чтение с регистром) ---------------------------
+    // --- segment table (BRAM, registered read) ----------------------------------
     logic [24:0] t_base  [256];                      // BASE[31:7]
-    logic [21:0] t_nb    [256];                      // LEN[27:6] — пакетов
+    logic [21:0] t_nb    [256];                      // LEN[27:6] - bursts
     logic [31:0] t_loops [256];
     logic [10:0] t_ctl   [256];
     logic [24:0] tr_base;
     logic [21:0] tr_nb;
     logic [31:0] tr_loops;
     logic [10:0] tr_ctl;
-    logic [7:0]  idx = '0;                           // запись, которую читает читатель
+    logic [7:0]  idx = '0;                           // entry being read by the reader
 
     initial for (int i = 0; i < 256; i++) begin
         t_base[i] = '0;  t_nb[i] = '0;  t_loops[i] = '0;  t_ctl[i] = '0;
@@ -155,18 +155,18 @@ module arb_engine #(
         tr_ctl   <= t_ctl  [idx];
     end
 
-    // --- FIFO описателей проходов (распределённая память) -----------------------
+    // --- pass descriptor FIFO (distributed memory) ------------------------------
     typedef struct packed {
         logic [7:0]  entry;
-        logic [7:0]  visit;                          // номер захода читателя в запись
-        logic        wait_t;                         // перед проходом ждать запуска
-        logic        inf;                            // запись «до запуска»
+        logic [7:0]  visit;                          // number of the reader's visit to the entry
+        logic        wait_t;                         // wait for a trigger before the pass
+        logic        inf;                            // "until trigger" entry
         logic        mark;
-        logic [21:0] nb;                             // пакетов в проходе
+        logic [21:0] nb;                             // bursts per pass
     } desc_t;
 
-    // LUTRAM: иначе Vivado кладёт регистр длины в выходной регистр BRAM (медленный
-    // clock-to-out) — путь длина -> pass_last -> dpop не укладывался с MMCM
+    // LUTRAM: otherwise Vivado puts the length register into the BRAM output register (slow
+    // clock-to-out) - the path length -> pass_last -> dpop did not meet timing with the MMCM
     (* ram_style = "distributed" *) desc_t dmem [1 << DAW];
     logic [DAW-1:0] dwp = '0, drp = '0;
     logic [DAW:0]   dcnt = '0;
@@ -185,28 +185,28 @@ module arb_engine #(
         end
     end
 
-    // --- читатель --------------------------------------------------------------
+    // --- reader ----------------------------------------------------------------
     typedef enum logic [2:0] {R_IDLE, R_LOAD, R_LOAD2, R_RUN, R_HOLD, R_DRAIN} rstate_t;
     rstate_t     rs = R_IDLE;
-    logic        active;                             // читатель работает (не IDLE/DRAIN)
-    logic [2:0]  outst = '0;                         // выданных, не завершённых пакетов
+    logic        active;                             // the reader is busy (not IDLE/DRAIN)
+    logic [2:0]  outst = '0;                         // bursts issued but not completed
     logic        seq_q = 1'b0, mode_q = 1'b0, iq_q = 1'b0;
-    logic [24:0] base0_q = '0;                       // виртуальная запись (без секвенсора)
+    logic [24:0] base0_q = '0;                       // virtual entry (without the sequencer)
     logic [21:0] nb0_q = '0;
-    // текущая запись читателя
+    // current reader entry
     logic [31:0] addr = '0;
     logic [24:0] e_base = '0;
     logic [21:0] e_nb = '0, bcnt = '0;
-    logic [31:0] e_rem = '0;                         // проходов осталось (вкл. текущий)
+    logic [31:0] e_rem = '0;                         // passes left (incl. the current one)
     logic        e_inf = 1'b0, e_wait = 1'b0, e_mark = 1'b0, e_stop = 1'b0;
-    logic        e_first = 1'b0;                     // первый проход захода
+    logic        e_first = 1'b0;                     // first pass of the visit
     logic [7:0]  e_next = '0, visit = '0;
-    logic        pend = 1'b0;                        // запуск для «до запуска»
+    logic        pend = 1'b0;                        // trigger for "until trigger"
     logic        room;
-    logic        rdone;                              // последнее слово пакета
-    logic        issue;                              // выдать запрос в этом такте
-    logic        pass_end;                           // выдаётся последний пакет прохода
-    logic        fetched_all;                        // STOP: всё прочитано и принято
+    logic        rdone;                              // last word of the burst
+    logic        issue;                              // issue a request in this clock
+    logic        pass_end;                           // the last burst of the pass is being issued
+    logic        fetched_all;                        // STOP: everything read and accepted
     logic        pend_set;
 
     assign active = (rs == R_LOAD) || (rs == R_LOAD2) || (rs == R_RUN) || (rs == R_HOLD);
@@ -228,7 +228,7 @@ module arb_engine #(
         if (!rstn) begin
             rs <= R_IDLE;  outst <= '0;  m_arvalid <= 1'b0;  pend <= 1'b0;
         end else begin
-            // учёт пакетов в полёте: +1 при выдаче запроса, -1 по RLAST
+            // bursts in flight: +1 when a request is issued, -1 on RLAST
             outst <= outst + (issue ? 3'd1 : 3'd0) - (rdone ? 3'd1 : 3'd0);
             if (m_arvalid && m_arready) m_arvalid <= 1'b0;
             if (pend_set) pend <= 1'b1;
@@ -284,10 +284,10 @@ module arb_engine #(
                             bcnt    <= '0;
                             e_first <= 1'b0;
                             addr    <= {e_base, 7'd0};
-                            // решение о следующем проходе
+                            // decision on the next pass
                             if (e_inf ? (pend || pend_set) : (e_rem == 32'd1)) begin
                                 pend  <= 1'b0;
-                                visit <= visit + 8'd1;  // запуски для этой записи — мимо
+                                visit <= visit + 8'd1;  // triggers for this entry are ignored
                                 if (e_stop) rs <= R_HOLD;
                                 else begin idx <= e_next;  rs <= R_LOAD; end
                             end else if (!e_inf)
@@ -299,7 +299,7 @@ module arb_engine #(
                 end
                 R_HOLD: if (restart_i || !en_i) rs <= R_DRAIN;
                 R_DRAIN: begin
-                    // ждём все ответы (AR, уже выставленный, держим до READY)
+                    // wait for all responses (an AR already asserted is held until READY)
                     pend <= 1'b0;
                     if (outst == 0 && !m_arvalid) begin
                         flush <= 1'b1;
@@ -311,20 +311,20 @@ module arb_engine #(
         end
     end
 
-    // --- проигрыватель ---------------------------------------------------------
+    // --- player ----------------------------------------------------------------
     typedef enum logic [2:0] {P_FILL, P_ARMED, P_PLAY, P_DONE} pstate_t;
     pstate_t     ps = P_FILL;
     logic [63:0] cur = '0;
     logic        cur_v = 1'b0;
     logic [1:0]  lane = '0;
-    logic [27:0] pos = '0, last_q = '0;              // last_q = длина − lstep: последний отсчёт
+    logic [27:0] pos = '0, last_q = '0;              // last_q = length - lstep: the last sample
     logic        p_inf = 1'b0, p_mark = 1'b0;
     logic [7:0]  p_visit = '0, p_entry = '0;
-    logic        need;                               // нужен новый cur
-    logic        lane_last;                          // последний отсчёт слова cur
+    logic        need;                               // a new cur is needed
+    logic        lane_last;                          // last sample of word cur
     logic [1:0]  lstep;
-    logic        start_ok;                           // можно начинать (FILL)
-    logic        pass_last;                          // последний отсчёт прохода
+    logic        start_ok;                           // may start (FILL)
+    logic        pass_last;                          // last sample of the pass
 
     assign lstep     = iq_q ? 2'd2 : 2'd1;
     assign lane_last = (lane == 2'd3) || (iq_q && lane == 2'd2);
@@ -340,8 +340,8 @@ module arb_engine #(
 
     assign start_ok  = (dcnt != 0) && (cnt >= THR || fetched_all);
     assign pass_last = (ps == P_PLAY) && adv_i && cur_v && (pos == last_q);
-    // пока FIFO пусто, запускать нечего; запуск во время прохода «до запуска»
-    // этой же записи (читатель ещё в ней) — переход к следующей
+    // while the FIFO is empty there is nothing to trigger; a trigger during an "until trigger" pass
+    // of the same entry (the reader is still in it) - go to the next one
     assign dpop = active && !flush && (dcnt != 0) &&
                   ((ps == P_FILL && start_ok) || pass_last);
     assign pend_set = trig_i && active && (ps == P_PLAY) && p_inf && (p_visit == visit);
@@ -379,7 +379,7 @@ module arb_engine #(
                 end
                 P_PLAY: if (adv_i) begin
                     if (!cur_v) begin
-                        sample_o   <= '0;            // нет данных: стоим
+                        sample_o   <= '0;            // no data: stall
                         sample_q_o <= '0;
                         underrun_o <= 1'b1;
                     end else begin
@@ -393,9 +393,9 @@ module arb_engine #(
                                 if (dhead.wait_t) ps <= P_ARMED;
                                 else              pass_o <= 1'b1;
                             end else if (fetched_all)
-                                ps <= P_DONE;        // STOP: последовательность кончилась
+                                ps <= P_DONE;        // STOP: the sequence has ended
                             else begin
-                                ps <= P_FILL;        // описателя нет — недобор
+                                ps <= P_FILL;        // no descriptor - underrun
                                 underrun_o <= 1'b1;
                             end
                         end else

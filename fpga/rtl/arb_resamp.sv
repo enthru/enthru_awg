@@ -1,21 +1,21 @@
-// Пересчёт частоты отсчётов Arb: произвольная входная частота Fin <= fs.
+// Arb sample rate conversion: arbitrary input rate Fin <= fs.
 //
-// Полифазный интерполятор: прототип ФНЧ длиной TAPS·P (P = 2^PH_BITS фаз на
-// входной отсчёт) хранится по отводам: таблица отвода k, запись e =
-// h[k·P + e], e = 0..P (запись P = h[(k+1)·P], для последнего отвода 0).
-// Коэффициенты загружает программа (scipy), формат Q2.16 (±2).
+// Polyphase interpolator: a low-pass prototype of length TAPS*P (P = 2^PH_BITS phases per
+// input sample) is stored per tap: table of tap k, entry e =
+// h[k*P + e], e = 0..P (entry P = h[(k+1)*P], 0 for the last tap).
+// Coefficients are loaded by the software (scipy), format Q2.16 (+/-2).
 //
-// Каждый такт фазовый аккумулятор (32 бит, 2^32 = один входной отсчёт)
-// прибавляет STEP = Fin/fs·2^32; перенос — строб adv_o: взять следующий
-// входной отсчёт (приходит со следующего такта, как у arb_engine).
-// mu = acc/2^32 — сколько прошло после последнего входного отсчёта:
+// Every clock the phase accumulator (32 bits, 2^32 = one input sample)
+// adds STEP = Fin/fs*2^32; the carry is the adv_o strobe: take the next
+// input sample (arrives on the next clock, as from arb_engine).
+// mu = acc/2^32 - how far past the last input sample we are:
 //   y = Σ_k c_k·x[n-k],  c_k = h(k·P + mu·P)
-// c_k — линейная интерполяция между соседними записями таблицы (DSP:
-// (hb - ha)·d + ha), поэтому ошибка от конечного числа фаз ~ -100 дБ.
+// c_k - linear interpolation between adjacent table entries (DSP:
+// (hb - ha)*d + ha), so the error from the finite number of phases is ~ -100 dB.
 //
-// Два канала (I, Q) с общими коэффициентами. bypass_i: adv_o = 1, y = x.
-// hold_i (проигрыватель ждёт запуска): acc = -STEP, чтобы первый же такт
-// после запуска взял отсчёт — задержка запуска постоянная.
+// Two channels (I, Q) with shared coefficients. bypass_i: adv_o = 1, y = x.
+// hold_i (the player waits for a trigger): acc = -STEP, so that the very first clock
+// after the trigger takes a sample - constant trigger latency.
 module arb_resamp #(
     parameter int TAPS    = 32,
     parameter int PH_BITS = 9
@@ -25,21 +25,21 @@ module arb_resamp #(
     input  logic               hold_i,
     input  logic [31:0]        step_i,
     output logic               adv_o,
-    input  logic signed [15:0] xi_i,          // отсчёт через такт после adv_o
+    input  logic signed [15:0] xi_i,          // sample one clock after adv_o
     input  logic signed [15:0] xq_i,
     output logic signed [15:0] yi_o,
     output logic signed [15:0] yq_o,
-    // загрузка коэффициентов: адрес {отвод, запись[9:0]}
+    // coefficient load: address {tap, entry[9:0]}
     input  logic               coef_we_i,
     input  logic [14:0]        coef_addr_i,
     input  logic signed [17:0] coef_data_i
 );
 
-    localparam int DB = 32 - PH_BITS;            // бит дробной части фазы
-    localparam int DW = 17;                      // бит d (дробь между фазами)
+    localparam int DB = 32 - PH_BITS;            // fractional phase bits
+    localparam int DW = 17;                      // d bits (fraction between phases)
 
-    // --- фазовый аккумулятор ----------------------------------------------------
-    // такт 0: acc и adv (adv = в этом такте взят новый отсчёт)
+    // --- phase accumulator -------------------------------------------------------
+    // clock 0: acc and adv (adv = a new sample was taken in this clock)
     logic [31:0] acc = '0;
     logic        adv = 1'b0;
     always_ff @(posedge clk) begin
@@ -52,7 +52,7 @@ module arb_resamp #(
     end
     assign adv_o = adv;
 
-    // --- адреса таблиц (такт 1), чтение (2), выходной регистр BRAM (3) ------
+    // --- table addresses (clock 1), read (2), BRAM output register (3) ------
     logic [PH_BITS:0]   pa1 = '0, pb1 = '0;
     logic [DW-1:0]      d1 = '0, d2 = '0, d3 = '0, d4 = '0;
     always_ff @(posedge clk) begin
@@ -62,10 +62,10 @@ module arb_resamp #(
         d2  <= d1;  d3 <= d2;  d4 <= d3;
     end
 
-    // --- данные: линия задержки, сдвиг с задержкой до коэффициентов ---------
-    // adv в такте 0 -> отсчёт в такте 1 -> сдвиг в конце такта 6 -> линия в 7,
-    // вместе с c_k (такт 7).
-    localparam int XD = 5;                       // задержка отсчёта: 1 -> 6
+    // --- data: delay line, shift delayed to match the coefficients ---------
+    // adv at clock 0 -> sample at clock 1 -> shift at the end of clock 6 -> line at 7,
+    // together with c_k (clock 7).
+    localparam int XD = 5;                       // sample delay: 1 -> 6
     logic               advd [7];
     logic signed [15:0] xid [XD], xqd [XD];
     always_ff @(posedge clk) begin
@@ -74,7 +74,7 @@ module arb_resamp #(
         xid[0] <= xi_i;  xqd[0] <= xq_i;
         for (int i = 1; i < XD; i++) begin xid[i] <= xid[i-1];  xqd[i] <= xqd[i-1]; end
     end
-    // advd[5] — adv такта 0, видимый в такте 6; xid[XD-1] — отсчёт такта 1 в такте 6
+    // advd[5] - adv of clock 0 seen at clock 6; xid[XD-1] - the clock 1 sample at clock 6
     logic signed [15:0] dli [TAPS], dlq [TAPS];
     always_ff @(posedge clk)
         if (advd[5]) begin
@@ -82,8 +82,8 @@ module arb_resamp #(
             for (int k = 1; k < TAPS; k++) begin dli[k] <= dli[k-1];  dlq[k] <= dlq[k-1]; end
         end
 
-    // --- отводы: таблица, интерполяция коэффициента, произведения ------------
-    logic signed [33:0] pi [TAPS], pq [TAPS];    // такт 9
+    // --- taps: table, coefficient interpolation, products ------------------
+    logic signed [33:0] pi [TAPS], pq [TAPS];    // clock 9
 
     for (genvar k = 0; k < TAPS; k++) begin : g_tap
         (* ram_style = "block" *) logic signed [17:0] m [1 << (PH_BITS + 1)];
@@ -100,8 +100,8 @@ module arb_resamp #(
 
         assign we = coef_we_i && (coef_addr_i[14:10] == 5'(k));
         assign ab = we ? coef_addr_i[PH_BITS:0] : pb1;
-        always_ff @(posedge clk) ra <= m[pa1];                  // порт A
-        always_ff @(posedge clk) begin                          // порт B
+        always_ff @(posedge clk) ra <= m[pa1];                  // port A
+        always_ff @(posedge clk) begin                          // port B
             if (we) m[ab] <= coef_data_i;
             rb <= m[ab];
         end
@@ -118,7 +118,7 @@ module arb_resamp #(
         assign pq[k] = pq8;
     end
 
-    // --- сумма: дерево сумматоров по уровню на такт ----------------------------
+    // --- sum: adder tree, one level per clock ------------------------------------
     localparam int LV = $clog2(TAPS);
     localparam int SW = 34 + LV;
     logic signed [SW-1:0] ti [LV+1][TAPS], tq [LV+1][TAPS];

@@ -1,12 +1,12 @@
-// Регистры AWG, слейв AXI4-Lite (32 бит, только полные 32-битные записи).
-// Карта регистров — docs/regmap.md.
+// AWG registers, AXI4-Lite slave (32-bit, full 32-bit writes only).
+// Register map - docs/regmap.md.
 //
-// Параметры генератора пишутся в теневые регистры и переносятся в рабочие
-// атомарно записью в APPLY: частота, фаза, форма и амплитуда меняются
-// в одном такте.
+// Generator parameters are written to shadow registers and copied to the working
+// ones atomically by a write to APPLY: frequency, phase, waveform and amplitude change
+// in the same clock.
 module awg_regs #(
     parameter logic [31:0] VERSION  = 32'h0003_0011,
-    parameter logic [31:0] FEATURES = 32'h0000_00FD,   // см. awg_top, docs/regmap.md
+    parameter logic [31:0] FEATURES = 32'h0000_00FD,   // see awg_top, docs/regmap.md
     parameter logic [31:0] FS_HZ   = 32'd122_880_000
 ) (
     input  logic        clk,
@@ -31,7 +31,7 @@ module awg_regs #(
     output logic        s_rvalid,
     input  logic        s_rready,
 
-    // в DDS
+    // to the DDS
     output logic               enable_o,
     output logic               phase_rst_o,
     output logic [47:0]        ftw_o,
@@ -49,7 +49,7 @@ module awg_regs #(
     output logic signed [15:0] mod_amc_o,
     input  logic               clip_i,
 
-    // свип (sweep_gen)
+    // sweep (sweep_gen)
     output logic [1:0]         swp_mode_o,
     output logic               swp_single_o,
     output logic [47:0]        swp_start_o,
@@ -64,16 +64,16 @@ module awg_regs #(
     input  logic               swp_marker_i,
     input  logic [47:0]        swp_ftw_i,
 
-    // мультитон (WAVE 6): тон k = 0..7; у тона 0 частота и фаза — FTW/POFF,
-    // поэтому mt_ftw_o[0] / mt_poff_o[0] всегда 0. TT_* — псевдонимы тона 1.
+    // multitone (WAVE 6): tone k = 0..7; tone 0 takes frequency and phase from FTW/POFF,
+    // so mt_ftw_o[0] / mt_poff_o[0] are always 0. TT_* are aliases of tone 1.
     output logic [7:0][47:0]   mt_ftw_o,
     output logic [7:0][31:0]   mt_poff_o,
-    output logic [7:0][15:0]   mt_amp_o,     // знаковые Q1.15
+    output logic [7:0][15:0]   mt_amp_o,     // signed Q1.15
 
-    // inv-sinc: 9 коэффициентов Q2.16 (c[8] — центральный), теневые, по APPLY
+    // inv-sinc: 9 Q2.16 coefficients (c[8] - center), shadowed, on APPLY
     output logic [8:0][17:0]   invs_c_o,
 
-    // бурст, триггер, sync
+    // burst, trigger, sync
     output logic               bst_en_o,
     output logic               bst_gated_o,
     output logic [31:0]        bst_ncyc_o,
@@ -82,49 +82,49 @@ module awg_regs #(
     output logic               trg_sweep_o,
     output logic [31:0]        trg_period_o,
     output logic [31:0]        trg_delay_o,
-    output logic               trg_sw_o,      // импульс
-    output logic               bst_stop_o,    // импульс
+    output logic               trg_sw_o,      // pulse
+    output logic               bst_stop_o,    // pulse
     output logic [3:0]         sync_src_o,
     output logic               sync_inv_o,
     input  logic               trg_ext_i,
     input  logic               bst_run_i,
     input  logic [15:0]        trg_count_i,
 
-    // аттенюатор PE4302
+    // PE4302 attenuator
     output logic [5:0]         att_code_o,
-    output logic               att_load_o,    // импульс
+    output logic               att_load_o,    // pulse
     input  logic               att_busy_i,
 
-    // дисплей ILI9341: линии управления (SPI — PS SPI0 через EMIO)
-    output logic [2:0]         lcd_ctl_o,     // [0] DC, [1] RST, [2] подсветка
+    // ILI9341 display: control lines (SPI - PS SPI0 through EMIO)
+    output logic [2:0]         lcd_ctl_o,     // [0] DC, [1] RST, [2] backlight
 
-    // Arb: воспроизведение из DDR (arb_engine), регистры без APPLY
+    // Arb: playback from DDR (arb_engine), registers without APPLY
     output logic               arb_en_o,
-    output logic               arb_mode_o,    // 0 — по кругу, 1 — проход на запуск
-    output logic               arb_iq_o,      // 1 — пары (I, Q) с переносом на несущую
-    output logic               arb_rs_o,      // 1 — пересчёт частоты (STEP), 0 — fs
-    output logic               arb_seq_o,     // 1 — по таблице сегментов
-    output logic               arb_dual_o,    // 1 — пары: I -> CH1, Q -> CH2 (без переноса)
-    output logic               seq_we_o,      // импульс: запись слова таблицы
+    output logic               arb_mode_o,    // 0 - loop, 1 - one pass per trigger
+    output logic               arb_iq_o,      // 1 - pairs (I, Q) upconverted to the carrier
+    output logic               arb_rs_o,      // 1 - rate conversion (STEP), 0 - fs
+    output logic               arb_seq_o,     // 1 - from the segment table
+    output logic               arb_dual_o,    // 1 - pairs: I -> CH1, Q -> CH2 (no upconversion)
+    output logic               seq_we_o,      // pulse: table word write
     output logic [9:0]         seq_waddr_o,
     output logic [31:0]        seq_wdata_o,
     output logic [31:0]        arb_step_o,    // Fin/fs·2^32
-    output logic               coef_we_o,     // импульс: запись коэффициента
+    output logic               coef_we_o,     // pulse: coefficient write
     output logic [14:0]        coef_addr_o,
     output logic signed [17:0] coef_data_o,
     output logic [31:0]        arb_base_o,
     output logic [27:0]        arb_len_o,
-    output logic               arb_restart_o, // импульс при записи ARB_CTRL
+    output logic               arb_restart_o, // pulse on an ARB_CTRL write
     input  logic               arb_ready_i,
     input  logic               arb_play_i,
-    input  logic               arb_underrun_i, // импульс
+    input  logic               arb_underrun_i, // pulse
     input  logic [27:0]        arb_pos_i,
     input  logic               arb_armed_i,
     input  logic               arb_done_i,
     input  logic [7:0]         arb_entry_i,
 
-    // опора 10 МГц: ΣΔ-ЦАП на Vc и измеритель (ref_unit), без APPLY
-    output logic               ref_oe_o,      // 1 — вывод Vc (J5.12) включён, 0 — Z
+    // 10 MHz reference: sigma-delta DAC to Vc and a meter (ref_unit), without APPLY
+    output logic               ref_oe_o,      // 1 - Vc output (J5.12) enabled, 0 - Z
     output logic [23:0]        ref_dac_o,
     output logic [15:0]        ref_gate_o,
     input  logic               ref_ok_i,
@@ -132,8 +132,8 @@ module awg_regs #(
     input  logic [31:0]        ref_nclk_i,
     input  logic [31:0]        ref_phsum_i,
 
-    // второй канал (ch2_core): банк 0x200 + адрес CH1; CTRL/ROUTE/SWP_TRIG — сразу,
-    // остальное — по общему APPLY
+    // channel 2 (ch2_core): bank 0x200 + CH1 address; CTRL/ROUTE/SWP_TRIG - immediate,
+    // the rest - on the common APPLY
     output logic               ch2_en_o,
     output logic [1:0]         ch2_mode_o,
     output logic [2:0]         ch2_wave_o,
@@ -165,10 +165,10 @@ module awg_regs #(
     output logic [31:0]        ch2_bst_ncyc_o,
     input  logic               ch2_bst_run_i,
     input  logic               ch2_clip_i,
-    output logic               route_swap_o,   // 1 — CH1 на DAC2, CH2 на DAC1
-    output logic               route_comb_o,   // 1 — на выходе CH1 сумма CH1 + CH2
+    output logic               route_swap_o,   // 1 - CH1 to DAC2, CH2 to DAC1
+    output logic               route_comb_o,   // 1 - the CH1 output carries the sum CH1 + CH2
 
-    // фаза такта ЦАП (MMCM)
+    // DAC clock phase (MMCM)
     output logic [8:0]         dacph_o,
     input  logic [8:0]         dacph_pos_i,
     input  logic               dacph_locked_i
@@ -176,7 +176,7 @@ module awg_regs #(
 
     localparam logic [31:0] ID = 32'h4157_4731;  // "AWG1"
 
-    // адреса (байтовые)
+    // addresses (bytes)
     localparam logic [7:0] A_ID      = 8'h00;
     localparam logic [7:0] A_VERSION = 8'h04;
     localparam logic [7:0] A_CTRL    = 8'h08;
@@ -242,7 +242,7 @@ module awg_regs #(
     localparam logic [7:0] A_SEQ_DATA   = 8'hFC;
     localparam logic [8:0][17:0] INVS_RST = {18'h10000, 144'd0};   // δ: c[8] = 1.0
 
-    // теневые
+    // shadow
     logic [47:0]        sh_ftw;
     logic [31:0]        sh_poff, sh_duty;
     logic [2:0]         sh_wave;
@@ -263,12 +263,12 @@ module awg_regs #(
     logic [7:0][15:0]   sh_mt_amp;
     logic [8:0][17:0]   sh_invs;
     logic [3:0]         invs_addr;
-    logic [3:0]         sh_wave_tag;          // WAVE[7:4]: метка для ПО, в PL не используется
+    logic [3:0]         sh_wave_tag;          // WAVE[7:4]: tag for the software, unused in the PL
     localparam logic [7:0][15:0] MT_AMP_RST = {96'd0, 16'h4000, 16'h4000};
-    logic [2:0] wk, rk;                       // номер тона в банке MT (0x100 + 0x10·k)
+    logic [2:0] wk, rk;                       // tone number in the MT bank (0x100 + 0x10*k)
     assign wk = s_awaddr[6:4];
-    logic [15:0] ra;                          // адрес чтения (защёлкнут)
-    logic        rpend;                       // в этом такте — данные по ra
+    logic [15:0] ra;                          // read address (latched)
+    logic        rpend;                       // data for ra in this clock
     assign rk = ra[6:4];
     logic               sh_bst_en, sh_bst_gated, sh_trg_edge, sh_trg_sweep, sh_sync_inv;
     logic [31:0]        sh_bst_ncyc, sh_trg_period, sh_trg_delay;
@@ -292,9 +292,9 @@ module awg_regs #(
     logic [31:0]        sh2_swp_holde, sh2_swp_holds, sh2_swp_mark, sh2_bst_ncyc;
     logic        arb_under_sticky;
     logic [9:0]  seq_addr;
-    logic [5:0]  ref_tag;                     // REF_CTRL[7:2]: режим для ПО
-    logic [31:0] ref_bw;                      // REF_BW: для ПО (полоса петли, мГц)                    // слово таблицы сегментов для SEQ_DATA
-    logic [14:0] caddr;                       // адрес следующей записи коэффициента
+    logic [5:0]  ref_tag;                     // REF_CTRL[7:2]: mode for the software
+    logic [31:0] ref_bw;                      // REF_BW: for the software (loop bandwidth, mHz)                    // segment table word for SEQ_DATA
+    logic [14:0] caddr;                       // address of the next coefficient write
     logic [31:0] clk_cnt;
 
     assign s_bresp = 2'b00;
@@ -354,7 +354,7 @@ module awg_regs #(
             sh_trg_src   <= '0;       trg_src_o    <= '0;
             sh_trg_edge  <= 1'b0;     trg_edge_o   <= 1'b0;
             sh_trg_sweep <= 1'b0;     trg_sweep_o  <= 1'b0;
-            sh_trg_period <= 32'd122_880; trg_period_o <= 32'd122_880;   // 1 мс
+            sh_trg_period <= 32'd122_880; trg_period_o <= 32'd122_880;   // 1 ms
             sh_trg_delay <= '0;       trg_delay_o  <= '0;
             sh_sync_src  <= '0;       sync_src_o   <= '0;
             sh_sync_inv  <= 1'b0;     sync_inv_o   <= 1'b0;
@@ -403,9 +403,9 @@ module awg_regs #(
             sh2_bst_gated <= 1'b0;        ch2_bst_gated_o <= 1'b0;
             sh2_bst_ncyc  <= 32'd1;       ch2_bst_ncyc_o  <= 32'd1;
         end else begin
-            // ---- запись: адрес и данные принимаются вместе ----
-            // Такт N: решение + запись регистра, AWREADY/WREADY := 1.
-            // Такт N+1: рукопожатие AW/W, BVALID := 1 (ответ строго после).
+            // ---- write: address and data are accepted together ----
+            // Clock N: decision + register write, AWREADY/WREADY := 1.
+            // Clock N+1: AW/W handshake, BVALID := 1 (response strictly after).
             s_awready <= 1'b0;
             s_wready  <= 1'b0;
             if (s_awready)
@@ -416,14 +416,14 @@ module awg_regs #(
             if (s_awvalid && s_wvalid && !s_awready && !s_bvalid) begin
                 s_awready <= 1'b1;
                 s_wready  <= 1'b1;
-                if (s_awaddr[15:7] == 9'b0_0000_0010) begin   // 0x100..0x17F: банк MT
+                if (s_awaddr[15:7] == 9'b0_0000_0010) begin   // 0x100..0x17F: MT bank
                     unique case (s_awaddr[3:2])
                         2'd0: if (wk != 0) sh_mt_ftw[wk][31:0]  <= s_wdata;
                         2'd1: if (wk != 0) sh_mt_ftw[wk][47:32] <= s_wdata[15:0];
                         2'd2: if (wk != 0) sh_mt_poff[wk]       <= s_wdata;
                         2'd3: sh_mt_amp[wk] <= s_wdata[15:0];
                     endcase
-                end else if (s_awaddr[15:5] == 11'h00C) begin   // 0x180..0x19F: опора
+                end else if (s_awaddr[15:5] == 11'h00C) begin   // 0x180..0x19F: reference
                     unique case (s_awaddr[6:0])
                         7'h00: begin ref_oe_o <= s_wdata[0];  ref_tag <= s_wdata[7:2]; end
                         7'h04: ref_dac_o  <= s_wdata[23:0];
@@ -434,11 +434,11 @@ module awg_regs #(
                 end else if (s_awaddr[15:8] == 8'h02) begin   // 0x200..0x2FF: CH2 (= CH1 + 0x200)
                     unique case (s_awaddr[7:0])
                         8'h00: sh_ch2_mode <= s_wdata[1:0];
-                        8'h04: begin                           // сразу, без APPLY
+                        8'h04: begin                           // immediate, without APPLY
                             route_swap_o <= s_wdata[0];
                             route_comb_o <= s_wdata[1];
                         end
-                        A_CTRL:   ch2_en_o <= s_wdata[0];      // сразу, без APPLY
+                        A_CTRL:   ch2_en_o <= s_wdata[0];      // immediate, without APPLY
                         A_FTW_LO: sh_ch2_ftw[31:0]  <= s_wdata;
                         A_FTW_HI: sh_ch2_ftw[47:32] <= s_wdata[15:0];
                         A_POFF:   sh_ch2_poff <= s_wdata;
@@ -470,7 +470,7 @@ module awg_regs #(
                         A_SWP_HOLDE:  sh2_swp_holde <= s_wdata;
                         A_SWP_HOLDS:  sh2_swp_holds <= s_wdata;
                         A_SWP_MARK:   sh2_swp_mark  <= s_wdata;
-                        A_SWP_TRIG:   ch2_swp_trig_o <= s_wdata[0];   // сразу
+                        A_SWP_TRIG:   ch2_swp_trig_o <= s_wdata[0];   // immediate
                         A_BST_CTRL: begin
                             sh2_bst_en    <= s_wdata[0];
                             sh2_bst_gated <= s_wdata[1];
@@ -558,7 +558,7 @@ module awg_regs #(
                     A_SWP_HOLDE:  sh_swp_holde <= s_wdata;
                     A_SWP_HOLDS:  sh_swp_holds <= s_wdata;
                     A_SWP_MARK:   sh_swp_mark  <= s_wdata;
-                    A_SWP_TRIG:   swp_trig_o   <= s_wdata[0];   // сразу, без APPLY
+                    A_SWP_TRIG:   swp_trig_o   <= s_wdata[0];   // immediate, without APPLY
                     A_TT_FTW_LO:  sh_mt_ftw[1][31:0]  <= s_wdata;
                     A_TT_FTW_HI:  sh_mt_ftw[1][47:32] <= s_wdata[15:0];
                     A_TT_POFF:    sh_mt_poff[1] <= s_wdata;
@@ -578,16 +578,16 @@ module awg_regs #(
                     end
                     A_TRG_PERIOD: sh_trg_period <= s_wdata;
                     A_TRG_DELAY:  sh_trg_delay  <= s_wdata;
-                    A_TRG_CMD: begin                       // сразу, без APPLY
+                    A_TRG_CMD: begin                       // immediate, without APPLY
                         trg_sw_o   <= s_wdata[0];
                         bst_stop_o <= s_wdata[1];
                     end
-                    A_ATT: begin                          // сразу, без APPLY
+                    A_ATT: begin                          // immediate, without APPLY
                         att_code_o <= s_wdata[5:0];
                         att_load_o <= 1'b1;
                     end
-                    A_LCD:  lcd_ctl_o <= s_wdata[2:0];    // сразу, без APPLY
-                    A_ARB_CTRL: begin                     // сразу; запись = перезапуск
+                    A_LCD:  lcd_ctl_o <= s_wdata[2:0];    // immediate, without APPLY
+                    A_ARB_CTRL: begin                     // immediate; a write = restart
                         arb_en_o      <= s_wdata[0];
                         arb_mode_o    <= s_wdata[1];
                         arb_iq_o      <= s_wdata[2];
@@ -602,18 +602,18 @@ module awg_regs #(
                     A_ARB_STEP: arb_step_o <= s_wdata;
                     A_ARB_CADDR: caddr <= s_wdata[14:0];
                     A_SEQ_ADDR:  seq_addr <= s_wdata[9:0];
-                    A_SEQ_DATA: begin                     // запись и адрес + 1
+                    A_SEQ_DATA: begin                     // write and address + 1
                         seq_we_o    <= 1'b1;
                         seq_waddr_o <= seq_addr;
                         seq_wdata_o <= s_wdata;
                         seq_addr    <= seq_addr + 10'd1;
                     end
                     A_INVS_CADDR: invs_addr <= s_wdata[3:0];
-                    A_INVS_CDATA: begin                   // запись и адрес + 1
+                    A_INVS_CDATA: begin                   // write and address + 1
                         if (invs_addr <= 4'd8) sh_invs[invs_addr] <= s_wdata[17:0];
                         invs_addr <= invs_addr + 4'd1;
                     end
-                    A_ARB_CDATA: begin                    // запись и адрес + 1
+                    A_ARB_CDATA: begin                    // write and address + 1
                         coef_we_o   <= 1'b1;
                         coef_addr_o <= caddr;
                         coef_data_o <= s_wdata[17:0];
@@ -632,9 +632,9 @@ module awg_regs #(
                 endcase
             end
 
-            // ---- чтение: адрес защёлкивается при рукопожатии AR, данные — в
-            // следующем такте (декодер чтения не в одном такте с конвертером
-            // протокола — иначе не укладывается на 122.88 МГц от MMCM), RVALID — за ними ----
+            // ---- read: the address is latched on the AR handshake, the data comes in the
+            // next clock (the read decoder is not in the same clock as the protocol
+            // converter - otherwise it does not meet 122.88 MHz from the MMCM), RVALID follows ----
             s_arready <= 1'b0;
             rpend     <= 1'b0;
             if (rpend)

@@ -1,12 +1,12 @@
 #!/bin/bash
-# Прогон тестбенчей в xsim. Запуск из корня репозитория на машине с Vivado:
+# Running the testbenches in xsim. Run from the repo root on a machine with Vivado:
 #   source /opt/AMD/2025.2/Vivado/settings64.sh && fpga/sim/run_sim.sh
 set -e
 root=$(cd "$(dirname "$0")/../.." && pwd)
 work=$root/build/sim
 mkdir -p "$work" && cd "$work"
 cp "$root"/fpga/rtl/*.mem .
-# коэффициенты интерполятора Arb (как их грузит awg.py)
+# Arb interpolator coefficients (as awg.py loads them)
 python3 -c "
 import sys; sys.path.insert(0, '$root/sw/awg')
 import resamp

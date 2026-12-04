@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Таблица BLEP-поправок для wave_blep.sv.
+"""BLEP correction table for wave_blep.sv.
 
-Ядро: sinc со срезом FC (доля fs), окно Блэкмана, полуширина W отсчётов.
-step_bl(d) — ступенька с ограниченной полосой (интеграл ядра), d в отсчётах.
-T(d) = round(2*A*(1 - step_bl(d))), d = 0 .. W с шагом 1/RES, A — амплитуда
-формы в режиме BLEP. Поправка к наивной форме для разрыва высотой ±2A:
-прошедший разрыв на расстоянии d: -sign*T(d); будущий: +sign*T(d).
+Kernel: sinc with cutoff FC (fraction of fs), Blackman window, half-width of W samples.
+step_bl(d) - band-limited step (integral of the kernel), d in samples.
+T(d) = round(2*A*(1 - step_bl(d))), d = 0 .. W with step 1/RES, A - waveform
+amplitude in BLEP mode. Correction to the naive waveform for a discontinuity of height +/-2A:
+a past discontinuity at distance d: -sign*T(d); a future one: +sign*T(d).
 """
 import math
 import os
 
 W, RES, FC, A = 4, 64, 0.35, 28000
 N = W * RES
-SUB = 256  # интегрирование: подшагов на 1/RES
+SUB = 256  # integration: substeps per 1/RES
 
 def kernel(t):
     w = 0.42 + 0.5 * math.cos(math.pi * t / W) + 0.08 * math.cos(2 * math.pi * t / W)
@@ -29,7 +29,7 @@ for i, k in enumerate(ks):
     acc += k * dt / norm
     j = i + 1
     if j % SUB == 0:
-        step[j // SUB - W * RES] = acc   # значение в точке t = j*dt - W
+        step[j // SUB - W * RES] = acc   # value at the point t = j*dt - W
 
 out = os.path.join(os.path.dirname(__file__), "..", "rtl", "blep_table_256.mem")
 with open(out, "w") as f:

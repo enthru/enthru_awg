@@ -1,15 +1,15 @@
-# Сборка основного битстрима AWG (M2+).
+# Build of the main AWG bitstream (M2+).
 #
-#   cd build && vivado -mode batch -source ../fpga/scripts/build_awg.tcl [-tclargs <профиль> [<кристалл>]]
+#   cd build && vivado -mode batch -source ../fpga/scripts/build_awg.tcl [-tclargs <profile> [<part>]]
 #
-# Профили:
-#   z020 (по умолчанию) — XC7Z020, всё: build/awg/awg.bit.bin
-#   z010 — XC7Z010 (стоковые платы S9, 80 DSP): Arb без полифазного
-#          ресемплера (CIC ×2^k): build/awg_z010/awg_z010.bit.bin
-#   z010i — то же без генератора 122.88 МГц: такт из PS FCLK0 через MMCM
-#          (start.sh ставит FCLK0 = 106.667 МГц): build/awg_z010i/awg_z010_intclk.bit.bin
-# Второй аргумент — другой кристалл для того же набора функций, например
-# `z010 xc7z020clg400-1` — набор z010 для проверки на плате с 7Z020
+# Profiles:
+#   z020 (default) - XC7Z020, everything: build/awg/awg.bit.bin
+#   z010 - XC7Z010 (stock S9 boards, 80 DSP): Arb without the polyphase
+#          resampler (CIC x2^k): build/awg_z010/awg_z010.bit.bin
+#   z010i - the same without the 122.88 MHz oscillator: clock from PS FCLK0 through an MMCM
+#          (start.sh sets FCLK0 = 106.667 MHz): build/awg_z010i/awg_z010_intclk.bit.bin
+# The second argument is another part for the same feature set, e.g.
+# `z010 xc7z020clg400-1` - the z010 set for testing on a 7Z020 board
 # (build/awg_z010_xc7z020/awg_z010.bit.bin).
 
 set profile [expr {$argc > 0 ? [lindex $argv 0] : "z020"}]
@@ -31,9 +31,9 @@ file mkdir $outdir
 
 create_project -force awg $outdir/prj -part $part
 set ps7_gp0 1
-set ps7_spi0 1   ;# SPI0 через EMIO пока без выводов (дисплей переедет)
+set ps7_spi0 1   ;# SPI0 through EMIO has no pins for now (the display will move)
 set ps7_hp0 1
-set ps7_fclk0 1  ;# FCLK0 наружу всегда (порт обёртки один); используется только в z010i
+set ps7_fclk0 1  ;# FCLK0 is always exported (the wrapper has one port); used only in z010i
 source $root/fpga/scripts/ps7_bd.tcl
 add_files -norecurse [make_wrapper -files [get_files ps.bd] -top]
 

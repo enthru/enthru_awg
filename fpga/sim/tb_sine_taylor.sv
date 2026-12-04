@@ -1,5 +1,5 @@
-// Проверка sine_taylor: случайные и граничные фазы, сравнение с
-// 32767.75·sin(2π·phase/2^32). Критерий: |ошибка| <= 1.0 LSB.
+// sine_taylor check: random and boundary phases, compared with
+// 32767.75*sin(2*pi*phase/2^32). Criterion: |error| <= 1.0 LSB.
 `timescale 1ns/1ps
 module tb_sine_taylor;
 
@@ -21,7 +21,7 @@ module tb_sine_taylor;
         phase = 0;
         for (int i = 0; i < N + LAT + 1; i++) begin
             @(negedge clk);
-            // первые 4096 — равномерно по кругу, потом случайные
+            // the first 4096 - uniformly around the circle, then random
             phase = (i < 4096) ? 32'(i) << 20 | 32'(i) * 32'd37 : $urandom;
             hist[0] = phase;
             for (int k = LAT; k > 0; k--) hist[k] = hist[k-1];

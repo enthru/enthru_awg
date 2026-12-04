@@ -1,6 +1,6 @@
-// invsinc_fir: бит-точная проверка (analyze_invsinc.py) — δ и рабочие
-// коэффициенты (invsinc_coef.mem из sw/awg/invsinc.py), вход — сумма тонов
-// у полной шкалы и меандр (насыщение).
+// invsinc_fir: bit-exact check (analyze_invsinc.py) - delta and working
+// coefficients (invsinc_coef.mem from sw/awg/invsinc.py), input - a sum of tones
+// near full scale and a square (saturation).
 `timescale 1ns/1ps
 module tb_invsinc;
     logic clk = 0;
@@ -22,7 +22,7 @@ module tb_invsinc;
             if (name == "dfull")
                 x = (i % 3 == 0) ? 16'sd32767 : (i % 3 == 1) ? -16'sd32767 : 16'sd0;
             else if (name == "sq")
-                x = ((i / 37) % 2 == 0 && i % 2) ? 16'sd32767 : -16'sd32767;   // пачки fs/2
+                x = ((i / 37) % 2 == 0 && i % 2) ? 16'sd32767 : -16'sd32767;   // fs/2 bursts
             else begin
                 v = 0.24 * $sin(2 * 3.141592653589793 * 0.013 * i) + 0.24 * $sin(2 * 3.141592653589793 * 0.211 * i)
                   + 0.24 * $sin(2 * 3.141592653589793 * 0.377 * i) + 0.24 * $sin(2 * 3.141592653589793 * 0.444 * i + 1.0);
@@ -40,7 +40,7 @@ module tb_invsinc;
         $readmemh("invsinc_coef.mem", cm);
         repeat (20) @(posedge clk);
         run("delta", 4096);
-        run("dfull", 256);      // δ на ±32767: без насыщения и без ложного clip
+        run("dfull", 256);      // delta at +/-32767: no saturation and no false clip
         for (int k = 0; k < 9; k++) c[k] = cm[k];
         repeat (20) @(posedge clk);
         run("tones", 8192);

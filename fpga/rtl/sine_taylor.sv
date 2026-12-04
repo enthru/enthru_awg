@@ -1,14 +1,14 @@
-// Синус по 32-битной фазе: таблица 4096 x 18 бит + поправка Тейлора 1-го
-// порядка sin(a + d) ≈ sin(a) + d·cos(a).
+// Sine from a 32-bit phase: a 4096 x 18-bit table + a first-order Taylor
+// correction sin(a + d) ~ sin(a) + d*cos(a).
 //
-//   addr = phase[31:20]          — индекс таблицы
-//   frac = phase[19:8]           — доля шага таблицы (12 бит)
-//   d    = frac · 2π / 2^24      — в радианах; 2π ≈ 201/32 (ошибка 3e-4)
-//   cos(a) = sin[addr + 1024]    — второй порт той же BRAM
+//   addr = phase[31:20]          - table index
+//   frac = phase[19:8]           - fraction of a table step (12 bits)
+//   d    = frac * 2*pi / 2^24    - in radians; 2*pi ~ 201/32 (error 3e-4)
+//   cos(a) = sin[addr + 1024]    - second port of the same BRAM
 //
-// Ошибка относительно 32767.75·sin(2π·phase/2^32) — меньше 1 LSB 16 бит
-// (проверяется в fpga/sim/tb_sine_taylor.sv).
-// Латентность: LATENCY тактов от phase_i до sample_o.
+// Error relative to 32767.75*sin(2*pi*phase/2^32) - under 1 LSB of 16 bits
+// (checked in fpga/sim/tb_sine_taylor.sv).
+// Latency: LATENCY clocks from phase_i to sample_o.
 module sine_taylor #(
     parameter string LUT_FILE = "sine_lut_4096x18.mem"
 ) (
@@ -22,7 +22,7 @@ module sine_taylor #(
     (* rom_style = "block" *) logic signed [17:0] rom [0:4095];
     initial $readmemh(LUT_FILE, rom);
 
-    // c1: адреса и доля
+    // c1: addresses and fraction
     logic [11:0] addr_s, addr_c;
     logic [11:0] frac1;
     always_ff @(posedge clk) begin
@@ -31,7 +31,7 @@ module sine_taylor #(
         frac1  <= phase_i[19:8];
     end
 
-    // c2: чтение BRAM, c3: выходной регистр BRAM
+    // c2: BRAM read, c3: BRAM output register
     logic signed [17:0] sin2, cos2, sin3, cos3;
     logic [11:0] frac2, frac3;
     always_ff @(posedge clk) begin
@@ -59,12 +59,12 @@ module sine_taylor #(
         sin5 <= sin4;
     end
 
-    // c6: сумма в масштабе 18 бит (поправка: >>> 24 за frac/2^24, >>> 5 за /32)
+    // c6: sum at the 18-bit scale (correction: >>> 24 for frac/2^24, >>> 5 for /32)
     logic signed [19:0] sum6;
     always_ff @(posedge clk)
         sum6 <= sin5 + 20'(p5 >>> 29);
 
-    // c7: округление до 16 бит с насыщением
+    // c7: rounding to 16 bits with saturation
     logic signed [19:0] r;
     assign r = (sum6 + 20'sd2) >>> 2;
     always_ff @(posedge clk)

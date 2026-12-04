@@ -1,21 +1,21 @@
-// Интерфейс DAC904: выходные регистры в IOB + проброс такта через ODDR.
+// DAC904 interface: output registers in the IOB + clock forwarding through an ODDR.
 //
-// Такт на ЦАП выдаётся ИНВЕРТИРОВАННЫМ (ODDR D1=0, D2=1): данные меняются
-// по фронту clk внутри FPGA, а ЦАП защёлкивает их по своему фронту, который
-// приходится на спад clk. Получается примерно полпериода (4.07 нс) на
-// setup (tS = 1.0 нс) и hold (tH = 1.5 нс) с учётом перекоса проводов.
+// The DAC clock is driven INVERTED (ODDR D1=0, D2=1): data changes
+// on the clk rising edge inside the FPGA, and the DAC latches it on its own rising edge, which
+// falls on the clk falling edge. This gives about half a period (4.07 ns) for
+// setup (tS = 1.0 ns) and hold (tH = 1.5 ns) including wire skew.
 //
-// DAC904 принимает прямой двоичный код, поэтому вход в доп. коде
-// преобразуется инверсией MSB.
+// The DAC904 takes straight binary, so the two's complement input
+// is converted by inverting the MSB.
 //
-// CLK_OUT = 0 — только данные (второй ЦАП тактуется тем же выводом такта).
+// CLK_OUT = 0 - data only (the second DAC is clocked from the same clock pin).
 module dac904_if #(
     parameter bit CLK_OUT = 1
 ) (
-    input  logic               clk,        // такт данных
-    input  logic               clk_dac,    // такт для ODDR (может быть сдвинут)
-    input  logic signed [13:0] sample_i,   // доп. код
-    output logic [13:0]        dac_dat_o,  // прямой двоичный -> ножки
+    input  logic               clk,        // data clock
+    input  logic               clk_dac,    // clock for the ODDR (may be shifted)
+    input  logic signed [13:0] sample_i,   // two's complement
+    output logic [13:0]        dac_dat_o,  // straight binary -> pins
     output logic               dac_clk_o
 );
 
@@ -35,8 +35,8 @@ module dac904_if #(
         .Q (dac_clk_o),
         .C (clk_dac),
         .CE(1'b1),
-        .D1(1'b0),   // по фронту clk -> низкий уровень
-        .D2(1'b1),   // по спаду clk  -> высокий: фронт такта ЦАП
+        .D1(1'b0),   // on the clk rising edge -> low level
+        .D2(1'b1),   // on the clk falling edge -> high: the DAC clock rising edge
         .R (1'b0),
         .S (1'b0)
     );

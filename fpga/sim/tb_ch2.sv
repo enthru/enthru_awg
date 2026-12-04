@@ -1,7 +1,7 @@
-// Второй канал: ch2_core рядом с dds_core. В режимах, где CH2 должен
-// повторять CH1 (TRACK с POFF2 = 0, COPY, DDS с той же частотой после сброса
-// фазы, ARB с Q = I), выходы сравниваются бит в бит; плюс сдвиг TRACK на 90°
-// (CH2 = косинус CH1) и инверсия COPY.
+// Channel 2: ch2_core next to dds_core. In the modes where CH2 must
+// repeat CH1 (TRACK with POFF2 = 0, COPY, DDS with the same frequency after a phase
+// reset, ARB with Q = I), the outputs are compared bit for bit; plus a 90 deg TRACK offset
+// (CH2 = cosine of CH1) and COPY inversion.
 `timescale 1ns/1ps
 module tb_ch2;
 
@@ -23,7 +23,7 @@ module tb_ch2;
     logic [47:0]        ftw2 = 0;
     logic [31:0]        poff2 = 0, duty2 = 32'h6000_0000;
     logic signed [15:0] ampl2 = 16'sh6000, offs2 = 16'sd100;
-    logic               same_mod = 0, same_bst = 0;   // CH2: модуляция / бурст как у CH1
+    logic               same_mod = 0, same_bst = 0;   // CH2: modulation / burst as in CH1
     logic [2:0]         mod_shape = 0;
     logic signed [15:0] mod_amc = 16'sh4000;
     logic               bst_gated = 0;
@@ -61,18 +61,18 @@ module tb_ch2;
         .sample_o(y2), .clip_o()
     );
 
-    // arb: псевдослучайные отсчёты
+    // arb: pseudo-random samples
     always @(posedge clk) arb_i <= $random;
 
     int errs = 0;
 
-    // n тактов: y2 == y1 (или функция от y1)
+    // n clocks: y2 == y1 (or a function of y1)
     task automatic expect_eq(input string name, input int n, input bit neg = 0);
         int bad = 0, nz = 0;
         for (int i = 0; i < n; i++) begin
             @(negedge clk);
             if (y1 != 0) nz++;
-            // инверсия: (−x·a) >>> 15 округляется вниз — допуск 1 LSB
+            // inversion: (-x*a) >>> 15 rounds down - 1 LSB tolerance
             if (neg ? (y2 + y1 > 1 || y2 + y1 < -1) : (y1 != y2)) begin
                 if (bad < 3) $display("ERR %s: t=%0d y1=%0d y2=%0d", name, i, y1, y2);
                 bad++;
@@ -96,7 +96,7 @@ module tb_ch2;
     initial begin
         repeat (20) @(negedge clk);
 
-        // 1. TRACK, синус с FM и inv-sinc: точное совпадение
+        // 1. TRACK, sine with FM and inv-sinc: exact match
         invs = {18'h1_2000, 18'h3_F000, 18'h0_0800, 18'h3_FC00, 18'h0_0200, 126'd0};
         ampl = 16'sh3000; ampl2 = 16'sh3000;
         mod_type = 3'd2; mod_dev = 32'sh0010_0000;
@@ -104,13 +104,13 @@ module tb_ch2;
         settle();
         expect_eq("track sine+FM+invsinc", 3000);
 
-        // 2. TRACK, треугольник, меандр, пила (CH1 без BLEP)
+        // 2. TRACK, triangle, square, saw (CH1 without BLEP)
         mod_type = 0; invs = {18'h10000, 144'd0}; ampl = 16'sh6000; ampl2 = 16'sh6000;
         wave = 2; w2 = 2; settle(); expect_eq("track tri", 2000);
         wave = 1; w2 = 1; settle(); expect_eq("track square", 2000);
         wave = 3; w2 = 3; settle(); expect_eq("track saw", 2000);
 
-        // 3. TRACK + бурст CH1: CH2 молчит вне пачки так же
+        // 3. TRACK + CH1 burst: CH2 is silent outside the packet just the same
         wave = 0; w2 = 0; bst_en = 1; ftw = 48'h0400_0000_0000;
         settle();
         fork
@@ -123,18 +123,18 @@ module tb_ch2;
         join
         bst_en = 0;
 
-        // 4. COPY: та же форма; инверсия (AMPL2 = -AMPL, OFFS = 0)
+        // 4. COPY: the same waveform; inversion (AMPL2 = -AMPL, OFFS = 0)
         m2 = 2; wave = 1; offs = 0; offs2 = 0;
         settle(); expect_eq("copy square", 2000);
         ampl2 = -ampl; settle(); expect_eq("copy inverted", 2000, 1);
         ampl2 = ampl; offs = 16'sd100; offs2 = 16'sd100;
 
-        // 5. DDS: своя фаза, та же частота после общего сброса
+        // 5. DDS: own phase, the same frequency after a common reset
         m2 = 0; wave = 0; w2 = 0; ftw = 48'h0123_4567_89AB; ftw2 = ftw; poff2 = poff;
         prst(); expect_eq("dds sine coherent", 3000);
         wave = 2; w2 = 2; prst(); expect_eq("dds tri coherent", 2000);
 
-        // 5б. DDS + свои модуляции/бурст с теми же параметрами, что у CH1
+        // 5b. DDS + own modulation/burst with the same parameters as CH1
         same_mod = 1; same_bst = 1; mod_ftw = 48'h0001_0000_0000;
         wave = 0; w2 = 0;
         mod_type = 2; mod_dev = 32'sh0010_0000; prst(); expect_eq("dds FM", 3000);
@@ -157,12 +157,12 @@ module tb_ch2;
         bst_en = 0; same_mod = 0; same_bst = 0;
         ftw = 48'h0123_4567_89AB; ftw2 = ftw;
 
-        // 6. ARB: CH1 = I без переноса, CH2 = Q (здесь Q = I)
+        // 6. ARB: CH1 = I without upconversion, CH2 = Q (here Q = I)
         wave = 7; m2 = 3;
         settle(); expect_eq("arb dual", 2000);
 
-        // 7. TRACK + 90°: после сброса фазы CH2 с POFF2 = 90° повторяет CH2
-        //    с POFF2 = 0 при POFF CH1 + 90° (фаза CH2 = фаза CH1 + POFF2)
+        // 7. TRACK + 90 deg: after a phase reset CH2 with POFF2 = 90 deg repeats CH2
+        //    with POFF2 = 0 at CH1 POFF + 90 deg (CH2 phase = CH1 phase + POFF2)
         wave = 0; w2 = 0; m2 = 1; poff2 = 32'h4000_0000;
         prst();
         begin

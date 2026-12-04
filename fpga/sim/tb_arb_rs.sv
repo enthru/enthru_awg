@@ -1,7 +1,7 @@
-// Связка arb_engine -> arb_resamp, как в awg_top: I/Q, редкий adv
-// (Fin = 1 Msps при fs = 122.88 Msps), DDR — модель с задержками.
-// В памяти — комплексный тон f = 0.1 (цикл на отсчёт), выход пишется в
-// rs_chain.txt для analyze_resamp.py.
+// arb_engine -> arb_resamp chain, as in awg_top: I/Q, sparse adv
+// (Fin = 1 Msps at fs = 122.88 Msps), DDR - a model with latencies.
+// The memory holds a complex tone f = 0.1 (cycles per sample), the output is written to
+// rs_chain.txt for analyze_resamp.py.
 `timescale 1ns/1ps
 module tb_arb_rs;
     logic clk = 0, rstn = 0;
@@ -19,7 +19,7 @@ module tb_arb_rs;
     logic        rlast = 0, rvalid = 0, rready;
     logic        we = 0;  logic [14:0] waddr = 0;  logic signed [17:0] wdata = 0;
     localparam logic [31:0] STEP = 32'h0215_5555;
-    localparam int NS = 1000;                         // отсчётов в буфере (100 периодов)
+    localparam int NS = 1000;                         // samples in the buffer (100 periods)
 
     arb_engine u (
         .clk, .rstn, .en_i(en), .mode_i(1'b0), .iq_i(1'b1), .seq_i(1'b0),
@@ -39,7 +39,7 @@ module tb_arb_rs;
         .coef_we_i(we), .coef_addr_i(waddr), .coef_data_i(wdata)
     );
 
-    // слово k (16 бит) буфера: чётные — I, нечётные — Q отсчёта k/2
+    // word k (16 bits) of the buffer: even - I, odd - Q of sample k/2
     function automatic logic [15:0] f(input int k);
         int m;  real ph;
         m = (k >> 1) % NS;
@@ -52,7 +52,7 @@ module tb_arb_rs;
         return {f(k + 3), f(k + 2), f(k + 1), f(k)};
     endfunction
 
-    // --- слейв: очередь запросов, задержка 20..40 тактов, паузы в R ----------
+    // --- slave: request queue, 20..40 clock latency, stalls in R ---------------
     logic [31:0] q_addr [$];
     int          q_time [$];
     int          cyc = 0;
@@ -76,7 +76,7 @@ module tb_arb_rs;
             if (q_addr.size() && q_time[0] <= cyc) begin
                 a = q_addr.pop_front();  void'(q_time.pop_front());
                 for (int i = 0; i < 16; i++) begin
-                    while (($urandom % 10) < 3) begin      // паузы ~30 %
+                    while (($urandom % 10) < 3) begin      // stalls ~30 %
                         rvalid <= 0;  @(posedge clk);
                     end
                     rvalid <= 1;  rdata <= word(a + 8 * i);  rlast <= (i == 15);

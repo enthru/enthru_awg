@@ -1,8 +1,8 @@
-// Тест arb_resamp: коэффициенты из resamp_coef.mem (sw/awg/resamp.py),
-// загрузка через порт записи; источник — комплексная экспонента
-// exp(j·2π·f·n), отсчёт через такт после adv (как arb_engine).
-// Выход пишется в rs_<имя>.txt, спектр проверяет analyze_resamp.py.
-// Здесь же: bypass (y = x) и hold (отсчёт берётся в первом такте после).
+// arb_resamp test: coefficients from resamp_coef.mem (sw/awg/resamp.py),
+// loaded through the write port; the source is a complex exponential
+// exp(j*2*pi*f*n), the sample one clock after adv (like arb_engine).
+// The output is written to rs_<name>.txt, the spectrum is checked by analyze_resamp.py.
+// Also: bypass (y = x) and hold (the sample is taken in the first clock after).
 `timescale 1ns/1ps
 module tb_resamp;
     logic clk = 0;
@@ -21,7 +21,7 @@ module tb_resamp;
         .coef_we_i(we), .coef_addr_i(waddr), .coef_data_i(wdata)
     );
 
-    // источник
+    // source
     real    f = 0.1;
     longint n = 0;
     localparam real A = 30000.0;
@@ -59,20 +59,20 @@ module tb_resamp;
         @(posedge clk);  we <= 0;
 
         fd_list = $fopen("rs_cases.txt", "w");
-        // имя, STEP = Fin/fs·2^32, f (циклов на входной отсчёт)
-        run("r030", 32'h4CCC_CCCD,  0.37,  300);   // у края полосы
+        // name, STEP = Fin/fs*2^32, f (cycles per input sample)
+        run("r030", 32'h4CCC_CCCD,  0.37,  300);   // near the band edge
         $fdisplay(fd_list, "r030 %0d %f", 32'h4CCC_CCCD, 0.37);
         run("r093", 32'hEE14_7AE1, -0.20,  300);
         $fdisplay(fd_list, "r093 %0d %f", 32'hEE14_7AE1, -0.20);
-        run("r005", 32'h0CCC_CCCD,  0.33, 1500);   // большой коэффициент
+        run("r005", 32'h0CCC_CCCD,  0.33, 1500);   // large factor
         $fdisplay(fd_list, "r005 %0d %f", 32'h0CCC_CCCD, 0.33);
-        run("r0999", 32'hFFBE_76C9,  0.05,  300);  // почти 1:1
+        run("r0999", 32'hFFBE_76C9,  0.05,  300);  // almost 1:1
         $fdisplay(fd_list, "r0999 %0d %f", 32'hFFBE_76C9, 0.05);
         run("r0008", 32'h0215_5555,  0.10, 5000);  // 1 Msps -> 122.88 Msps
         $fdisplay(fd_list, "r0008 %0d %f", 32'h0215_5555, 0.10);
         $fclose(fd_list);
 
-        // bypass: adv каждый такт, y(t+1) = x(t)
+        // bypass: adv every clock, y(t+1) = x(t)
         bypass <= 1;  f = 0.01;
         repeat (10) @(posedge clk);
         #1;
@@ -87,7 +87,7 @@ module tb_resamp;
         end
         bypass <= 0;
 
-        // hold: пока 1 — adv нет; после снятия adv в первом же такте
+        // hold: while 1 - no adv; after release adv in the very first clock
         step = 32'h0100_0000;                     // 1/256
         @(posedge clk) hold <= 1;
         nadv = 0;

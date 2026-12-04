@@ -1,23 +1,23 @@
-// Inv-sinc: симметричный КИХ на 17 отводов (линейная фаза) — компенсация
-// спада ЦАП sin(πf/fs)/(πf/fs) (−3.92 дБ на fs/2). Коэффициенты программные
-// (драйвер считает их под нужную полосу; можно заложить и спад аналогового
-// тракта), Q2.16: 65536 = 1.0.
+// Inv-sinc: symmetric 17-tap FIR (linear phase) - compensates the
+// DAC droop sin(pi*f/fs)/(pi*f/fs) (-3.92 dB at fs/2). Coefficients come from software
+// (the driver computes them for the desired band; the analog path droop
+// can be included too), Q2.16: 65536 = 1.0.
 //
-//   y = Σ_{k=0..7} c[k]·(x[n-k] + x[n-16+k]) + c[8]·x[n-8],  >> 16 с округлением,
-//   насыщение до ±32767 (clip_o — импульс).
+//   y = sum_{k=0..7} c[k]*(x[n-k] + x[n-16+k]) + c[8]*x[n-8],  >> 16 with rounding,
+//   saturated to +/-32767 (clip_o - a pulse).
 //
-// После сброса c = δ (c[8] = 1.0, остальные 0): y = x бит в бит, задержка та же.
-// Латентность (с коэффициентами δ): y_o = x_i, поданный на LATENCY тактов
-// раньше (конвейер 6 + групповая задержка 8).
+// After reset c = delta (c[8] = 1.0, the rest 0): y = x bit for bit, same delay.
+// Latency (with delta coefficients): y_o = x_i applied LATENCY clocks
+// earlier (pipeline 6 + group delay 8).
 module invsinc_fir (
     input  logic                clk,
     input  logic signed [15:0]  x_i,
-    input  logic [8:0][17:0]    c_i,      // знаковые Q2.16, c[8] — центральный
+    input  logic [8:0][17:0]    c_i,      // signed Q2.16, c[8] - center
     output logic signed [15:0]  y_o,
     output logic                clip_o
 );
 
-    localparam int LATENCY = 6 + 8;   // конвейер + групповая задержка
+    localparam int LATENCY = 6 + 8;   // pipeline + group delay
 
     logic signed [15:0] d   [0:16] = '{default: '0};
     logic signed [16:0] pa  [0:8]  = '{default: '0};
@@ -37,7 +37,7 @@ module invsinc_fir (
         s1[4] <= 36'(p[8]);
         s2[0] <= 37'(s1[0]) + 37'(s1[1]);
         s2[1] <= 37'(s1[2]) + 37'(s1[3]);
-        s2[2] <= 37'(s1[4]) + 37'sd32768;            // + 0.5 LSB: округление
+        s2[2] <= 37'(s1[4]) + 37'sd32768;            // + 0.5 LSB: rounding
         s3[0] <= 38'(s2[0]) + 38'(s2[1]);
         s3[1] <= 38'(s2[2]);
         acc   <= 39'(s3[0]) + 39'(s3[1]);

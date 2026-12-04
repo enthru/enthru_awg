@@ -1,6 +1,6 @@
-"""Драйвер AWG: регистры PL через mmap /dev/mem (карта — docs/regmap.md).
+"""AWG driver: PL registers through mmap of /dev/mem (map - docs/regmap.md).
 
-Python 3.8, только stdlib. Для отладки без железа: Awg(sim=True).
+Python 3.8, stdlib only. For debugging without hardware: Awg(sim=True).
 """
 import copy
 import json
@@ -24,67 +24,67 @@ R_CLKCNT, R_FS, R_DACPH, R_INV = 0x30, 0x34, 0x38, 0x3C
 R_MOD, R_MOD_FTW, R_MOD_DEV, R_MOD_AMC = 0x40, 0x44, 0x48, 0x4C
 R_MOD_FTW_HI = 0x50
 R_SWP_CTRL, R_SWP_START, R_SWP_STOP = 0x54, 0x58, 0x60   # START/STOP: LO, HI (+4)
-R_SWP_STEP, R_SWP_RSTEP = 0x68, 0x70                     # 64 бит: LO, HI (+4)
+R_SWP_STEP, R_SWP_RSTEP = 0x68, 0x70                     # 64 bits: LO, HI (+4)
 R_SWP_HOLDE, R_SWP_HOLDS, R_SWP_MARK = 0x78, 0x7C, 0x80
 R_SWP_TRIG, R_SWP_STAT, R_SWP_CUR = 0x84, 0x88, 0x8C
 
-WAVE_BLEP = 1 << 8   # бит WAVE: фронты с ограниченной полосой
-BLEP_MIN_F32 = 1 << 14  # ниже — INV не помещается в 32 бита, BLEP не нужен
+WAVE_BLEP = 1 << 8   # WAVE bit: band-limited edges
+BLEP_MIN_F32 = 1 << 14  # below this INV does not fit in 32 bits, BLEP is not needed
 
-DACPH_STEPS = 448   # шагов MMCM на период такта (8 * 56)
+DACPH_STEPS = 448   # MMCM steps per clock period (8 * 56)
 
 ID_AWG1 = 0x4157_4731
 
 WAVES = ["sine", "square", "triangle", "saw", "noise", "dc", "twotone", "arb", "multitone"]
 _W_TWO = 6
 _W_ARB = 7
-# мультитон — тот же WAVE = 6, но с меткой ПО WAVE[7:4] = 1 (в PL не используется)
+# multitone: the same WAVE = 6, but with a software tag WAVE[7:4] = 1 (unused in the PL)
 WAVE_TAG_MT = 1 << 4
 
 
 def _hw_wave(name):
     return _W_TWO if name == "multitone" else WAVES.index(name)
 
-# Arb: отсчёты int16 в буфере DDR (awg_buf в DT, sw/boot), PL читает через HP0
-# и выдаёт по отсчёту на такт. Длина кратна 64 отсчётам.
+# Arb: int16 samples in a DDR buffer (awg_buf in the DT, sw/boot), the PL reads them over HP0
+# and outputs one sample per clock. Length is a multiple of 64 samples.
 R_ARB_CTRL, R_ARB_BASE, R_ARB_LEN, R_ARB_STAT, R_ARB_POS = 0xD0, 0xD4, 0xD8, 0xDC, 0xE0
 R_ARB_STEP, R_ARB_CADDR, R_ARB_CDATA = 0xE4, 0xE8, 0xEC
-ARB_CTL_IQ, ARB_CTL_RS = 4, 8   # ARB_CTRL: пары I/Q; пересчёт частоты (STEP)
-ARB_CTL_SEQ = 16                # ARB_CTRL: по таблице сегментов (v3.12+)
-# Секвенсор (битстрим v3.12+): сегменты лежат в буфере подряд, таблица до 256
-# шагов {BASE, LEN, LOOPS, CTRL} — SEQ_ADDR (шаг·4 + слово), SEQ_DATA с
-# автоинкрементом. CTRL: [7:0] следующий шаг, [8] ждать запуска перед первым
-# проходом, [9] маркер (sync arb_mark), [10] стоп после шага. LOOPS = 0 —
-# повторять до запуска, затем следующий шаг.
+ARB_CTL_IQ, ARB_CTL_RS = 4, 8   # ARB_CTRL: I/Q pairs; rate conversion (STEP)
+ARB_CTL_SEQ = 16                # ARB_CTRL: from the segment table (v3.12+)
+# Sequencer (bitstream v3.12+): segments lie back to back in the buffer, a table of up to 256
+# steps {BASE, LEN, LOOPS, CTRL} - SEQ_ADDR (step*4 + word), SEQ_DATA with
+# auto-increment. CTRL: [7:0] next step, [8] wait for a trigger before the first
+# pass, [9] marker (sync arb_mark), [10] stop after the step. LOOPS = 0 -
+# repeat until a trigger, then the next step.
 R_SEQ_ADDR, R_SEQ_DATA = 0xF8, 0xFC
 SEQ_N = 256
 SEQ_WAIT, SEQ_MARK, SEQ_STOP = 0x100, 0x200, 0x400
 SEQ_LOOPS_MAX = 2**32 - 1
-# буфер Arb: узел reserved-memory awg_buf в DT (sw/boot); если узла нет — 512 МБ
-# с 0x2000_0000 (плата 1 ГБ, как было до профиля z010)
+# Arb buffer: reserved-memory node awg_buf in the DT (sw/boot); without the node - 512 MB
+# at 0x2000_0000 (1 GB board, as before the z010 profile)
 ARB_BUF_BASE = 0x2000_0000
-ARB_BUF_SIZE = 0x2000_0000      # 512 МБ = 256M отсчётов
+ARB_BUF_SIZE = 0x2000_0000      # 512 MB = 256M samples
 ARB_BUF_DT = "/proc/device-tree/reserved-memory"
 ARB_ALIGN = 64
 
-# FEATURES (0xC8, v3.16+): что есть в битстриме (профиль сборки)
+# FEATURES (0xC8, v3.16+): what the bitstream contains (build profile)
 R_FEATURES = 0xC8
 FEAT_RESAMP, FEAT_CIC, FEAT_CH2, FEAT_MT = 1, 2, 4, 8
 FEAT_BLEP, FEAT_INVSINC, FEAT_SEQ, FEAT_REF = 16, 32, 64, 128
-FEAT_INTCLK = 256       # такт от PS (без VCXO), v3.17+
+FEAT_INTCLK = 256       # clock from the PS (no VCXO), v3.17+
 FEAT_NAMES = {FEAT_RESAMP: "resamp", FEAT_CIC: "cic", FEAT_CH2: "ch2", FEAT_MT: "multitone",
               FEAT_BLEP: "blep", FEAT_INVSINC: "invsinc", FEAT_SEQ: "seq", FEAT_REF: "ref",
               FEAT_INTCLK: "intclk"}
 PROFILES = {0: "z020", 1: "z010"}
-# до v3.16 регистра нет: набор — по версии
+# before v3.16 there is no such register: the set follows from the version
 _FEAT_SINCE = [(FEAT_BLEP, 0x0003_0006), (FEAT_RESAMP, 0x0003_0009), (FEAT_MT, 0x0003_000A),
                (FEAT_INVSINC, 0x0003_000B), (FEAT_SEQ, 0x0003_000C), (FEAT_REF, 0x0003_000D),
                (FEAT_CH2, 0x0003_000F)]
 
 
 def arb_buf_region():
-    """(база, размер) буфера Arb из DT; (0, 0) — буфера нет или он вне ОЗУ
-    платы (DT от платы с 1 ГБ на плате с 512 МБ: обращение повесило бы PS)."""
+    """(base, size) of the Arb buffer from the DT; (0, 0) - no buffer or it is outside the board's
+    RAM (a DT from a 1 GB board on a 512 MB board: an access would hang the PS)."""
     import glob
 
     def reg(p):
@@ -105,25 +105,25 @@ def arb_buf_region():
         if r and r[1] and (not mem or any(b <= r[0] and r[0] + r[1] <= b + n for b, n in mem)):
             return r
     return 0, 0
-ARB_MODES = ["loop", "single", "seq"]  # по кругу / проход на триггер / секвенсор
-ARB_DIR = "/var/lib/enthru_awg/arb"             # файлы форм (веб-загрузка)
-ARB_SRC_FILE = "/var/lib/enthru_awg/arb_src.json"  # источник формы в буфере
-ARB_NORM = 0.95      # нормировка: пик |x| (|z| для I/Q) -> 0.95 полной шкалы
-ARB_TILE_MAX = 1 << 20  # короче — повторяется до кратной 64 (без шва), длиннее — обрезка
+ARB_MODES = ["loop", "single", "seq"]  # loop / one pass per trigger / sequencer
+ARB_DIR = "/var/lib/enthru_awg/arb"             # waveform files (web upload)
+ARB_SRC_FILE = "/var/lib/enthru_awg/arb_src.json"  # source of the waveform in the buffer
+ARB_NORM = 0.95      # normalization: peak |x| (|z| for I/Q) -> 0.95 of full scale
+ARB_TILE_MAX = 1 << 20  # shorter - repeated up to a multiple of 64 (seamless), longer - truncated
 
 R_TT_FTW, R_TT_POFF, R_TT_AMP = 0x90, 0x98, 0x9C   # TT_FTW: LO, HI (+4)
 
-# Двухтон: тоны на center ∓ spacing/2, тон 2 относительно тона 1 — balance [дБ],
-# phase — фаза тона 2 [°]. Сумма A1 + A2 = 1 (×AMPL): пик без клипа.
+# Two-tone: tones at center -/+ spacing/2, tone 2 relative to tone 1 - balance [dB],
+# phase - phase of tone 2 [deg]. A1 + A2 = 1 (xAMPL): the peak never clips.
 R_BST_CTRL, R_BST_NCYC, R_TRG_CTRL, R_TRG_PERIOD = 0xA0, 0xA4, 0xA8, 0xAC
 R_TRG_DELAY, R_TRG_CMD, R_SYNC_CTRL, R_TRG_STAT = 0xB0, 0xB4, 0xB8, 0xBC
 
-# Бурст: пачка из bst_cycles периодов несущей по триггеру (ncyc), до стопа
-# (inf) или пока внешний вход активен (gated). Вне пачки на выходе — offset.
+# Burst: a packet of bst_cycles carrier periods per trigger (ncyc), until stopped
+# (inf) or while the external input is active (gated). Outside the packet the output is offset.
 BURST_TYPES = ["off", "ncyc", "inf", "gated"]
 TRIG_SOURCES = ["manual", "timer", "ext"]
 SYNC_SOURCES = ["off", "carrier", "burst", "trigger", "marker", "sweep", "arb_start", "arb_play",
-                "arb_mark",   # arb_mark — шаг секвенсора с маркером (v3.12+)
+                "arb_mark",   # arb_mark - sequencer step with a marker (v3.12+)
                 "ch2_carrier", "ch2_burst", "ch2_marker", "ch2_sweep"]   # CH2 (v3.15+)
 TRIG_DEFAULTS = {
     "burst": "off", "bst_cycles": 1,
@@ -132,99 +132,99 @@ TRIG_DEFAULTS = {
 }
 _TICKS_MAX = 2**32 - 1
 
-R_ATT = 0xC0          # PE4302: [5:0] код, 0.5 дБ/LSB; [31] идёт передача
+R_ATT = 0xC0          # PE4302: [5:0] code, 0.5 dB/LSB; [31] transfer in progress
 ATT_MAX_DB = 31.5
 LEVEL_MIN_DB = -100.0
-# Верх частоты выходного сигнала: выше 0.4·fs (49.15 МГц) зеркало fs − f слишком
-# близко и плохо давится ФНЧ платы ЦАП — на выходе биения с частотой fs − 2f.
-# Частота модуляции и девиация FM не ограничиваются (до fs/2).
-FREQ_MAX_REL = 0.4  # ниже амплитуда ЦАП — единицы LSB, уровень неточен
+# Upper output frequency: above 0.4*fs (49.15 MHz) the image fs - f is too
+# close and poorly suppressed by the DAC board low-pass - the output beats at fs - 2f.
+# Modulation frequency and FM deviation are not limited (up to fs/2).
+FREQ_MAX_REL = 0.4  # below this the DAC amplitude is a few LSB, the level is inaccurate
 
 TT_DEFAULTS = {"tt_center": 10e6, "tt_spacing": 10e3, "tt_balance": 0.0, "tt_phase": 0.0}
 
-# Мультитон (битстрим v3.10+): до 8 синусов. Тон k = 0..7 — банк MT
-# 0x100 + 0x10·k: FTW_LO, FTW_HI, POFF, AMP (Q1.15); у тона 0 частота и фаза —
-# FTW/POFF. TT_* — псевдонимы тона 1 и уровней тонов 0/1.
-# mt_tones — 8 записей {on, freq [Гц], level [дБ отн.], phase [°]}; включённые
-# тоны занимают слоты по порядку. mt_norm: sum — Σ уровней = полная шкала (пик
-# без клипа при любых фазах), peak — по пику суммы на общем периоде (для
-# гребёнки с подобранными фазами — на несколько дБ громче; если общий период
-# слишком длинный — как sum). После смены тонов фазы всех тонов сбрасываются.
+# Multitone (bitstream v3.10+): up to 8 sines. Tone k = 0..7 - MT bank
+# 0x100 + 0x10*k: FTW_LO, FTW_HI, POFF, AMP (Q1.15); tone 0 takes frequency and phase from
+# FTW/POFF. TT_* are aliases of tone 1 and of the levels of tones 0/1.
+# mt_tones - 8 entries {on, freq [Hz], level [dB rel.], phase [deg]}; enabled
+# tones take slots in order. mt_norm: sum - sum of levels = full scale (the peak
+# never clips at any phases), peak - by the peak of the sum over the common period (for
+# a comb with chosen phases it is several dB louder; if the common period
+# is too long - same as sum). Changing the tones resets the phases of all tones.
 R_MT = 0x100
 MT_N = 8
 
-# Inv-sinc (битстрим v3.11+): КИХ 17 отводов после AM, до AMPL — компенсация
-# спада ЦАП sinc(f/fs) до invsinc_fmax (коэффициенты — invsinc.py). Уровень
-# при этом ниже на invsinc_loss дБ на всех частотах (пик усиления фильтра = 1).
-# Коэффициенты: INVS_CADDR — номер (0..8), INVS_CDATA — запись Q2.16 с
-# автоинкрементом, действуют по APPLY. После сброса — δ (без коррекции).
+# Inv-sinc (bitstream v3.11+): 17-tap FIR after AM, before AMPL - compensates
+# the DAC sinc(f/fs) droop up to invsinc_fmax (coefficients - invsinc.py). The level
+# is then lower by invsinc_loss dB at all frequencies (filter gain peak = 1).
+# Coefficients: INVS_CADDR - index (0..8), INVS_CDATA - Q2.16 write with
+# auto-increment, take effect on APPLY. After reset - delta (no correction).
 R_INVS_CADDR, R_INVS_CDATA = 0xF0, 0xF4
 INVS_DEFAULTS = {"invsinc": False, "invsinc_fmax": 49.152e6}
-# Опора 10 МГц (битстрим v3.13+): ΣΔ-ЦАП на Vc генератора (J5.12 -> RC ->
-# Vc CVHD-950) и измеритель опоры (J4.15). REF_CTRL: [0] вывод Vc включён (0 —
-# Z, ничего не подаём), [7:2] режим для ПО; REF_DAC — Vc = DAC/2^24 · 3.3 В;
-# REF_GATE — окно измерения в тиках 40 кГц; REF_STAT: [0] опора есть, [31:16]
-# номер окна; REF_NCLK — тактов за окно (номинал 3072·GATE), REF_PHSUM — сумма
-# фаз (такт по модулю 3072 в момент тика опоры − 1536); REF_BW — полоса петли,
-# мГц (хранит ПО). Петля — программная (refloop.py, в веб-сервисе).
-# ref_mode: off — вывод Vc в Z; manual — Vc = ref_vc (0…1 от 3.3 В);
-# lock — подстройка по опоре 10 МГц с полосой ref_bw [Гц].
+# 10 MHz reference (bitstream v3.13+): sigma-delta DAC to the oscillator Vc (J5.12 -> RC ->
+# Vc CVHD-950) and a reference meter (J4.15). REF_CTRL: [0] Vc output enabled (0 -
+# Z, nothing driven), [7:2] mode for the software; REF_DAC - Vc = DAC/2^24 * 3.3 V;
+# REF_GATE - measurement window in 40 kHz ticks; REF_STAT: [0] reference present, [31:16]
+# window number; REF_NCLK - clocks per window (nominal 3072*GATE), REF_PHSUM - sum
+# of phases (clock modulo 3072 at the reference tick - 1536); REF_BW - loop bandwidth,
+# mHz (stored by the software). The loop is in software (refloop.py, in the web service).
+# ref_mode: off - Vc output in Z; manual - Vc = ref_vc (0...1 of 3.3 V);
+# lock - tracking the 10 MHz reference with bandwidth ref_bw [Hz].
 R_REF_CTRL, R_REF_DAC, R_REF_GATE, R_REF_STAT = 0x180, 0x184, 0x188, 0x18C
 R_REF_NCLK, R_REF_PHSUM, R_REF_BW = 0x190, 0x194, 0x198
 REF_MODES = ["off", "manual", "lock"]
 REF_DEFAULTS = {"ref_mode": "off", "ref_vc": 0.5, "ref_bw": 0.1}
 REF_FREQ = 10e6
-REF_TICK = 40e3            # 10 МГц / 250 = 122.88 МГц / 3072
+REF_TICK = 40e3            # 10 MHz / 250 = 122.88 MHz / 3072
 REF_DIV = 3072
 REF_VDD = 3.3
 REF_BW_MIN, REF_BW_MAX = 0.01, 0.5
 
-# Второй канал (битстрим v3.15+): DAC2, ch2_core. Банк CH2 = адрес CH1 + 0x200
+# Channel 2 (bitstream v3.15+): DAC2, ch2_core. CH2 bank = CH1 address + 0x200
 # (FTW, POFF, WAVE, DUTY, AMPL, OFFS, MOD*, SWP*, BST*); CTRL, ROUTE, SWP_TRIG —
-# сразу, остальное — общим APPLY вместе с CH1.
+# immediately, the rest - with the common APPLY together with CH1.
 R_CH2 = 0x200
-R_CH2_MODE, R_ROUTE = 0x200, 0x204   # ROUTE: [0] CH1 на DAC2 (CH2 на DAC1), [1] сложение
-ARB_CTL_DUAL = 32               # ARB_CTRL: пары -> I на CH1, Q на CH2 (без переноса)
-# dds — свой DDS (свои модуляции, свип, бурст); track — фаза CH1 (свип/FM/PM/бурст)
-# + ch2_phase; copy — форма CH1 со своим уровнем (ch2_ampl < 0 — инверсия);
-# arb — Q (правый канал) пар Arb
+R_CH2_MODE, R_ROUTE = 0x200, 0x204   # ROUTE: [0] CH1 to DAC2 (CH2 to DAC1), [1] combine
+ARB_CTL_DUAL = 32               # ARB_CTRL: pairs -> I to CH1, Q to CH2 (no upconversion)
+# dds - own DDS (own modulation, sweep, burst); track - CH1 phase (sweep/FM/PM/burst)
+# + ch2_phase; copy - CH1 waveform with its own level (ch2_ampl < 0 - inverted);
+# arb - Q (right channel) of Arb pairs
 CH2_MODES = ["dds", "track", "copy", "arb"]
-CH2_WAVES = ["sine", "square", "triangle", "saw", "noise", "dc"]   # меандр/пила без BLEP
+CH2_WAVES = ["sine", "square", "triangle", "saw", "noise", "dc"]   # square/saw without BLEP
 CH2_DEFAULTS = {"ch2_on": False, "ch2_mode": "dds", "ch2_wave": "sine", "ch2_freq": 1e6,
                 "ch2_ampl": 1.0, "ch2_offset": 0.0, "ch2_phase": 0.0, "ch2_duty": 0.5}
-ROUTE_DEFAULTS = {"route_ch1": "dac1", "combine": False}    # dac1 — через PE4302, dac2 — DC
+ROUTE_DEFAULTS = {"route_ch1": "dac1", "combine": False}    # dac1 - through the PE4302, dac2 - DC
 COUPLE_DEFAULTS = {"ch2_fcouple": "off", "ch2_fratio": 1.0, "ch2_foffset": 0.0,
-                   "ch2_acouple": False}                    # связь частоты / амплитуды (ПО)
+                   "ch2_acouple": False}                    # frequency / amplitude coupling (software)
 FCOUPLE_TYPES = ["off", "ratio", "offset"]
 MT_NORMS = ["sum", "peak"]
 MT_PHASES = ["zero", "schroeder", "random"]
 MT_LEVEL_MIN = -80.0
-MT_PEAK_MARGIN = 1.01     # запас к оценке пика (норма peak)
-MT_PEAK_POINTS = 1 << 20  # больше точек на общем периоде — норма sum
+MT_PEAK_MARGIN = 1.01     # margin on the peak estimate (peak norm)
+MT_PEAK_POINTS = 1 << 20  # more points over the common period - sum norm
 MT_DEFAULTS = {
     "mt_tones": [{"on": k < 4, "freq": 9.985e6 + 10e3 * k, "level": 0.0, "phase": 0.0}
                  for k in range(MT_N)],
     "mt_norm": "sum",
 }
 
-# Модуляция. В PL: тип (MOD[2:0]) и форма источника (MOD[10:8]).
+# Modulation. In the PL: type (MOD[2:0]) and source shape (MOD[10:8]).
 MOD_TYPES = ["off", "am", "fm", "pm", "fsk", "psk", "pwm"]
 _MT_OFF, _MT_AM, _MT_FM, _MT_PM, _MT_PWM = 0, 1, 2, 3, 4
 MOD_SHAPES = ["sine", "square", "triangle", "ramp_up", "ramp_down", "noise"]
-_SH_USQ, _SH_PRBS = 6, 7          # униполярные источники для FSK/PSK
-KEY_SOURCES = ["rate", "prbs"]    # FSK/PSK: чередование с частотой mod_freq / PRBS-15
-BLEP_FM_MAX_RATIO = 1.05          # BLEP при FM/FSK — только при малой девиации
+_SH_USQ, _SH_PRBS = 6, 7          # unipolar sources for FSK/PSK
+KEY_SOURCES = ["rate", "prbs"]    # FSK/PSK: alternation at mod_freq / PRBS-15
+BLEP_FM_MAX_RATIO = 1.05          # BLEP with FM/FSK - only at small deviation
 
-# Свип. В PL аккумулятор идёт от START к STOP: лин. — коды FTW,
-# лог. — log2(FTW)·2^42; шаг — 2^-32 кода за такт, не больше 2^63-1.
+# Sweep. In the PL the accumulator runs from START to STOP: lin. - FTW codes,
+# log. - log2(FTW)*2^42; step - 2^-32 code per clock, at most 2^63-1.
 SWEEP_TYPES = ["off", "lin", "log"]
 SWEEP_DEFAULTS = {
     "sweep": "off", "swp_start": 1e3, "swp_stop": 1e6, "swp_time": 1.0,
     "swp_return": 0.0, "swp_hold_stop": 0.0, "swp_hold_start": 0.0,
     "swp_single": False, "swp_marker": 0.0,
 }
-SWP_LOG_FMIN = 0.01        # Гц, нижняя граница лог. свипа
-SWP_TIME_MAX = 10000.0     # с
+SWP_LOG_FMIN = 0.01        # Hz, lower limit of a log sweep
+SWP_TIME_MAX = 10000.0     # s
 _STEP_MAX = 2**63 - 1
 
 MOD_DEFAULTS = {
@@ -241,10 +241,10 @@ class AwgError(Exception):
 
 
 class _SimRegs:
-    """Модель регистров для отладки без платы (поведение как у awg_regs)."""
+    """Register model for debugging without a board (behaves like awg_regs)."""
 
     def __init__(self):
-        prof = os.environ.get("AWG_SIM_PROFILE", "")       # отладка гейтинга без платы
+        prof = os.environ.get("AWG_SIM_PROFILE", "")       # gating debug without a board
         self.r = {R_ID: ID_AWG1, R_VERSION: 0x0003_0011, R_SEQ_ADDR: 0,
                   R_FEATURES: {"z010": 0x1000_00FE, "z010i": 0x1000_017E}.get(prof, 0x0000_00FD),
                   R_ARB_STEP: 0x8000_0000, R_ARB_CADDR: 0, R_ARB_CTRL: 0, R_ARB_BASE: ARB_BUF_BASE, R_ARB_LEN: 64, R_ARB_STAT: 0, R_ARB_POS: 0, R_ATT: 0, R_BST_NCYC: 1, R_TRG_PERIOD: 122880,
@@ -262,7 +262,7 @@ class _SimRegs:
         self.r.update({R_REF_CTRL: 0, R_REF_DAC: 0x80_0000, R_REF_GATE: 4000, R_REF_STAT: 0,
                        R_REF_NCLK: 0, R_REF_PHSUM: 0, R_REF_BW: 100})
         self.r[R_INVS_CADDR] = 0
-        # банк CH2 (0x200 + адрес CH1)
+        # CH2 bank (0x200 + CH1 address)
         self.r2 = {0x00: 0, 0x04: 0, R_CTRL: 0, R_FTW_LO: 0, R_FTW_HI: 0, R_POFF: 0, R_WAVE: 0,
                    R_DUTY: 0x8000_0000, R_AMPL: 0x7FFF, R_OFFS: 0, R_MOD: 0, R_MOD_FTW: 0,
                    R_MOD_FTW_HI: 0, R_MOD_DEV: 0, R_MOD_AMC: 0x7FFF, R_BST_CTRL: 0, R_BST_NCYC: 1}
@@ -394,8 +394,8 @@ class _SimRegs:
 
 
 def _to_i16(a, iq, chunk=1 << 22):
-    """Форма -> int16 (I/Q — чередуются), кусками, без больших временных
-    массивов: float/complex — шкала ±1, целые — коды."""
+    """Waveform -> int16 (I/Q interleaved), in chunks, without large temporary
+    arrays: float/complex - scale +/-1, integers - codes."""
     import numpy as np
     if a.dtype == np.dtype("<i2") and not iq:
         return a
@@ -403,7 +403,7 @@ def _to_i16(a, iq, chunk=1 << 22):
     for i in range(0, a.size, chunk):
         c = a[i:i + chunk]
         if iq and c.dtype == np.complex64:
-            f = c.view(np.float32) * np.float32(32767)    # I, Q уже чередуются
+            f = c.view(np.float32) * np.float32(32767)    # I, Q already interleaved
             np.rint(f, out=f)
             np.clip(f, -32768, 32767, out=f)
             out[2 * i: 2 * (i + c.size)] = f
@@ -418,11 +418,11 @@ def _to_i16(a, iq, chunk=1 << 22):
 
 
 class _ArrWave:
-    """Массив как arbfile.Wave (для arb_seq_load): chunks/peak/n/iq."""
+    """Array as an arbfile.Wave (for arb_seq_load): chunks/peak/n/iq."""
 
     def __init__(self, a):
         self.a, self.n, self.iq = a, a.size, a.dtype.kind == "c"
-        self.scale = 1.0 / 32767 if a.dtype.kind in "iu" else 1.0   # коды -> ±1
+        self.scale = 1.0 / 32767 if a.dtype.kind in "iu" else 1.0   # codes -> +/-1
 
     def chunks(self, start=0, count=None, size=1 << 21):
         end = self.n if count is None else min(self.n, start + count)
@@ -436,8 +436,8 @@ class _ArrWave:
 
 
 class _ArbBuf:
-    """Буфер Arb в DDR через /dev/mem (O_SYNC — некэшируемо: PL видит запись
-    сразу). Отображается при первом обращении. sim — массив в памяти."""
+    """Arb buffer in DDR through /dev/mem (O_SYNC - uncached: the PL sees a write
+    immediately). Mapped on first access. sim - an in-memory array."""
 
     def __init__(self, sim=False, dev="/dev/mem", base=ARB_BUF_BASE, size=ARB_BUF_SIZE):
         self.sim, self.dev, self.m = sim, dev, None
@@ -468,7 +468,7 @@ class _ArbBuf:
             np.frombuffer(self.m, dtype=np.uint8)[off:off + b.size] = b
 
     def read(self, off, n):
-        """n отсчётов int16 с байтового смещения off (копия)."""
+        """n int16 samples from byte offset off (a copy)."""
         np = self._map()
         return np.frombuffer(self.m, dtype="<i2", count=n, offset=off).copy()
 
@@ -484,9 +484,9 @@ class _MemRegs:
                                mmap.PROT_READ | mmap.PROT_WRITE, offset=BASE)
         finally:
             os.close(fd)
-        # доступ строго 32-битными словами: struct.pack_into/unpack_from
-        # делают две 16-битные транзакции, а регистры не смотрят WSTRB —
-        # запись срабатывала дважды (ARB_CDATA, импульсные команды)
+        # access strictly in 32-bit words: struct.pack_into/unpack_from
+        # make two 16-bit transactions, and the registers ignore WSTRB -
+        # the write fired twice (ARB_CDATA, pulse commands)
         self.w = memoryview(self.m).cast("I")
 
     def read(self, off):
@@ -511,9 +511,9 @@ def _clamp(x, lo, hi):
 
 
 class Awg:
-    """Высокоуровневый доступ. Все величины — в физических единицах:
-    freq [Гц], ampl и offset — доли полной шкалы ЦАП (-1..1),
-    duty — доля периода (0..1), phase — градусы."""
+    """High-level access. All quantities are in physical units:
+    freq [Hz], ampl and offset - fractions of the DAC full scale (-1..1),
+    duty - fraction of the period (0..1), phase - degrees."""
 
     def __init__(self, sim=False, dev="/dev/mem"):
         self.sim = sim
@@ -531,42 +531,42 @@ class Awg:
         self.profile = PROFILES.get(self.features >> 28, "?")
         self.fs = self.regs.read(R_FS)
         self.fmax = FREQ_MAX_REL * self.fs
-        self.bandlimit = True   # желание пользователя; в железе — только если f достаточна
-        self.level_auto = False # UI: уровень одним числом (ЦАП + аттенюатор)
+        self.bandlimit = True   # what the user wants; in hardware - only if f is high enough
+        self.level_auto = False # UI: level as one number (DAC + attenuator)
         if self.version < 0x0003_0006:
             raise AwgError("битстрим v%d.%d устарел — нужен v3.6+"
                            % (self.version >> 16, self.version & 0xFFFF))
         self.mod = dict(MOD_DEFAULTS)
-        self._duty_saved = 0x8000_0000   # скважность меандра на время PWM
+        self._duty_saved = 0x8000_0000   # square duty cycle during PWM
         self._load_mod()
         self.swp = dict(SWEEP_DEFAULTS)
-        self._swp_last = (None, None)   # (регистры, параметры) последней записи
+        self._swp_last = (None, None)   # (registers, parameters) of the last write
         self._load_sweep()
         self.tt = dict(TT_DEFAULTS)
         self._load_tt()
         self.invs = dict(INVS_DEFAULTS)
-        self._invs_q = None      # коэффициенты, записанные для self.invs
+        self._invs_q = None      # coefficients written for self.invs
         self._load_invs()
         self.mt = copy.deepcopy(MT_DEFAULTS)
-        self._mt_last = (None, None)   # (регистры, параметры) последней записи
+        self._mt_last = (None, None)   # (registers, parameters) of the last write
         self._load_mt()
         self.trg = dict(TRIG_DEFAULTS)
         self._load_trig()
         self.arb_base, self.arb_size = (ARB_BUF_BASE, ARB_BUF_SIZE) if sim else arb_buf_region()
         self.arbbuf = _ArbBuf(sim, dev, self.arb_base, self.arb_size)
-        self.arb_src_len = 0     # длина загруженной формы до выравнивания (отсчётов)
-        self._arb_coef = False   # коэффициенты интерполятора загружены в PL
-        self.arb_cic = None      # z010: план программного пересчёта (cicresamp.plan + src_rate)
-        self._arb_restoring = None   # снимок Arb, пока restore() грузит буфер в фоне
-        self.arb_lock = threading.Lock()   # одна загрузка буфера за раз
+        self.arb_src_len = 0     # length of the loaded waveform before alignment (samples)
+        self._arb_coef = False   # interpolator coefficients loaded into the PL
+        self.arb_cic = None      # z010: software resampling plan (cicresamp.plan + src_rate)
+        self._arb_restoring = None   # Arb snapshot while restore() loads the buffer in the background
+        self.arb_lock = threading.Lock()   # one buffer load at a time
         self.arb_src_file = None if sim else ARB_SRC_FILE
         self._arb_src_sim = None
         self.ref = dict(REF_DEFAULTS)
-        self.ref_kv = None       # крутизна Vc: доля частоты на единицу ref_vc (refloop)
-        self.ref_loop = None     # refloop.RefLoop, если петля запущена (веб-сервис)
+        self.ref_kv = None       # Vc slope: fraction of frequency per unit of ref_vc (refloop)
+        self.ref_loop = None     # refloop.RefLoop if the loop is running (web service)
         self._load_ref()
-        self.seq = None          # секвенсор: {"segs", "iq", "rate", "steps"} после arb_seq_load
-        # второй канал (v3.15+): параметры, модуляция, свип, бурст, маршрут, связки (ПО)
+        self.seq = None          # sequencer: {"segs", "iq", "rate", "steps"} after arb_seq_load
+        # channel 2 (v3.15+): parameters, modulation, sweep, burst, route, couplings (software)
         self.ch2 = dict(CH2_DEFAULTS)
         self.mod2 = dict(MOD_DEFAULTS)
         self.swp2 = dict(SWEEP_DEFAULTS)
@@ -578,15 +578,15 @@ class Awg:
             self._ch2_load()
 
     def _load_mod(self, b=0, m=None):
-        """Восстановить параметры модуляции из регистров (после перезапуска).
-        b — база банка (0 — CH1, R_CH2 — CH2), m — словарь для результата."""
+        """Restore modulation parameters from the registers (after a restart).
+        b - bank base (0 - CH1, R_CH2 - CH2), m - dict for the result."""
         rd = lambda off: self.regs.read(off + b)  # noqa: E731
         m = self.mod if m is None else m
         v = rd(R_MOD)
         t, sh = v & 7, v >> 8 & 7
         dev = _s32(rd(R_MOD_DEV))
         amc = _s16(rd(R_MOD_AMC))
-        if t == _MT_OFF:     # остальные регистры могут быть нулевыми — оставить прежние
+        if t == _MT_OFF:     # other registers may be zero - keep the previous ones
             m["mod"] = "off"
             return
         m["mod_freq"] = (rd(R_MOD_FTW) | (rd(R_MOD_FTW_HI) & 0xFFFF) << 32) * self.fs / 2**48
@@ -623,7 +623,7 @@ class Awg:
         return self.regs.read(off) | (self.regs.read(off + 4) & hi_mask) << 32
 
     def _load_trig(self):
-        """Бурст / триггер / sync из регистров."""
+        """Burst / trigger / sync from the registers."""
         rd, t = self.regs.read, self.trg
         b = rd(R_BST_CTRL)
         t["burst"] = "off" if not b & 1 else "gated" if b & 2 else (
@@ -659,7 +659,7 @@ class Awg:
         return {
             R_BST_CTRL: (0 if b == "off" else 1) | (2 if b == "gated" else 0),
             R_BST_NCYC: 0 if b == "inf" else t["bst_cycles"],
-            # TRG_CTRL[8]: триггер запускает и одиночный свип
+            # TRG_CTRL[8]: the trigger also starts a single sweep
             R_TRG_CTRL: TRIG_SOURCES.index(t["trig_src"]) | (0x10 if t["trig_edge"] == "fall" else 0)
                         | (0x100 if sweep_single else 0),
             R_TRG_PERIOD: int(round(t["trig_period"] * self.fs)),
@@ -667,7 +667,7 @@ class Awg:
             R_SYNC_CTRL: SYNC_SOURCES.index(t["sync_src"]) | (0x100 if t["sync_inv"] else 0),
         }
 
-    # ---- опора 10 МГц (v3.13+) -------------------------------------------------
+    # ---- 10 MHz reference (v3.13+) ---------------------------------------------
     def _ref_avail(self):
         return bool(self.features & FEAT_REF)
 
@@ -678,7 +678,7 @@ class Awg:
         c = rd(R_REF_CTRL)
         tag = c >> 2 & 0x3F
         self.ref["ref_mode"] = REF_MODES[tag] if c & 1 and 0 < tag < len(REF_MODES) else "off"
-        if self.ref["ref_mode"] != "lock":         # в lock Vc ведёт петля, не пользователь
+        if self.ref["ref_mode"] != "lock":         # in lock Vc is driven by the loop, not by the user
             self.ref["ref_vc"] = (rd(R_REF_DAC) & 0xFF_FFFF) / 2**24
         self.ref["ref_bw"] = rd(R_REF_BW) / 1000.0 or REF_DEFAULTS["ref_bw"]
 
@@ -690,20 +690,20 @@ class Awg:
         return r
 
     def _ref_write(self, r, prev):
-        """Режим/Vc/полоса — в регистры. Вызывать под self.lock."""
+        """Mode/Vc/bandwidth -> registers. Call under self.lock."""
         wr = self.regs.write
         wr(R_REF_BW, int(round(r["ref_bw"] * 1000)))
         if r["ref_mode"] == "manual" or (r["ref_mode"] == "lock" and prev != "lock"):
-            wr(R_REF_DAC, int(r["ref_vc"] * 2**24))      # lock стартует с ref_vc
+            wr(R_REF_DAC, int(r["ref_vc"] * 2**24))      # lock starts from ref_vc
         wr(R_REF_CTRL, 0 if r["ref_mode"] == "off" else 1 | REF_MODES.index(r["ref_mode"]) << 2)
 
     def ref_dac_write(self, u):
-        """Vc (0…1) — для петли refloop."""
+        """Vc (0...1) - for the refloop loop."""
         self.regs.write(R_REF_DAC, int(_clamp(u, 0.0, 1.0 - 2**-24) * 2**24))
 
     def ref_measure(self):
-        """Последнее окно измерителя: dict(seq, ok, gate, nclk, phsum) или None,
-        если окно сменилось во время чтения."""
+        """Last meter window: dict(seq, ok, gate, nclk, phsum) or None
+        if the window changed during the read."""
         with self.lock:
             return self._ref_measure()
 
@@ -720,11 +720,11 @@ class Awg:
         st = dict(self.ref, ref_avail=True, ref_kv=self.ref_kv)
         st["ref_vc_now"] = (self.regs.read(R_REF_DAC) & 0xFF_FFFF) / 2**24
         st["ref_vc_volt"] = st["ref_vc_now"] * REF_VDD
-        m = self._ref_measure() or {"ok": False}     # вызывается из state() под self.lock
+        m = self._ref_measure() or {"ok": False}     # called from state() under self.lock
         st["ref_present"] = m["ok"]
         if m["ok"] and m.get("nclk"):
             nom = REF_DIV * m["gate"]
-            st["ref_ferr_ppb"] = (m["nclk"] - nom) / nom * 1e9   # + — такт быстрее опоры
+            st["ref_ferr_ppb"] = (m["nclk"] - nom) / nom * 1e9   # + means the clock is faster than the reference
         else:
             st["ref_ferr_ppb"] = None
         lp = self.ref_loop
@@ -732,28 +732,28 @@ class Awg:
                                           "ref_phase_ns": None, "ref_locked": False})
         return st
 
-    # ---- сохранение / восстановление настроек ----------------------------
+    # ---- saving / restoring settings ---------------------------------------
     _SNAP_KEYS = (("wave", "ampl", "offset", "duty", "phase", "bandlimit")
                   + tuple(MOD_DEFAULTS) + tuple(SWEEP_DEFAULTS) + tuple(TT_DEFAULTS)
                   + tuple(MT_DEFAULTS) + tuple(INVS_DEFAULTS) + tuple(TRIG_DEFAULTS))
     _SNAP_REF = tuple(REF_DEFAULTS)
 
     def snapshot(self):
-        """Все настройки, которые задаёт пользователь (для restore())."""
+        """All settings set by the user (for restore())."""
         st = self.state()
         d = {k: st[k] for k in self._SNAP_KEYS}
-        if st["wave"] not in ("twotone", "multitone"):   # там частоты — свои
+        if st["wave"] not in ("twotone", "multitone"):   # it has its own frequencies
             d["freq"] = st["freq"]
         d.update(enabled=st["enabled"], atten=st["atten"], dac_phase=st["dac_phase"],
                  level_auto=st["level_auto"])
         if st.get("ref_avail"):
             d["ref"] = {k: st[k] for k in self._SNAP_REF}
-            if st["ref_mode"] == "lock":           # перезапуск — с последнего Vc
+            if st["ref_mode"] == "lock":           # restart from the last Vc
                 d["ref"]["ref_vc"] = st["ref_vc_now"]
             d["ref"]["ref_kv"] = self.ref_kv
         if st.get("ch2_avail"):
             d["ch2"] = {k: st[k] for k in self.CH2_KEYS}
-        if self._arb_restoring:                # буфер ещё грузится — сохранять как было
+        if self._arb_restoring:                # the buffer is still loading - save it as it was
             d["arb"] = self._arb_restoring
         elif "arb_on" in st:
             src = st.get("arb_src")
@@ -783,7 +783,7 @@ class Awg:
             self._arb_restoring = None
 
     def restore(self, d):
-        """Применить снимок snapshot(); неизвестные ключи игнорируются."""
+        """Apply a snapshot() snapshot; unknown keys are ignored."""
         d = dict(d)
         en, att, ph = d.pop("enabled", False), d.pop("atten", None), d.pop("dac_phase", None)
         arb = d.pop("arb", None)
@@ -797,13 +797,13 @@ class Awg:
             except (AwgError, TypeError, ValueError) as e:
                 print("опора: не удалось восстановить: %s" % e, flush=True)
         if arb and arb.get("src") and self.version >= 0x0003_0008:
-            # буфер DDR после перезагрузки пуст — загрузить снова, в фоне: на z010
-            # пересчёт большой записи — десятки секунд, веб не должен ждать
+            # the DDR buffer is empty after a reboot - load it again, in the background: on z010
+            # resampling a large recording takes tens of seconds, the web must not wait
             self._arb_restoring = arb
             threading.Thread(target=self._arb_restore, args=(arb,), daemon=True).start()
         self.level_auto = bool(d.pop("level_auto", False))
         params = {k: v for k, v in d.items() if k in self._SNAP_KEYS or k == "freq"}
-        if params.get("wave") in ("twotone", "multitone"):   # сначала выйти из модуляции/свипа
+        if params.get("wave") in ("twotone", "multitone"):   # leave modulation/sweep first
             params["mod"], params["sweep"] = "off", "off"
         self.set(**params)
         if ch2 and self._ch2_avail():
@@ -825,15 +825,15 @@ class Awg:
             raise AwgError("Arb: нет буфера awg_buf в device tree (или он вне ОЗУ) — sw/boot/mk_awg_dtb.sh")
 
     def output_on(self):
-        """Включён ли выход хоть одного канала (индикация D3)."""
+        """Whether the output of at least one channel is on (D3 indication)."""
         on = bool(self.regs.read(R_CTRL) & 1)
         if not on and self._ch2_avail():
             on = bool(self.regs.read(R_CH2 + R_CTRL) & 1)
         return on
 
     def arb_fits(self, n, iq, rate=None):
-        """Поместится ли запись n отсчётов с частотой rate в буфер (z010 —
-        после пересчёта к fs/2^k)."""
+        """Whether a recording of n samples at rate fits into the buffer (z010 -
+        after resampling to fs/2^k)."""
         if rate and not self.features & FEAT_RESAMP and self.features & FEAT_CIC:
             import cicresamp
             try:
@@ -848,18 +848,18 @@ class Awg:
             raise AwgError("Arb: пересчёт частоты и I/Q — нужен битстрим v3.9+")
 
     def _arb_step_hw(self, rate):
-        """(rs, STEP) для частоты в PL; CIC (z010) — только fs/2^k."""
+        """(rs, STEP) for the rate in the PL; CIC (z010) - fs/2^k only."""
         rs, step = self._arb_step(rate)
         if rs and not self.features & FEAT_RESAMP and step & (step - 1):
             raise AwgError("Arb: частота %g Гц — в этом битстриме только fs/2^k" % rate)
         return rs, step
 
     def _arb_src(self, w, start, n, g, rate, iq, periodic):
-        """Форма для буфера: (chunks(), отсчётов, частота в PL, план CIC или None).
+        """Waveform for the buffer: (chunks(), samples, rate in the PL, CIC plan or None).
 
-        С полифазным ресемплером (z020) — как есть, PL пересчитывает любую
-        частоту. Профиль z010 (CIC ×2^k): программа пересчитывает запись к
-        Fc = fs/2^k (cicresamp, с компенсацией спада CIC), PL — Fc -> fs."""
+        With the polyphase resampler (z020) - as is, the PL converts any
+        rate. Profile z010 (CIC x2^k): software resamples the recording to
+        Fc = fs/2^k (cicresamp, with CIC droop compensation), the PL does Fc -> fs."""
         rate = float(self.fs if rate is None else rate)
         chunks = lambda: (c * g if g != 1.0 else c for c in w.chunks(start, n))  # noqa: E731
         if self.features & FEAT_RESAMP or abs(rate - self.fs) <= 1e-6 * self.fs \
@@ -879,7 +879,7 @@ class Awg:
         return st.chunks, st.n_out, p["fc"], p
 
     def _arb_load_coef(self):
-        """Коэффициенты интерполятора (resamp.py) — в BRAM отводов PL."""
+        """Interpolator coefficients (resamp.py) -> the PL tap BRAM."""
         if self._arb_coef or not self.features & FEAT_RESAMP:
             return
         import resamp
@@ -892,7 +892,7 @@ class Awg:
         self._arb_coef = True
 
     def _arb_step(self, rate):
-        """(rs, STEP) для частоты отсчётов rate (None — fs)."""
+        """(rs, STEP) for sample rate rate (None - fs)."""
         rate = float(self.fs if rate is None else rate)
         rs = abs(rate - self.fs) > 1e-6 * self.fs
         if not 0 < rate <= self.fs * (1 + 1e-6):
@@ -904,23 +904,23 @@ class Awg:
 
     @staticmethod
     def _arb_layout(n, iq, periodic):
-        """Длина n отсчётов -> (повторов, взять, дополнить нулями): в буфере
-        rep·keep + pad, кратно 64 словам."""
+        """Length of n samples -> (repeats, keep, zero padding): in the buffer
+        rep*keep + pad, a multiple of 64 words."""
         if n <= 0:
             raise AwgError("Arb: пустая форма")
-        g = ARB_ALIGN // 2 if iq else ARB_ALIGN     # кратность в отсчётах
+        g = ARB_ALIGN // 2 if iq else ARB_ALIGN     # multiple in samples
         rep, keep, pad = 1, n, 0
         if n % g:
             if periodic and n <= ARB_TILE_MAX:
-                rep = g // math.gcd(n, g)           # целое число повторов — без шва
+                rep = g // math.gcd(n, g)           # whole number of repeats - seamless
             elif periodic:
-                keep = n - n % g                    # длинная запись: хвост < 64 слов
+                keep = n - n % g                    # long recording: tail < 64 words
             else:
                 pad = g - n % g
         return rep, keep, pad
 
     def _arb_write(self, off, chunks, iq, layout):
-        """Записать форму в буфер с байтового смещения off потоком."""
+        """Stream a waveform into the buffer from byte offset off."""
         import numpy as np
         rep, keep, pad = layout
         wps = 2 if iq else 1
@@ -942,9 +942,9 @@ class Awg:
             self.arbbuf.write(off, np.zeros(pad * wps, "<i2"))
 
     def _arb_put(self, w, start, n, g, rate, periodic):
-        """Записать форму в буфер DDR потоком. w — источник (arbfile.Wave /
-        _ArrWave: chunks(start, count), iq), n — отсчётов с start, g —
-        множитель. Возвращает длину в буфере (отсчётов)."""
+        """Stream a waveform into the DDR buffer. w - source (arbfile.Wave /
+        _ArrWave: chunks(start, count), iq), n - samples from start, g -
+        gain. Returns the length in the buffer (samples)."""
         self._need_arb()
         iq = w.iq
         chunks, n_hw, rate_hw, cic = self._arb_src(w, start, n, g, rate, iq, periodic)
@@ -953,7 +953,7 @@ class Awg:
             self._need_arb_rs()
         layout = self._arb_layout(n_hw, iq, periodic)
         rep, keep, pad = layout
-        wps = 2 if iq else 1                        # слов на отсчёт
+        wps = 2 if iq else 1                        # words per sample
         total = keep * rep + pad
         if total * wps * 2 > self.arb_size:
             raise AwgError("Arb: %d отсчётов не помещается в буфер (%d)"
@@ -963,7 +963,7 @@ class Awg:
                 self.regs.write(R_ARB_CTRL, 0)
                 if rs:
                     self._arb_load_coef()
-            self.seq = None                         # сегменты секвенсора затёрты
+            self.seq = None                         # sequencer segments overwritten
             self.arb_cic = None
             self._arb_write(0, chunks, iq, layout)
             with self.lock:
@@ -977,25 +977,25 @@ class Awg:
                 self.arb_cic = cic
         return total
 
-    # ---- секвенсор (v3.12+) ----------------------------------------------------
+    # ---- sequencer (v3.12+) ----------------------------------------------------
     def _need_seq(self):
         if not self.features & FEAT_SEQ:
             raise AwgError("Arb: секвенсор — нужен битстрим v3.12+")
 
     def arb_seq_load(self, segs, rate=None, normalize=True, gain=1.0, periodic=False):
-        """Загрузить сегменты секвенсора в буфер подряд.
+        """Load sequencer segments into the buffer back to back.
 
-        segs — список: путь к файлу, dict {path, fmt, rate, start, count, name}
-        (как arb_load_file) или массив (как arb_load; частота — rate).
-        Частота отсчётов у всех сегментов должна совпадать (один пересчёт на
-        всё); если хоть один сегмент I/Q — все играются как I/Q (вещественные
-        — I, Q = 0). normalize — общий пик всех сегментов к 0.95 полной шкалы
-        (соотношение уровней сохраняется), затем × gain. Длина сегмента
-        дополняется нулями до кратной 64 словам (periodic — повторяется целое
-        число раз, как в arb_load). Шаги — по одному на сегмент по порядку,
-        по кругу; задать свои — arb_seq_set(). Воспроизведение
-        останавливается; запуск — arb_start("seq"). Источник сохраняется,
-        если все сегменты — файлы."""
+        segs - list: file path, dict {path, fmt, rate, start, count, name}
+        (like arb_load_file) or an array (like arb_load; rate - rate).
+        All segments must have the same sample rate (one resampling for
+        all); if at least one segment is I/Q, all are played as I/Q (real ones
+        - I, Q = 0). normalize - common peak of all segments to 0.95 of full scale
+        (level ratios are kept), then x gain. Segment length
+        is zero-padded to a multiple of 64 words (periodic - repeated a whole
+        number of times, as in arb_load). Steps - one per segment in order,
+        in a loop; set your own with arb_seq_set(). Playback
+        stops; start with arb_start("seq"). The source is saved
+        if all segments are files."""
         import arbfile
         import numpy as np
         self._need_seq()
@@ -1040,7 +1040,7 @@ class Awg:
             pk = max(w.peak(st, n) for w, st, n, _ in waves)
             if pk > 0:
                 g *= ARB_NORM / pk
-        # z010: каждый сегмент пересчитывается программой к fs/2^k (план общий)
+        # z010: each segment is resampled in software to fs/2^k (shared plan)
         hw = [self._arb_src(w, st, n, g, rate, w.iq, periodic) for w, st, n, _ in waves]
         rate_hw, cic = hw[0][2], hw[0][3]
         rs, step = self._arb_step_hw(rate_hw)
@@ -1114,17 +1114,17 @@ class Awg:
         return out
 
     def arb_seq_set(self, steps, _save=True):
-        """Таблица шагов секвенсора: список dict
-          seg   — номер сегмента (или имя),
-          loops — повторов (0 — повторять до запуска, затем следующий шаг;
-                  переход на границе прохода, после уже прочитанных в FIFO
-                  ~4096 отсчётов),
-          wait  — перед первым проходом шага ждать запуска (как у бурста),
-          mark  — маркер на выходе sync (sync_src = arb_mark) во время шага,
-          stop  — после шага остановиться (выход 0, до arb_start),
-          next  — номер следующего шага (по умолчанию следующий, после
-                  последнего — 0).
-        Если секвенсор играет — перезапускается с шага 0."""
+        """Sequencer step table: list of dicts
+          seg   - segment number (or name),
+          loops - repeats (0 - repeat until a trigger, then the next step;
+                  the switch happens at a pass boundary, after the ~4096 samples
+                  already read into the FIFO),
+          wait  - wait for a trigger before the step's first pass (like burst),
+          mark  - marker on the sync output (sync_src = arb_mark) during the step,
+          stop  - stop after the step (output 0, until arb_start),
+          next  - number of the next step (default: the following one, after
+                  the last - 0).
+        If the sequencer is playing, it restarts from step 0."""
         self._need_seq()
         if not self.seq:
             raise AwgError("Arb: сегменты секвенсора не загружены")
@@ -1140,7 +1140,7 @@ class Awg:
                     self.regs.write(R_SEQ_DATA, v)
             c = self.regs.read(R_ARB_CTRL)
             if c & ARB_CTL_SEQ and c & 1:
-                self.regs.write(R_ARB_CTRL, c)         # перезапуск с шага 0
+                self.regs.write(R_ARB_CTRL, c)         # restart from step 0
         self.seq["steps"] = steps
         if _save:
             src = self.arb_source()
@@ -1150,21 +1150,21 @@ class Awg:
         return steps
 
     def arb_load(self, x, rate=None, periodic=True):
-        """Загрузить форму из массива в буфер DDR.
+        """Load a waveform from an array into the DDR buffer.
 
-        x — вещественная (int16 коды ±32767 или float −1…1) или комплексная
-        (I/Q: complex, |z| <= 1; на выходе y = I·cos − Q·sin фазы несущей —
-        частота несущей = FREQ, при 0 Гц выход = I).
-        rate — частота отсчётов формы, Гц (None — fs); при rate < fs PL
-        пересчитывает её полифазным фильтром (полоса 0.4·rate, подавление
-        образов ~95 дБ); в профиле z010 запись пересчитывается программой
-        к fs/2^k, дальше — CIC в PL (cicresamp, те же полоса и подавление).
-        Длина приводится к кратной 64 словам: periodic — форма повторяется
-        целое число раз (по кругу без шва; запись длиннее 1M отсчётов —
-        обрезается хвост), иначе дополняется нулями.
-        Воспроизведение останавливается; запуск — arb_start(). Возвращает
-        длину в буфере (отсчётов). Источник не сохраняется (после
-        перезапуска буфер пуст) — для этого arb_load_file()."""
+        x - real (int16 codes +/-32767 or float -1...1) or complex
+        (I/Q: complex, |z| <= 1; output y = I*cos - Q*sin of the carrier phase -
+        carrier frequency = FREQ, at 0 Hz the output = I).
+        rate - waveform sample rate, Hz (None - fs); at rate < fs the PL
+        resamples it with a polyphase filter (passband 0.4*rate, image
+        rejection ~95 dB); in the z010 profile the recording is resampled in software
+        to fs/2^k, then by the CIC in the PL (cicresamp, same passband and rejection).
+        Length is brought to a multiple of 64 words: periodic - the waveform is repeated
+        a whole number of times (seamless loop; for recordings longer than 1M samples
+        the tail is cut), otherwise zero-padded.
+        Playback stops; start with arb_start(). Returns the
+        length in the buffer (samples). The source is not saved (after
+        a restart the buffer is empty) - use arb_load_file() for that."""
         import numpy as np
         a = np.asarray(x).ravel()
         n = self._arb_put(_ArrWave(a), 0, a.size, 1.0, rate, periodic)
@@ -1173,13 +1173,13 @@ class Awg:
 
     def arb_load_file(self, path, fmt=None, rate=None, normalize=True, gain=1.0,
                       start=0, count=None, periodic=True):
-        """Загрузить форму из файла (arbfile: SigMF, WAV, raw cu8/cs8/cs16/
-        cf32, CSV, NPY). fmt — тип данных для raw (SigMF-обозначение:
-        ci16_le, cu8, rf32_le…), rate — частота отсчётов (для raw и CSV
-        обязательна, иначе — из файла). normalize — пик к 0.95 полной шкалы,
-        затем × gain. start/count — участок (отсчёты). Источник сохраняется:
-        после перезапуска веб-сервера форма загружается снова.
-        Возвращает сведения о форме (arbfile.Wave.info + длина, усиление)."""
+        """Load a waveform from a file (arbfile: SigMF, WAV, raw cu8/cs8/cs16/
+        cf32, CSV, NPY). fmt - data type for raw (SigMF notation:
+        ci16_le, cu8, rf32_le...), rate - sample rate (required for raw and CSV,
+        otherwise taken from the file). normalize - peak to 0.95 of full scale,
+        then x gain. start/count - section (samples). The source is saved:
+        after a web server restart the waveform is loaded again.
+        Returns information about the waveform (arbfile.Wave.info + length, gain)."""
         import arbfile
         try:
             w = arbfile.open_wave(path, fmt, rate)
@@ -1224,7 +1224,7 @@ class Awg:
             pass
 
     def arb_source(self):
-        """Источник формы в буфере (запись arb_load_file) или None."""
+        """Source of the waveform in the buffer (arb_load_file record) or None."""
         if self.arb_src_file is None:
             return self._arb_src_sim
         try:
@@ -1234,10 +1234,10 @@ class Awg:
             return None
 
     def arb_start(self, mode="loop"):
-        """Запустить воспроизведение буфера: loop — по кругу, single — один
-        проход на каждый триггер (источник — как у бурста, trigger()),
-        seq — по шагам секвенсора (arb_seq_load / arb_seq_set). Повторный
-        запуск — с начала."""
+        """Start buffer playback: loop - in a loop, single - one
+        pass per trigger (source as for burst, trigger()),
+        seq - by sequencer steps (arb_seq_load / arb_seq_set). Starting
+        again restarts from the beginning."""
         self._need_arb()
         if mode not in ARB_MODES:
             raise AwgError("Arb: неизвестный режим %r" % (mode,))
@@ -1245,7 +1245,7 @@ class Awg:
             self._need_seq()
             if not self.seq or not self.seq.get("steps"):
                 raise AwgError("Arb: сегменты секвенсора не загружены")
-        elif self.seq:                                 # первый сегмент как одна форма
+        elif self.seq:                                 # first segment as a single waveform
             wps = 2 if self.seq["iq"] else 1
             with self.lock:
                 self.regs.write(R_ARB_BASE, self.arb_base)
@@ -1273,7 +1273,7 @@ class Awg:
         return dict(st_, **{"arb_on": bool(c & 1),
                 "arb_mode": "seq" if c & ARB_CTL_SEQ else ARB_MODES[c >> 1 & 1],
                 "arb_iq": iq, "arb_dual": bool(c & ARB_CTL_DUAL), "arb_src": self.arb_source(),
-                # z010: rate — частота записи (пересчитана программой), hw_rate — в PL (fs/2^k)
+                # z010: rate - recording rate (resampled in software), hw_rate - in the PL (fs/2^k)
                 "arb_rate": self.arb_cic["rate"] if rs and self.arb_cic else rate,
                 "arb_hw_rate": rate, "arb_cic": self.arb_cic,
                 "arb_len": ns, "arb_src_len": self.arb_src_len,
@@ -1282,24 +1282,24 @@ class Awg:
                 "arb_pos": rd(R_ARB_POS) // (2 if iq else 1)})
 
     def set_atten(self, db):
-        """Аттенюатор PE4302, 0..31.5 дБ, округление до 0.5 дБ. Сразу."""
+        """PE4302 attenuator, 0..31.5 dB, rounded to 0.5 dB. Immediate."""
         code = int(math.floor(_clamp(float(db), 0.0, ATT_MAX_DB) * 2 + 0.5))
         with self.lock:
             self.regs.write(R_ATT, code)
         return code * 0.5
 
     def trigger(self):
-        """Программный запуск (бурст, одиночный свип) — при любом источнике."""
+        """Software trigger (burst, single sweep) - with any source."""
         with self.lock:
             self.regs.write(R_TRG_CMD, 1)
 
     def burst_stop(self):
-        """Остановить пачку (в конце текущего периода)."""
+        """Stop the packet (at the end of the current period)."""
         with self.lock:
             self.regs.write(R_TRG_CMD, 2)
 
     def _load_tt(self):
-        """Параметры двухтона из регистров (если форма — двухтон)."""
+        """Two-tone parameters from the registers (if the waveform is two-tone)."""
         rd = self.regs.read
         w = rd(R_WAVE)
         if w & 7 != _W_TWO or w & WAVE_TAG_MT:
@@ -1323,18 +1323,18 @@ class Awg:
         return t
 
     def _tt_levels(self, t):
-        """Доли полной шкалы тонов 1 и 2 (до AMPL), A1 + A2 = 1."""
+        """Full-scale fractions of tones 1 and 2 (before AMPL), A1 + A2 = 1."""
         r = 10 ** (t["tt_balance"] / 20)
         return 1 / (1 + r), r / (1 + r)
 
-    # ---- мультитон ------------------------------------------------------------
+    # ---- multitone ------------------------------------------------------------
     def _mt_regs_now(self):
         rd = self.regs.read
         return tuple(rd(o) for o in (R_FTW_LO, R_FTW_HI, R_POFF)
                      + tuple(R_MT + 16 * k + 4 * j for k in range(MT_N) for j in range(4)))
 
     def _load_mt(self):
-        """Параметры мультитона из регистров (если форма — мультитон)."""
+        """Multitone parameters from the registers (if the waveform is multitone)."""
         rd = self.regs.read
         if not self.features & FEAT_MT:
             return
@@ -1342,7 +1342,7 @@ class Awg:
         if w & 7 != _W_TWO or not w & WAVE_TAG_MT:
             return
         regs = self._mt_regs_now()
-        if regs == self._mt_last[0]:     # не менялись — точные исходные значения
+        if regs == self._mt_last[0]:     # unchanged - exact original values
             self.mt = copy.deepcopy(self._mt_last[1])
             return
         f2 = lambda lo, hi: (lo | (hi & 0xFFFF) << 32) * self.fs / 2**48  # noqa: E731
@@ -1372,8 +1372,8 @@ class Awg:
         self.mt["mt_tones"] = tones
 
     def _check_mt(self, m, comb=None):
-        """Проверить параметры мультитона. comb — гребёнка {start, step, n,
-        level, phases}: заменяет первые n тонов (остальные выключаются)."""
+        """Check multitone parameters. comb - comb {start, step, n,
+        level, phases}: replaces the first n tones (the rest are turned off)."""
         half = self.fmax
         if m["mt_norm"] not in MT_NORMS:
             raise AwgError("mt_norm: неизвестное значение %r" % (m["mt_norm"],))
@@ -1382,7 +1382,7 @@ class Awg:
         if not isinstance(src, (list, tuple)) or len(src) > MT_N:
             raise AwgError("mt_tones: нужен список до %d тонов" % MT_N)
         tones = [dict(t) for t in cur]
-        if comb is not None:      # гребёнка — сначала, явные тоны поверх
+        if comb is not None:      # comb first, explicit tones on top
             c = dict({"start": 1e6, "step": 1e6, "n": 4, "level": 0.0, "phases": "zero"}, **comb)
             n = int(_clamp(int(c["n"]), 1, MT_N))
             if c["phases"] not in MT_PHASES:
@@ -1415,8 +1415,8 @@ class Awg:
         return (min(f) + max(f)) / 2 if f else 0.0
 
     def _mt_peak(self, on, lin):
-        """Пик Σ lin_k·sin(2πf_k t + φ_k) на общем периоде тонов (или None,
-        если период слишком длинный или нет numpy)."""
+        """Peak of sum lin_k*sin(2*pi*f_k*t + phi_k) over the common period of the tones (or None
+        if the period is too long or numpy is missing)."""
         from fractions import Fraction
         try:
             import numpy as np
@@ -1429,9 +1429,9 @@ class Awg:
             den = den * f.denominator // math.gcd(den, f.denominator)
         for f in fr:
             num = math.gcd(num, int(f * den))
-        if num == 0:                 # все на нуле частоты: DC
+        if num == 0:                 # all at zero frequency: DC
             return sum(lin[k] * abs(math.sin(math.radians(t["phase"]))) for k, t in enumerate(on))
-        period = den / num           # с
+        period = den / num           # s
         npts = int(math.ceil(period * max(t["freq"] for t in on) * 32)) + 64
         if npts > MT_PEAK_POINTS:
             return None
@@ -1442,8 +1442,8 @@ class Awg:
         return float(np.abs(y).max())
 
     def _mt_amps(self, m):
-        """Включённые тоны и их доли полной шкалы (до AMPL): (тоны, доли,
-        использованная норма)."""
+        """Enabled tones and their full-scale fractions (before AMPL): (tones, fractions,
+        norm used)."""
         key = json.dumps(m, sort_keys=True)
         if getattr(self, "_mt_amps_cache", (None,))[0] == key:
             return self._mt_amps_cache[1]
@@ -1472,7 +1472,7 @@ class Awg:
         return q
 
     def _load_invs(self):
-        """Состояние inv-sinc из коэффициентов (δ — выключен)."""
+        """Inv-sinc state from the coefficients (delta - off)."""
         if not self.features & FEAT_INVSINC:
             self.invs["invsinc"] = False
             return
@@ -1481,11 +1481,11 @@ class Awg:
             self.invs["invsinc"] = False
         else:
             self.invs["invsinc"] = True
-            if q != self._invs_q:     # чужие коэффициенты: частоту не знаем
+            if q != self._invs_q:     # foreign coefficients: frequency unknown
                 self._invs_q = q
 
     def _invs_loss(self, v=None):
-        """Потеря уровня от inv-sinc, дБ (≤ 0)."""
+        """Level loss due to inv-sinc, dB (<= 0)."""
         v = v or self.invs
         if not v["invsinc"]:
             return 0.0
@@ -1507,11 +1507,11 @@ class Awg:
         self._invs_q = q
 
     def _load_sweep(self, b=0):
-        """Восстановить параметры свипа из регистров (b = R_CH2 — свип CH2)."""
+        """Restore sweep parameters from the registers (b = R_CH2 - CH2 sweep)."""
         attr, last = ("swp2", "_swp2_last") if b else ("swp", "_swp_last")
         rd, w = (lambda off: self.regs.read(off + b)), getattr(self, attr)
         regs = {off: rd(off) for off in self._SWP_OFFS}
-        if regs == getattr(self, last)[0]:    # не менялись — точные исходные значения
+        if regs == getattr(self, last)[0]:    # unchanged - exact original values
             setattr(self, attr, dict(getattr(self, last)[1]))
             return
         c = rd(R_SWP_CTRL)
@@ -1549,8 +1549,8 @@ class Awg:
         return w
 
     def _sweep_regs(self, w):
-        """Параметры свипа -> регистры SWP_*. Время прохода не меньше
-        минимального (шаг ≤ 2^63−1): span_кодов / 2^31 тактов."""
+        """Sweep parameters -> SWP_* registers. Sweep time is not less than
+        the minimum (step <= 2^63-1): span_codes / 2^31 clocks."""
         t = SWEEP_TYPES.index(w["sweep"])
         ftw = lambda f: max(1, int(round(f * 2**48 / self.fs)))  # noqa: E731
         if t == 2:
@@ -1577,7 +1577,7 @@ class Awg:
         return r
 
     def swp_time_min(self, w=None):
-        """Минимальное время прохода свипа (шаг упирается в 2^63−1), с."""
+        """Minimum sweep time (the step hits 2^63-1), s."""
         w = w or self.swp
         if w["sweep"] == "off":
             return 0.0
@@ -1587,11 +1587,11 @@ class Awg:
         return abs(e - s) * 2**32 / _STEP_MAX / self.fs
 
     def sweep_trigger(self):
-        """Запуск (одиночный режим) или перезапуск свипа с START."""
+        """Start (single mode) or restart the sweep from START."""
         with self.lock:
             self.regs.write(R_SWP_TRIG, 1)
 
-    # ---- чтение -----------------------------------------------------------
+    # ---- reading -----------------------------------------------------------
     def state(self):
         rd = self.regs.read
         with self.lock:
@@ -1615,7 +1615,7 @@ class Awg:
             ph = rd(R_DACPH)
             st.update(dac_phase=ph >> 16 & 0x1FF, dac_phase_pos=ph & 0x1FF,
                       dac_locked=bool(ph >> 31))
-            self._load_mod()   # регистры могли поменять из другого процесса (awgctl)
+            self._load_mod()   # registers may have been changed by another process (awgctl)
             st.update(self.mod)
             self._load_sweep()
             st.update(self.swp)
@@ -1647,7 +1647,7 @@ class Awg:
                 for t in self.mt["mt_tones"]:
                     x = a * next(lv) if t["on"] else 0.0
                     levels.append(20 * math.log10(x) if x > 0 else None)
-                # mt_gain — насколько тоны громче, чем при норме sum (дБ)
+                # mt_gain - how much louder the tones are than with the sum norm (dB)
                 st.update(freq=self._mt_center(self.mt), mt_norm_used=norm, mt_count=len(on),
                           mt_levels=levels, mt_gain=20 * math.log10(sum(amps)))
             if self.version >= 0x0003_0008:
@@ -1662,7 +1662,7 @@ class Awg:
                       swp_freq=rd(R_SWP_CUR) * self.fs / 2**32,
                       swp_time_min=self.swp_time_min())
         a = abs(st["ampl"])
-        att1 = st["atten"] if st.get("route_ch1", "dac1") == "dac1" else 0.0   # PE4302 — на разъёме DAC1
+        att1 = st["atten"] if st.get("route_ch1", "dac1") == "dac1" else 0.0   # PE4302 is on the DAC1 connector
         st["level"] = (20 * math.log10(a) if a > 0 else LEVEL_MIN_DB) + st["invsinc_loss"] - att1
         st.update(dac_phase_steps=DACPH_STEPS,
                   dac_phase_step_ps=1e12 / (self.fs * DACPH_STEPS))
@@ -1672,27 +1672,27 @@ class Awg:
                   arb_buf_size=self.arb_size)
         return st
 
-    # ---- второй канал ------------------------------------------------------
+    # ---- channel 2 ---------------------------------------------------------
     CH2_MOD_KEYS = tuple("ch2_" + k for k in MOD_DEFAULTS)
     CH2_SWP_KEYS = tuple("ch2_" + k for k in SWEEP_DEFAULTS)
     CH2_BST_KEYS = ("ch2_burst", "ch2_bst_cycles")
-    # всё, что сохраняется (snapshot) и читается в state()
+    # everything that is saved (snapshot) and read in state()
     CH2_KEYS = (tuple(CH2_DEFAULTS) + CH2_MOD_KEYS + CH2_SWP_KEYS + CH2_BST_KEYS
                 + tuple(ROUTE_DEFAULTS) + tuple(COUPLE_DEFAULTS))
-    # плюс команды: ch2_level (dBFS), ch2_copy (настройки CH1 -> CH2)
+    # plus commands: ch2_level (dBFS), ch2_copy (CH1 settings -> CH2)
     CH2_SET_KEYS = CH2_KEYS + ("ch2_level", "ch2_copy")
 
     def _ch2_avail(self):
         return bool(self.features & FEAT_CH2)
 
     def _att_owner(self):
-        """Канал, чей выход идёт через PE4302 (разъём DAC1): 1 или 2."""
+        """Channel whose output goes through the PE4302 (DAC1 connector): 1 or 2."""
         if self._ch2_avail() and self.regs.read(R_ROUTE) & 1:
             return 2
         return 1
 
     def _ch2_load(self):
-        """Параметры CH2 из регистров (теневые = применённые после APPLY)."""
+        """CH2 parameters from the registers (shadow = applied after APPLY)."""
         rd = lambda off: self.regs.read(off + R_CH2)  # noqa: E731
         ftw = rd(R_FTW_LO) | (rd(R_FTW_HI) & 0xFFFF) << 32
         w, m = rd(R_WAVE) & 7, self.regs.read(R_CH2_MODE) & 3
@@ -1705,7 +1705,7 @@ class Awg:
                   "ch2_ampl": _s16(rd(R_AMPL)) / 32767,
                   "ch2_offset": _s16(rd(R_OFFS)) / 32767,
                   "ch2_phase": rd(R_POFF) * 360.0 / 2**32})
-        if self.mod2["mod"] != "pwm":        # в PWM регистр DUTY занят серединой диапазона
+        if self.mod2["mod"] != "pwm":        # in PWM the DUTY register holds the middle of the range
             c["ch2_duty"] = rd(R_DUTY) / 2**32
         bc, n = rd(R_BST_CTRL), rd(R_BST_NCYC)
         self.bst2["burst"] = "off" if not bc & 1 else "gated" if bc & 2 else ("ncyc" if n else "inf")
@@ -1715,7 +1715,7 @@ class Awg:
         self.route = {"route_ch1": "dac2" if r & 1 else "dac1", "combine": bool(r & 2)}
 
     def _ch1_view(self):
-        """Текущие частота/амплитуда/смещение/фаза/скважность CH1 из регистров."""
+        """Current CH1 frequency/amplitude/offset/phase/duty from the registers."""
         rd = self.regs.read
         ftw = rd(R_FTW_LO) | (rd(R_FTW_HI) & 0xFFFF) << 32
         duty = self._duty_saved if self.mod["mod"] == "pwm" else rd(R_DUTY)
@@ -1724,9 +1724,9 @@ class Awg:
                 "duty": duty / 2**32}
 
     def _ch2_write(self, c2, ch1_new):
-        """CH2 -> теневые регистры (APPLY — общий, в set()). ch1_new — какие из
-        freq/ampl/offset CH1 менялись (для связок). Возвращает (ch2_on или None,
-        новый код аттенюатора или None). Вызывать под self.lock."""
+        """CH2 -> shadow registers (APPLY is common, in set()). ch1_new - which of
+        CH1 freq/ampl/offset changed (for couplings). Returns (ch2_on or None,
+        new attenuator code or None). Call under self.lock."""
         wr, rd = self.regs.write, self.regs.read
         w2 = lambda off, v: wr(off + R_CH2, v)  # noqa: E731
         c2 = dict(c2)
@@ -1745,7 +1745,7 @@ class Awg:
         base = dict(self.ch2)
         mod2, swp2, bst2 = dict(self.mod2), dict(self.swp2), dict(self.bst2)
         v1 = self._ch1_view()
-        if copy1:                            # настройки CH1 -> CH2 (свой DDS)
+        if copy1:                            # CH1 settings -> CH2 (own DDS)
             w1 = rd(R_WAVE) & 7
             base.update(ch2_mode="dds", ch2_freq=v1["freq"], ch2_ampl=v1["ampl"],
                         ch2_offset=v1["offset"], ch2_phase=v1["phase"], ch2_duty=v1["duty"])
@@ -1757,7 +1757,7 @@ class Awg:
         mod2.update({k[4:]: v for k, v in c2.items() if k in self.CH2_MOD_KEYS})
         swp2.update({k[4:]: v for k, v in c2.items() if k in self.CH2_SWP_KEYS})
         bst2.update({k[4:]: v for k, v in c2.items() if k in self.CH2_BST_KEYS})
-        # связки: частота / амплитуда CH2 следуют за CH1, если их не задали явно
+        # couplings: CH2 frequency / amplitude follow CH1 unless set explicitly
         if cp["ch2_fcouple"] != "off" and "ch2_freq" not in c2 and (
                 ch1_new.get("freq") or cp != self.couple):
             f = v1["freq"]
@@ -1779,7 +1779,7 @@ class Awg:
             base["ch2_wave"] = "square"
         ampl = _clamp(float(base["ch2_ampl"]), -1.0, 1.0)
         att_new = None
-        if lv is not None:        # уровень dBFS; через PE4302 — если CH2 на разъёме DAC1
+        if lv is not None:        # level in dBFS; through the PE4302 if CH2 is on the DAC1 connector
             ampl, att_new = self._split_level(lv, -1.0 if ampl < 0 else 1.0, rt["route_ch1"] == "dac2")
         ftw = int(round(_clamp(float(base["ch2_freq"]), 0.0, self.fmax) * 2**48 / self.fs))
         d32 = lambda x: min(int(round(_clamp(float(x), 0.0, 1.0) * 2**32)), 2**32 - 1)  # noqa: E731
@@ -1809,12 +1809,12 @@ class Awg:
         w2(R_BST_CTRL, (0 if b == "off" else 1) | (2 if b == "gated" else 0))
         w2(R_BST_NCYC, 0 if b == "inf" else bst2["bst_cycles"])
         self.bst2 = bst2
-        # триггер запускает одиночный свип любого канала
+        # the trigger starts a single sweep of either channel
         single = (self.swp["sweep"] != "off" and self.swp["swp_single"]) or (
             self.swp2["sweep"] != "off" and self.swp2["swp_single"])
         wr(R_TRG_CTRL, self._trig_regs(self.trg, single)[R_TRG_CTRL])
-        # arb: пары Arb выводятся раздельно (I -> CH1, Q -> CH2); запись ARB_CTRL
-        # перезапускает воспроизведение — только при смене
+        # arb: Arb pairs are output separately (I -> CH1, Q -> CH2); writing ARB_CTRL
+        # restarts playback - only on change
         c = rd(R_ARB_CTRL)
         dual = ARB_CTL_DUAL if base["ch2_mode"] == "arb" else 0
         if c & ARB_CTL_DUAL != dual:
@@ -1825,22 +1825,22 @@ class Awg:
         return (bool(base["ch2_on"]) if "ch2_on" in c2 or copy1 else None), att_new
 
     def _split_level(self, level, sign, with_att):
-        """Уровень dBFS -> (амплитуда ЦАП, код аттенюатора в дБ или None).
-        С аттенюатором: целые шаги 0.5 дБ (≤ 31.5) — PE4302, остаток — ЦАП."""
-        loss = self._invs_loss()   # inv-sinc: потеря L дБ, уровень не выше L
+        """Level dBFS -> (DAC amplitude, attenuator code in dB or None).
+        With the attenuator: whole 0.5 dB steps (<= 31.5) - PE4302, the rest - DAC."""
+        loss = self._invs_loss()   # inv-sinc: loss of L dB, level not above L
         lv = _clamp(float(level), LEVEL_MIN_DB, loss) - loss
         att = min(ATT_MAX_DB, math.floor(-lv * 2 + 1e-9) / 2) if with_att else None
         a = sign * 10 ** ((lv + (att or 0.0)) / 20)
         return _clamp(a, -1.0, 1.0), att
 
     def _arb_dual(self):
-        """Бит ARB_CTRL dual: CH2 в режиме arb."""
+        """ARB_CTRL dual bit: CH2 in arb mode."""
         if self._ch2_avail() and self.regs.read(R_CH2_MODE) & 3 == CH2_MODES.index("arb"):
             return ARB_CTL_DUAL
         return 0
 
     def ch2_state(self):
-        """Состояние CH2, маршрута и связок (под self.lock)."""
+        """State of CH2, routing and couplings (under self.lock)."""
         if not self._ch2_avail():
             return {"ch2_avail": False}
         self._ch2_load()
@@ -1861,54 +1861,54 @@ class Awg:
         return st
 
     def ch2_sweep_trigger(self):
-        """Запуск / перезапуск свипа CH2."""
+        """Start / restart the CH2 sweep."""
         with self.lock:
             self.regs.write(R_CH2 + R_SWP_TRIG, 1)
 
-    # ---- запись -----------------------------------------------------------
+    # ---- writing -----------------------------------------------------------
     def set(self, freq=None, wave=None, ampl=None, offset=None, duty=None, phase=None,
             bandlimit=None, level=None, level_auto=None, **mod):
-        """Пишет указанные параметры в теневые регистры и применяет их
-        атомарно (одним APPLY). bandlimit — фронты меандра/пилы с
-        ограниченной полосой (BLEP).
+        """Writes the given parameters to the shadow registers and applies them
+        atomically (with one APPLY). bandlimit - band-limited square/saw
+        edges (BLEP).
 
-        Модуляция (ключи MOD_DEFAULTS): mod — off/am/fm/pm/fsk/psk/pwm;
-        mod_shape, mod_freq [Гц] — форма и частота модулирующего сигнала
-        (для FSK/PSK mod_freq — скорость символов, key_src — rate/prbs);
-        am_depth (0..1.2), am_dsbsc; fm_dev [Гц]; pm_dev [°]; fsk_freq [Гц] —
-        вторая частота; psk_phase [°]; pwm_min, pwm_max — границы скважности
-        (0..1), скважность ходит между ними с частотой mod_freq по форме
-        mod_shape (треугольник — туда и обратно). В режиме PWM регистр DUTY
-        занят серединой диапазона; duty запоминается и восстанавливается
-        при выходе из PWM. При включении PWM форма переключается на меандр.
+        Modulation (MOD_DEFAULTS keys): mod - off/am/fm/pm/fsk/psk/pwm;
+        mod_shape, mod_freq [Hz] - shape and frequency of the modulating signal
+        (for FSK/PSK mod_freq is the symbol rate, key_src - rate/prbs);
+        am_depth (0..1.2), am_dsbsc; fm_dev [Hz]; pm_dev [deg]; fsk_freq [Hz] -
+        the second frequency; psk_phase [deg]; pwm_min, pwm_max - duty limits
+        (0..1), the duty moves between them at mod_freq following
+        mod_shape (triangle - back and forth). In PWM mode the DUTY register
+        holds the middle of the range; duty is remembered and restored
+        on leaving PWM. Enabling PWM switches the waveform to square.
 
-        Свип (ключи SWEEP_DEFAULTS): sweep — off/lin/log; swp_start, swp_stop
-        [Гц] (вниз — если start > stop); swp_time [с] — проход; swp_return [с]
-        — возврат (0 — скачком); swp_hold_stop, swp_hold_start [с, до 35] —
-        стоянка на концах; swp_single — один проход по sweep_trigger();
-        swp_marker [Гц] — порог маркера. Пока свип включён, freq не действует.
-        Смена параметров свипа перезапускает его с начала.
+        Sweep (SWEEP_DEFAULTS keys): sweep - off/lin/log; swp_start, swp_stop
+        [Hz] (downward if start > stop); swp_time [s] - sweep; swp_return [s]
+        - return (0 - jump); swp_hold_stop, swp_hold_start [s, up to 35] -
+        dwell at the ends; swp_single - one sweep per sweep_trigger();
+        swp_marker [Hz] - marker threshold. While the sweep is on, freq has no effect.
+        Changing sweep parameters restarts it from the beginning.
 
-        Двухтон (wave="twotone", ключи TT_DEFAULTS): tt_center, tt_spacing
-        [Гц] — тоны на center ∓ spacing/2; tt_balance [дБ] — тон 2
-        относительно тона 1; tt_phase [°] — фаза тона 2. Уровни делятся так,
-        что пик суммы = ampl (каждый тон при балансе 0 — ampl/2, −6 дБ).
-        freq в этом режиме задаёт центр. Модуляция и свип выключаются.
+        Two-tone (wave="twotone", TT_DEFAULTS keys): tt_center, tt_spacing
+        [Hz] - tones at center -/+ spacing/2; tt_balance [dB] - tone 2
+        relative to tone 1; tt_phase [deg] - phase of tone 2. Levels are split so
+        that the peak of the sum = ampl (each tone at balance 0 - ampl/2, -6 dB).
+        freq sets the center in this mode. Modulation and sweep are turned off.
 
-        Бурст и триггер (ключи TRIG_DEFAULTS): burst — off / ncyc (пачка из
-        bst_cycles периодов на каждый триггер) / inf (до burst_stop()) /
-        gated (пока внешний вход активен; trig_edge=fall — активный 0);
-        пачка начинается с фазы phase. trig_src — manual (только trigger()) /
-        timer (период trig_period, с) / ext (вход J6.5, фронт trig_edge);
-        trig_delay [с]. Триггер запускает и одиночный свип. sync_src — что
-        выдаётся на J6.15: off / carrier (меандр несущей) / burst (пачка) /
-        trigger (импульс 1 мкс) / marker (маркер свипа) / sweep (начало
-        прохода, 1 мкс); sync_inv — инверсия.
+        Burst and trigger (TRIG_DEFAULTS keys): burst - off / ncyc (a packet of
+        bst_cycles periods per trigger) / inf (until burst_stop()) /
+        gated (while the external input is active; trig_edge=fall - active low);
+        the packet starts at phase phase. trig_src - manual (trigger() only) /
+        timer (period trig_period, s) / ext (input J6.5, edge trig_edge);
+        trig_delay [s]. The trigger also starts a single sweep. sync_src - what
+        goes out on J6.15: off / carrier (carrier square) / burst (packet) /
+        trigger (1 us pulse) / marker (sweep marker) / sweep (start
+        of a sweep, 1 us); sync_inv - inversion.
 
-        level [dBFS, 0…−100] — итоговый уровень одним числом: аттенюатор
-        PE4302 берёт целые шаги 0.5 дБ (до 31.5), остаток — амплитуда ЦАП
-        (0…−0.5 дБ, ниже −31.5 — дальше ЦАП); знак амплитуды сохраняется.
-        level_auto — только флаг интерфейса (какие органы показывать)."""
+        level [dBFS, 0...-100] - final level as one number: the PE4302
+        attenuator takes whole 0.5 dB steps (up to 31.5), the rest is the DAC amplitude
+        (0...-0.5 dB, below -31.5 - further by the DAC); the amplitude sign is kept.
+        level_auto - only a UI flag (which controls to show)."""
         bad = (set(mod) - set(MOD_DEFAULTS) - set(SWEEP_DEFAULTS) - set(TT_DEFAULTS)
                - set(MT_DEFAULTS) - set(INVS_DEFAULTS) - set(TRIG_DEFAULTS) - set(REF_DEFAULTS)
                - set(self.CH2_SET_KEYS) - {"mt_comb"})
@@ -1923,7 +1923,7 @@ class Awg:
             c2 = {k: kw.pop(k) for k in list(kw) if k in self.CH2_SET_KEYS}
             if c2 and not self._ch2_avail():
                 raise AwgError("второй канал: нужен битстрим v3.15+")
-            # PE4302 стоит на разъёме DAC1: уровень CH1 делится с ним, только если CH1 там
+            # the PE4302 sits on the DAC1 connector: the CH1 level is shared with it only if CH1 is there
             att1 = c2.get("route_ch1", self.route["route_ch1"]) == "dac1" if self._ch2_avail() else True
             if rf:
                 if not self._ref_avail():
@@ -1954,27 +1954,27 @@ class Awg:
             if mt_new:
                 mtp = self._check_mt({"mt_tones": kw.get("mt_tones", []),
                                       "mt_norm": kw.get("mt_norm", self.mt["mt_norm"])}, comb)
-            if two or mt:   # двухтон / мультитон: модуляция и свип недоступны
+            if two or mt:   # two-tone / multitone: modulation and sweep unavailable
                 if kw.get("mod", "off") != "off" or kw.get("sweep", "off") != "off":
                     raise AwgError("модуляция и свип недоступны в режиме двухтона" if two else
                                    "модуляция и свип недоступны в режиме мультитона")
                 kw["mod"] = "off"
                 if self.swp["sweep"] != "off":
                     kw["sweep"] = "off"
-                if freq is not None and two:   # freq в двухтоне — центр
+                if freq is not None and two:   # freq in two-tone is the center
                     kw["tt_center"], freq = freq, None
-                elif freq is not None:         # в мультитоне — сдвиг всех тонов на центр
+                elif freq is not None:         # in multitone - shift of all tones to the center
                     d = float(freq) - self._mt_center(mtp)
                     mtp = self._check_mt(dict(mtp, mt_tones=[
                         dict(t, freq=t["freq"] + d) for t in mtp["mt_tones"]]))
                     mt_new, freq = True, None
-            elif (cur_two or cur_mt) and freq is None:   # выход — на центр
+            elif (cur_two or cur_mt) and freq is None:   # output at the center
                 freq = self.tt["tt_center"] if cur_two else self._mt_center(self.mt)
-            if not mt:       # вне мультитона — запомнить до включения
+            if not mt:       # outside multitone - remember until enabled
                 self.mt = mtp
             tt = self._check_tt(dict(self.tt, **{k: v for k, v in kw.items()
                                                  if k in TT_DEFAULTS}))
-            if not two:      # вне двухтона — запомнить до включения
+            if not two:      # outside two-tone - remember until enabled
                 self.tt = tt
             swp =self._check_sweep(dict(self.swp, **{k: v for k, v in kw.items()
                                                        if k in SWEEP_DEFAULTS}))
@@ -1990,14 +1990,14 @@ class Awg:
                 ftw2 = f2w(tt["tt_center"] + tt["tt_spacing"] / 2)
                 l1, l2 = self._tt_levels(tt)
                 a1, a2 = int(round(32767 * l1)), int(round(32767 * l2))
-                a1 = min(a1, 32767 - a2)     # сумма не больше 32767
+                a1 = min(a1, 32767 - a2)     # sum at most 32767
                 wr(R_FTW_LO, ftw & 0xFFFF_FFFF)
                 wr(R_FTW_HI, ftw >> 32)
                 wr(R_TT_FTW, ftw2 & 0xFFFF_FFFF)
                 wr(R_TT_FTW + 4, ftw2 >> 32)
                 wr(R_TT_POFF, int(round(tt["tt_phase"] / 360.0 * 2**32)) & 0xFFFF_FFFF)
                 wr(R_TT_AMP, (a2 & 0xFFFF) << 16 | (a1 & 0xFFFF))
-                if self.features & FEAT_MT:   # тоны 2..7 банка MT — выключить
+                if self.features & FEAT_MT:   # tones 2..7 of the MT bank - off
                     for k in range(2, MT_N):
                         wr(R_MT + 16 * k + 12, 0)
                 self.tt = tt
@@ -2019,9 +2019,9 @@ class Awg:
             for off, val in mreg.items():
                 wr(off, val)
             self.mod = m
-            # SWP_* — только если их меняли: смена любого перезапускает свип
+            # SWP_* only if changed: changing any of them restarts the sweep
             if any(k in SWEEP_DEFAULTS for k in kw):
-                tmin = self.swp_time_min(swp)    # быстрее шаг не позволяет
+                tmin = self.swp_time_min(swp)    # the step does not allow faster
                 swp["swp_time"] = max(swp["swp_time"], tmin)
                 if swp["swp_return"] > 0:
                     swp["swp_return"] = max(swp["swp_return"], tmin)
@@ -2037,9 +2037,9 @@ class Awg:
             for off, val in self._trig_regs(trg, swp["sweep"] != "off" and swp["swp_single"]).items():
                 wr(off, val)
             self.trg = trg
-            # BLEP: INV = 2^46 / f32 (расстояние до фронта в отсчётах без деления в PL)
+            # BLEP: INV = 2^46 / f32 (distance to the edge in samples without a division in the PL)
             f32 = ftw >> 16
-            if swp["sweep"] != "off":    # BLEP считает фронт по одной частоте
+            if swp["sweep"] != "off":    # BLEP computes the edge for a single frequency
                 f32 = int(min(swp["swp_start"], swp["swp_stop"]) * 2**32 / self.fs)
             bl = (self.bandlimit and f32 >= BLEP_MIN_F32 and self._blep_ok(m, ftw)
                   and self._blep_ok_sweep(swp))
@@ -2062,7 +2062,7 @@ class Awg:
                 wr(R_DUTY, self._duty_saved)
             if phase is not None:
                 wr(R_POFF, int(round((float(phase) % 360.0) / 360.0 * 2**32)) & 0xFFFF_FFFF)
-            # итоговый уровень: аттенюатор — целые шаги 0.5 дБ (≤ 31.5), остаток — ЦАП
+            # final level: attenuator - whole 0.5 dB steps (<= 31.5), the rest - DAC
             att_new = None
             if level_auto is not None:
                 self.level_auto = bool(level_auto)
@@ -2082,13 +2082,13 @@ class Awg:
                         att_new = att2
             if att_new is not None:
                 att_old = (rd(R_ATT) & 0x3F) * 0.5
-                if att_new > att_old:    # сначала ослабить, потом поднять ЦАП — без выброса
+                if att_new > att_old:    # attenuate first, then raise the DAC - no overshoot
                     wr(R_ATT, int(att_new * 2))
                     att_new = None
             wr(R_APPLY, 1)
             if ch2_on is not None:
                 wr(R_CH2 + R_CTRL, 1 if ch2_on else 0)
-            if mt_reset:      # фазы тонов заданы от общего нуля
+            if mt_reset:      # tone phases are set from a common zero
                 wr(R_CTRL, (rd(R_CTRL) & 1) | 2)
             if mt:
                 self._mt_last = (self._mt_regs_now(), copy.deepcopy(mtp))
@@ -2096,8 +2096,8 @@ class Awg:
                 wr(R_ATT, int(att_new * 2))
 
     def _mt_write(self, m, phase):
-        """Тоны мультитона -> FTW/POFF (тон 0) и банк MT; возвращает FTW тона 0.
-        Фазы тонов 1..7 — относительно тона 0: POFF + (φ_k − φ_0)."""
+        """Multitone tones -> FTW/POFF (tone 0) and the MT bank; returns the FTW of tone 0.
+        Phases of tones 1..7 are relative to tone 0: POFF + (phi_k - phi_0)."""
         wr, rd = self.regs.write, self.regs.read
         on, amps, _ = self._mt_amps(m)
         f2w = lambda f: int(round(f * 2**48 / self.fs))  # noqa: E731
@@ -2110,7 +2110,7 @@ class Awg:
         for k in range(MT_N):
             b = R_MT + 16 * k
             if k < len(on):
-                a = int(32767 * amps[k])     # вниз: сумма не больше 32767
+                a = int(32767 * amps[k])     # round down: sum at most 32767
                 if k:
                     f = f2w(on[k]["freq"])
                     wr(b, f & 0xFFFF_FFFF)
@@ -2147,16 +2147,16 @@ class Awg:
         return m
 
     def _mod_regs(self, m, ftw):
-        """Параметры модуляции -> значения регистров MOD*."""
+        """Modulation parameters -> MOD* register values."""
         kind = m["mod"]
         sh = MOD_SHAPES.index(m["mod_shape"])
         key = _SH_PRBS if m["key_src"] == "prbs" else _SH_USQ
-        u32 = lambda x: int(round(x * 2**32))  # noqa: E731  доля полного оборота/шкалы
+        u32 = lambda x: int(round(x * 2**32))  # noqa: E731  fraction of a full turn/scale
         dev, amc = 0, 0x7FFF
         if kind == "am":
             if m["am_dsbsc"]:
                 amc, dev = 0, 0x7FFF
-            else:   # пик огибающей = 1: несущая 1/(1+d), боковые d/(1+d)
+            else:   # envelope peak = 1: carrier 1/(1+d), sidebands d/(1+d)
                 d = m["am_depth"]
                 amc, dev = int(round(32767 / (1 + d))), int(round(32767 * d / (1 + d)))
             t = _MT_AM
@@ -2171,9 +2171,9 @@ class Awg:
             t, sh = _MT_PM, key
             dev = u32(m["psk_phase"] / 360.0)
         elif kind == "pwm":
-            # DEV: 2^31 = 100 %; запас 32768/32767 — чтобы при m = ±32767
-            # края (0 / 100 %) достигались точно (лишнее срежет насыщение)
-            # (округление вверх + 1 LSB: при округлении вниз край недотягивает)
+            # DEV: 2^31 = 100 %; margin 32768/32767 so that at m = +/-32767
+            # the extremes (0 / 100 %) are reached exactly (the excess is cut by saturation)
+            # (rounding up + 1 LSB: rounding down falls short of the extreme)
             half = (m["pwm_max"] - m["pwm_min"]) / 2
             t, dev = _MT_PWM, (math.ceil(half * 2**31 * 32768 / 32767) + 1 if half > 0 else 0)
         else:
@@ -2186,8 +2186,8 @@ class Awg:
                 R_MOD_AMC: amc & 0xFFFF}
 
     def _blep_ok(self, m, ftw):
-        """BLEP считает положение фронта по частоте несущей: при FM/FSK с
-        заметной девиацией он бы ошибался."""
+        """BLEP computes the edge position from the carrier frequency: with FM/FSK and
+        noticeable deviation it would be wrong."""
         f = ftw * self.fs / 2**48
         if m["mod"] == "fm":
             lo, hi = f - m["fm_dev"], f + m["fm_dev"]
@@ -2205,8 +2205,8 @@ class Awg:
         return lo > 0 and hi / lo <= BLEP_FM_MAX_RATIO
 
     def set_dac_phase(self, steps):
-        """Фаза такта ЦАП относительно данных, 0..DACPH_STEPS-1 шагов
-        (шаг ≈ 18.2 пс). Применяется сразу."""
+        """DAC clock phase relative to the data, 0..DACPH_STEPS-1 steps
+        (step ~18.2 ps). Applied immediately."""
         with self.lock:
             self.regs.write(R_DACPH, int(steps) % DACPH_STEPS)
 
@@ -2221,11 +2221,11 @@ class Awg:
 
     def clear_clip(self):
         with self.lock:
-            self.regs.write(R_STATUS, 3)    # CH1 и CH2
+            self.regs.write(R_STATUS, 3)    # CH1 and CH2
 
     def measure_clock(self, seconds=1.0):
-        """Частота такта PL по системным часам Linux (точность — как у них,
-        с NTP — единицы ppm за несколько секунд)."""
+        """PL clock frequency by the Linux system clock (accuracy is that of the clock,
+        with NTP - a few ppm over several seconds)."""
         rd = self.regs.read
         with self.lock:
             c0, t0 = rd(R_CLKCNT), time.monotonic()

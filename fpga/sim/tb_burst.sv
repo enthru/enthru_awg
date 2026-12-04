@@ -1,6 +1,6 @@
-// Бурст и триггер: dds_core + trig_unit, отсчёты для fpga/sim/analyze_burst.py.
-// Несущая — период 64 отсчёта, синус с POFF = 90° (косинус: пачка
-// начинается с максимума). Файл bst_<name>.txt: "y ext trig" по тактам.
+// Burst and trigger: dds_core + trig_unit, samples for fpga/sim/analyze_burst.py.
+// The carrier has a 64-sample period, a sine with POFF = 90 deg (a cosine: the packet
+// starts at the maximum). File bst_<name>.txt: "y ext trig" per clock.
 `timescale 1ns/1ps
 module tb_burst;
 
@@ -49,25 +49,25 @@ module tb_burst;
 
     initial begin
         repeat (100) @(negedge clk);
-        // 1. программный запуск, 3 периода
+        // 1. software trigger, 3 periods
         bst_en = 1; ncyc = 3; src = 0;
         repeat (50) @(negedge clk);
         open_f("n3");
         repeat (37) @(negedge clk);
         pulse_sw();
         repeat (400) @(negedge clk);
-        pulse_sw();                        // второй запуск — снова 3 периода
+        pulse_sw();                        // second trigger - 3 periods again
         repeat (400) @(negedge clk);
         close_f("n3");
 
-        // 2. таймер: период 1000 тактов, 2 периода несущей, задержка 100
+        // 2. timer: 1000-clock period, 2 carrier periods, delay 100
         ncyc = 2; period = 1000; delay = 100; src = 1;
         open_f("timer");
         repeat (5000) @(negedge clk);
         close_f("timer");
         src = 0; delay = 0;
 
-        // 3. по уровню: вход 1 на 300 тактов
+        // 3. level-gated: input at 1 for 300 clocks
         gated = 1; src = 2;
         repeat (50) @(negedge clk);
         open_f("gated");
@@ -79,7 +79,7 @@ module tb_burst;
         close_f("gated");
         gated = 0;
 
-        // 4. бесконечно + стоп
+        // 4. infinite + stop
         ncyc = 0; src = 0;
         repeat (50) @(negedge clk);
         open_f("inf");
@@ -91,11 +91,11 @@ module tb_burst;
         repeat (300) @(negedge clk);
         close_f("inf");
 
-        // 5. внешний спад, 1 период на каждый спад; запуск во время пачки теряется
+        // 5. external falling edge, 1 period per edge; a trigger during a packet is lost
         ncyc = 1; src = 2; edge_f = 1; ext = 1;
         repeat (50) @(negedge clk);
         open_f("ext");
-        // спады через 47 (теряется: пачка 64 такта ещё идёт), 130, 230 тактов
+        // falling edges after 47 (lost: the 64-clock packet is still running), 130, 230 clocks
         foreach (waits[i]) begin
             repeat (waits[i]) @(negedge clk);
             ext = 0;

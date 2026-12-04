@@ -1,5 +1,5 @@
-// Проверка awg_regs + dds_core: обмен по AXI4-Lite (с проверкой порядка
-// handshake), теневые регистры/APPLY, ID, сброс фазы, частота пилы.
+// awg_regs + dds_core check: AXI4-Lite exchange (with a check of the handshake
+// order), shadow registers/APPLY, ID, phase reset, saw frequency.
 `timescale 1ns/1ps
 module tb_awg_regs;
 
@@ -154,14 +154,14 @@ module tb_awg_regs;
         .sclk_o(att_clk), .sdata_o(att_data), .le_o(att_le)
     );
 
-    // модель PE4302: сдвиг по фронту CLK, защёлка по фронту LE
+    // PE4302 model: shift on the CLK edge, latch on the LE edge
     logic [5:0] pe_sh = '0, pe_q = 6'h3F;
     always @(posedge att_clk) pe_sh <= {pe_sh[4:0], att_data};
     always @(posedge att_le)  pe_q  <= pe_sh;
 
     int errors = 0;
 
-    // Протокол: ответ (B/R) не раньше рукопожатия по адресу.
+    // Protocol: the response (B/R) not earlier than the address handshake.
     bit aw_done, ar_done;
     always @(posedge clk) begin
         if (bvalid && !aw_done) begin $display("ERR: BVALID before AW handshake"); errors++; end
@@ -204,10 +204,10 @@ module tb_awg_regs;
         axi_read(16'h00, r);  check("ID", r, 32'h4157_4731);
         axi_read(16'h34, r);  check("FS", r, 32'd122_880_000);
 
-        // тень не влияет до APPLY
-        axi_write(16'h1C, 32'd3);          // пила
+        // the shadow has no effect until APPLY
+        axi_write(16'h1C, 32'd3);          // saw
         axi_write(16'h10, 32'h0000_0000);
-        axi_write(16'h14, 32'h0000_0100);  // FTW = 2^40 -> период 256 тактов
+        axi_write(16'h14, 32'h0000_0100);  // FTW = 2^40 -> period of 256 clocks
         axi_read (16'h1C, r);  check("WAVE shadow", r, 32'd3);
         check("wave before apply", {29'd0, wave}, 32'd0);
         check("ftw before apply", ftw[31:0], 32'd0);
@@ -216,17 +216,17 @@ module tb_awg_regs;
         check("wave after apply", {29'd0, wave}, 32'd3);
         check("ftw_hi after apply", {16'd0, ftw[47:32]}, 32'h100);
 
-        // включить, сбросить фазу, проверить период пилы
+        // enable, reset the phase, check the saw period
         axi_write(16'h08, 32'd3);          // enable + phase_rst
         axi_read (16'h08, r);  check("CTRL", r, 32'd1);
-        repeat (64) @(posedge clk);   // переходный процесс включения/сброса фазы
+        repeat (64) @(posedge clk);   // enable/phase reset transient
         begin
             int t0 = -1, t1 = -1;
             logic signed [13:0] prev;
             #0.1 prev = sample;
             for (int i = 0; i < 2000 && t1 < 0; i++) begin
                 @(posedge clk); #0.1;
-                if (int'(sample) < int'(prev) - 4000) begin   // спад пилы
+                if (int'(sample) < int'(prev) - 4000) begin   // saw fall
                     if (t0 < 0) t0 = i; else t1 = i;
                 end
                 prev = sample;
@@ -234,7 +234,7 @@ module tb_awg_regs;
             check("saw period", 32'(t1 - t0), 32'd256);
         end
 
-        // насыщение: DC, ampl=1, offs=+0.5 -> clip
+        // saturation: DC, ampl=1, offs=+0.5 -> clip
         axi_write(16'h1C, 32'd5);
         axi_write(16'h28, 32'h0000_4000);
         axi_write(16'h0C, 32'd1);
@@ -246,8 +246,8 @@ module tb_awg_regs;
         axi_write(16'h2C, 32'd1);          // W1C
         axi_read (16'h2C, r);  check("STATUS cleared", r, 32'd0);
 
-        // регистры модуляции: тень, APPLY
-        axi_write(16'h40, 32'h0000_0602);  // FM, униполярный меандр
+        // modulation registers: shadow, APPLY
+        axi_write(16'h40, 32'h0000_0602);  // FM, unipolar square
         axi_write(16'h44, 32'h1234_5678);
         axi_write(16'h50, 32'hFFFF_9ABC);
         axi_write(16'h48, 32'hF000_0001);
@@ -268,7 +268,7 @@ module tb_awg_regs;
         axi_read (16'h04, r);  check("VERSION", r, 32'h0003_0011);
         axi_read (16'hC8, r);  check("FEATURES", r, 32'h0000_00FD);
 
-        // PE4302: после сброса передан 0; запись 0x2D (22.5 дБ), две подряд — передаётся последняя
+        // PE4302: 0 sent after reset; write 0x2D (22.5 dB), two in a row - the last one is sent
         wait (!att_busy);
         check("PE4302 after reset", {26'd0, pe_q}, 32'd0);
         axi_write(16'hC0, 32'h2D);
@@ -281,13 +281,13 @@ module tb_awg_regs;
         check("PE4302 last code", {26'd0, pe_q}, 32'h3E);
         axi_read (16'hC0, r);  check("ATT idle", r, 32'h3E);
 
-        // дисплей: DC/RST/BL, после сброса 0
+        // display: DC/RST/BL, 0 after reset
         check("LCD after reset", {29'd0, lcd_ctl}, 32'd0);
         axi_write(16'hC4, 32'hFFFF_FFF5);
         axi_read (16'hC4, r);  check("LCD reg", r, 32'h5);
         check("LCD pins", {29'd0, lcd_ctl}, 32'h5);
 
-        // Arb: база/длина выравниваются, запись CTRL = перезапуск, underrun W1C
+        // Arb: base/length are aligned, a CTRL write = restart, underrun W1C
         axi_read (16'hD4, r);  check("ARB_BASE reset", r, 32'h2000_0000);
         axi_write(16'hD4, 32'h2345_67FF);
         axi_write(16'hD8, 32'hFFFF_FFFF);
@@ -305,7 +305,7 @@ module tb_awg_regs;
         axi_write(16'hD0, 32'h1D);
         axi_read (16'hD0, r);  check("ARB_CTRL iq/rs/seq", r, 32'h1D);
         check("ARB seq out", {31'd0, arb_seq}, 32'h1);
-        // таблица секвенсора: SEQ_ADDR, SEQ_DATA с автоинкрементом
+        // sequencer table: SEQ_ADDR, SEQ_DATA with auto-increment
         axi_write(16'hF8, 32'hFFFF_F3FE);
         axi_read (16'hF8, r);  check("SEQ_ADDR", r, 32'h3FE);
         axi_write(16'hFC, 32'h1111_1111);
@@ -316,7 +316,7 @@ module tb_awg_regs;
         check("seq0 a", sw_addr[0], 10'h3FE);  check("seq0 d", sw_data[0], 32'h1111_1111);
         check("seq1 a", sw_addr[1], 10'h3FF);  check("seq1 d", sw_data[1], 32'h2222_2222);
         check("seq2 a", sw_addr[2], 10'h000);  check("seq2 d", sw_data[2], 32'h3333_3333);
-        // опора: 0x180..0x198
+        // reference: 0x180..0x198
         axi_read (16'h180, r);  check("REF_CTRL reset", r, 32'h0);
         check("REF oe reset", {31'd0, ref_oe}, 32'h0);
         axi_read (16'h184, r);  check("REF_DAC reset", r, 32'h0080_0000);
@@ -334,7 +334,7 @@ module tb_awg_regs;
         axi_write(16'h198, 32'd2500);
         axi_read (16'h198, r);  check("REF_BW", r, 32'd2500);
         axi_read (16'h19C, r);  check("0x19C unmapped", r, 32'hDEAD_BEEF);
-        // второй канал: банк 0x200 (= CH1 + 0x200)
+        // channel 2: bank 0x200 (= CH1 + 0x200)
         axi_read (16'h208, r);  check("CH2 CTRL reset", r, 32'h0);
         axi_read (16'h200, r);  check("CH2 MODE reset", r, 32'h0);
         axi_read (16'h220, r);  check("CH2 DUTY reset", r, 32'h8000_0000);
@@ -421,7 +421,7 @@ module tb_awg_regs;
         check("coef1 a", cw_addr[1], 15'h7FFF);  check("coef1 d", cw_data[1], 18'h20000);
         check("coef2 a", cw_addr[2], 15'h0000);  check("coef2 d", cw_data[2], 18'h00005);
 
-        // бурст/триггер: тень, CMD-импульсы, STAT
+        // burst/trigger: shadow, CMD pulses, STAT
         axi_write(16'hA0, 32'd3);
         axi_write(16'hA4, 32'd5);
         axi_write(16'hA8, 32'h0000_0112);
@@ -434,7 +434,7 @@ module tb_awg_regs;
         axi_write(16'hA8, 32'd0);
         axi_write(16'hB8, 32'd0);
 
-        // двухтон: тень, APPLY, упаковка A1/A2
+        // two-tone: shadow, APPLY, A1/A2 packing
         axi_write(16'h90, 32'hDEAD_0001);
         axi_write(16'h94, 32'h0000_0123);
         axi_write(16'h98, 32'h4000_0000);
@@ -449,7 +449,7 @@ module tb_awg_regs;
         check("tt_a1", {{16{tt_a1[15]}}, tt_a1}, 32'h2000);
         check("tt_a2", {{16{tt_a2[15]}}, tt_a2}, 32'hFFFF_E000);
 
-        // мультитон: банк MT 0x100 + 0x10·k, TT_* — псевдонимы тона 1
+        // multitone: MT bank 0x100 + 0x10*k, TT_* - aliases of tone 1
         axi_read (16'h110, r);  check("MT1 FTW_LO = TT_FTW", r, 32'hDEAD_0001);
         axi_read (16'h11C, r);  check("MT1 AMP = TT_AMP[31:16]", r, 32'hFFFF_E000);
         axi_read (16'h10C, r);  check("MT0 AMP = TT_AMP[15:0]", r, 32'h2000);
@@ -457,15 +457,15 @@ module tb_awg_regs;
         axi_write(16'h174, 32'h0000_89AB);
         axi_write(16'h178, 32'h8000_0000);
         axi_write(16'h17C, 32'h0000_1111);
-        axi_write(16'h100, 32'hFFFF_FFFF);  // тон 0: FTW/POFF не пишутся
+        axi_write(16'h100, 32'hFFFF_FFFF);  // tone 0: FTW/POFF are not written
         axi_write(16'h108, 32'hFFFF_FFFF);
-        axi_write(16'h11C, 32'h0000_7000);  // A1 через банк -> видно в TT_AMP
+        axi_write(16'h11C, 32'h0000_7000);  // A1 through the bank -> visible in TT_AMP
         axi_read (16'h174, r);  check("MT7 FTW_HI shadow", r, 32'h89AB);
         axi_read (16'h100, r);  check("MT0 FTW_LO = 0", r, 32'h0);
         axi_read (16'h108, r);  check("MT0 POFF = 0", r, 32'h0);
         axi_read (16'h09C, r);  check("TT_AMP via bank", r, 32'h7000_2000);
         axi_read (16'h300, r);  check("0x300 unmapped", r, 32'hDEAD_BEEF);
-        axi_write(16'h01C, 32'h0000_0016);  // WAVE 6 + метка 1
+        axi_write(16'h01C, 32'h0000_0016);  // WAVE 6 + tag 1
         axi_read (16'h01C, r);  check("WAVE tag", r, 32'h16);
         check("mt7 before apply", mt_ftw[7][31:0], 32'h0);
         axi_write(16'h0C, 32'd1);
@@ -480,7 +480,7 @@ module tb_awg_regs;
         axi_write(16'h17C, 32'h0);
         axi_write(16'h0C, 32'd1);
 
-        // inv-sinc: сброс — δ, запись с автоинкрементом, тень до APPLY
+        // inv-sinc: reset - delta, write with auto-increment, shadow until APPLY
         check("invs c8 reset", {14'd0, invs_c[8]}, 32'h10000);
         axi_write(16'hF0, 32'd0);
         for (int k = 0; k < 9; k++) axi_write(16'hF4, 32'(-k * 1000 - 1));
@@ -492,12 +492,12 @@ module tb_awg_regs;
         @(posedge clk);
         check("invs c3", {{14{invs_c[3][17]}}, invs_c[3]}, 32'hFFFF_F447);
         check("invs c8", {{14{invs_c[8][17]}}, invs_c[8]}, 32'hFFFF_E0BF);  // -8001
-        axi_write(16'hF0, 32'd0);                    // обратно δ
+        axi_write(16'hF0, 32'd0);                    // back to delta
         for (int k = 0; k < 9; k++) axi_write(16'hF4, (k == 8) ? 32'h10000 : 32'd0);
         axi_write(16'h0C, 32'd1);
 
-        // регистры свипа: тень, APPLY, TRIG (импульс, без APPLY), STAT/CUR
-        axi_write(16'h54, 32'h0000_0012);  // лог., одиночный
+        // sweep registers: shadow, APPLY, TRIG (pulse, without APPLY), STAT/CUR
+        axi_write(16'h54, 32'h0000_0012);  // log., single
         axi_write(16'h58, 32'hA5A5_0001);
         axi_write(16'h5C, 32'hFFFF_0102);
         axi_write(16'h64, 32'h0000_0304);

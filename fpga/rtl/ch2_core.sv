@@ -1,37 +1,37 @@
-// Второй канал (упрощённый тракт): DDS с модуляциями и бурстом, связки с CH1.
+// Channel 2 (simplified path): DDS with modulation and burst, couplings with CH1.
 //
-// Режимы (mode_i):
-//   0 DDS   — свой аккумулятор (FTW2 — со своим свипом в awg_top), формы синус /
-//             меандр / треугольник / пила / шум / DC; свои AM/FM/PM/FSK/PSK/PWM
-//             (mod_src) и бурст (общий триггер). Фаза сбрасывается вместе с CH1
-//             (CTRL.сброс фазы): при равных частотах каналы когерентны.
-//   1 TRACK — фаза CH1 (со свипом, FM, PM, бурстом) + POFF2 (+ своя PM);
-//             форма — своя, AM — своя.
-//   2 COPY  — форма CH1 после AM (до inv-sinc), свои уровень и смещение:
-//             AMPL2 < 0 — инверсия (дифференциальный выход). Своя AM не действует.
-//   3 ARB   — второй отсчёт пары Arb (Q или правый канал), CH1 выдаёт первый
-//             (I или левый) без переноса на несущую; своя AM действует.
+// Modes (mode_i):
+//   0 DDS   - own accumulator (FTW2 - with its own sweep in awg_top), waveforms sine /
+//             square / triangle / saw / noise / DC; own AM/FM/PM/FSK/PSK/PWM
+//             (mod_src) and burst (shared trigger). The phase is reset together with CH1
+//             (CTRL phase reset): at equal frequencies the channels are coherent.
+//   1 TRACK - CH1 phase (with sweep, FM, PM, burst) + POFF2 (+ own PM);
+//             own waveform, own AM.
+//   2 COPY  - CH1 waveform after AM (before inv-sinc), own level and offset:
+//             AMPL2 < 0 - inverted (differential output). Own AM has no effect.
+//   3 ARB   - the second sample of an Arb pair (Q or the right channel), CH1 outputs the first
+//             (I or left) without upconversion; own AM applies.
 //
-// Меандр и пила — без BLEP. Inv-sinc — те же коэффициенты, что у CH1. Модуляция,
-// бурст и выходной каскад повторяют dds_core: при одинаковых параметрах (BLEP
-// CH1 выкл.) sample_o совпадает с dds_core.sample_o бит в бит (tb_ch2).
+// Square and saw without BLEP. Inv-sinc - the same coefficients as CH1. Modulation,
+// burst and the output stage replicate dds_core: with equal parameters (CH1 BLEP
+// off) sample_o matches dds_core.sample_o bit for bit (tb_ch2).
 //
-// Привязка входов (T — такт, на котором dds_core.y_am содержит отсчёт):
-//   ph_i    — фаза CH1 (dds_core.ph) в такте T-14;
-//   x_i     — dds_core.y_am в такте T, gate_i — «пачка CH1 идёт» для того же отсчёта;
-//   arb_q_i — отсчёт Q в такте T-3 (как arb_i у dds_core).
+// Input timing (T - the clock at which dds_core.y_am holds the sample):
+//   ph_i    - CH1 phase (dds_core.ph) at clock T-14;
+//   x_i     - dds_core.y_am at clock T, gate_i - "CH1 packet running" for the same sample;
+//   arb_q_i - the Q sample at clock T-3 (like arb_i of dds_core).
 module ch2_core (
     input  logic               clk,
     input  logic               enable_i,
-    input  logic               phase_rst_i,  // общий с CH1
+    input  logic               phase_rst_i,  // shared with CH1
     input  logic [1:0]         mode_i,
     input  logic [47:0]        ftw_i,
     input  logic [31:0]        poff_i,
-    input  logic [2:0]         wave_i,       // коды WAVE CH1: 0..5
+    input  logic [2:0]         wave_i,       // CH1 WAVE codes: 0..5
     input  logic [31:0]        duty_i,
     input  logic signed [15:0] ampl_i,
     input  logic signed [15:0] offs_i,
-    input  logic [2:0]         mod_type_i,   // как у dds_core: 0 выкл, 1 AM, 2 FM, 3 PM, 4 PWM
+    input  logic [2:0]         mod_type_i,   // as in dds_core: 0 off, 1 AM, 2 FM, 3 PM, 4 PWM
     input  logic [2:0]         mod_shape_i,
     input  logic [47:0]        mod_ftw_i,
     input  logic signed [31:0] mod_dev_i,
@@ -41,14 +41,14 @@ module ch2_core (
     input  logic [31:0]        bst_ncyc_i,
     input  logic               bst_trig_i,
     input  logic               bst_stop_i,
-    input  logic               gate_i,       // уровень внешнего входа (gated)
+    input  logic               gate_i,       // external input level (gated)
     input  logic [8:0][17:0]   invs_c_i,
     input  logic [31:0]        ph_i,
     input  logic signed [15:0] x_i,
     input  logic               ch1_gate_i,
     input  logic signed [15:0] arb_q_i,
     output logic               bst_run_o,
-    output logic               ph_msb_o,     // старший бит фазы (такт T-13)
+    output logic               ph_msb_o,     // phase MSB (clock T-13)
     output logic signed [13:0] sample_o,
     output logic               clip_o
 );
@@ -67,7 +67,7 @@ module ch2_core (
     localparam logic [2:0] MOD_PM  = 3'd3;
     localparam logic [2:0] MOD_PWM = 3'd4;
 
-    // --- модуляция: mt = m · DEV >> 15 (как dds_core) -------------------------
+    // --- modulation: mt = m * DEV >> 15 (as in dds_core) -----------------------
     logic signed [16:0] m;
     mod_src u_mod (.clk, .phase_rst_i, .ftw_i(mod_ftw_i), .shape_i(mod_shape_i), .m_o(m));
 
@@ -93,7 +93,7 @@ module ch2_core (
         else                       duty_m <= duty_s[31:0];
     end
 
-    // --- фаза и бурст (как dds_core); q2 — в такте ph CH1 ----------------------
+    // --- phase and burst (as in dds_core); q2 - at the CH1 ph clock -------------
     logic [47:0] acc = '0;
     logic [48:0] acc_n;
     assign acc_n = {1'b0, acc} + {1'b0, ftw_m};
@@ -128,7 +128,7 @@ module ch2_core (
     assign bst_run_o = run && bst_en_i;
     assign ph_msb_o  = p2[31];
 
-    // пачка: run (такт acc) -> выбор формы (T-2), как gd у dds_core
+    // packet: run (acc clock) -> waveform select (T-2), like gd in dds_core
     localparam int GD = 12;
     logic gd [GD];
     always_ff @(posedge clk) begin
@@ -136,12 +136,12 @@ module ch2_core (
         for (int i = 1; i < GD; i++) gd[i] <= gd[i-1];
     end
 
-    // --- синус: T-6 -------------------------------------------------------------
+    // --- sine: T-6 ---------------------------------------------------------------
     logic signed [15:0] sine;
     sine_taylor u_sin (.clk(clk), .phase_i(p2), .sample_o(sine));
 
-    // --- наивные формы: T-12, задержка до T-6 -----------------------------------
-    logic [31:0] xs = 32'h8765_4321;   // xorshift32, своё зерно
+    // --- naive waveforms: T-12, delayed to T-6 ----------------------------------
+    logic [31:0] xs = 32'h8765_4321;   // xorshift32, own seed
     logic [31:0] xs_n;
     always_comb begin
         xs_n = xs ^ (xs << 13);
@@ -153,7 +153,7 @@ module ch2_core (
     assign tri_u = p2[31] ? ~p2[30:15] : p2[30:15];
 
     logic signed [15:0] nv;
-    logic [31:0]        duty_d = 32'h8000_0000;   // p2 на такт позже фазы: скважность тоже
+    logic [31:0]        duty_d = 32'h8000_0000;   // p2 is one clock later than the phase: so is the duty
     always_ff @(posedge clk) begin
         xs <= xs_n;
         duty_d <= duty_m;
@@ -174,18 +174,18 @@ module ch2_core (
         for (int i = 1; i < ND; i++) nd[i] <= nd[i-1];
     end
 
-    // --- выбор формы: wv (T-5) -> wd (T-4, T-3) -> sel (T-2) --------------------
+    // --- waveform select: wv (T-5) -> wd (T-4, T-3) -> sel (T-2) ----------------
     logic signed [15:0] wv, wd0, wd1, sel;
     always_ff @(posedge clk) begin
         wv  <= (wave_i == WAVE_SINE) ? sine : nd[ND-1];
         wd0 <= wv;
         wd1 <= wd0;
         if (mode_i == M_ARB)       sel <= arb_q_i;          // T-3 -> T-2
-        else if (!gd[GD-1])        sel <= '0;               // вне своей пачки
+        else if (!gd[GD-1])        sel <= '0;               // outside its own packet
         else                       sel <= wd1;
     end
 
-    // --- AM: y = sel · (AMC + mt) >> 15 (T-2 -> T), как dds_core -----------------
+    // --- AM: y = sel * (AMC + mt) >> 15 (T-2 -> T), as in dds_core --------------
     logic signed [17:0] g = '0;
     logic signed [33:0] pa;
     logic signed [15:0] sel_d;
@@ -206,11 +206,11 @@ module ch2_core (
     always_comb
         unique case (mode_i)
             M_COPY:  x2 = x_i;
-            M_TRACK: x2 = ch1_gate_i ? y_am : 16'sd0;   // вне пачки бурста CH1 — 0
+            M_TRACK: x2 = ch1_gate_i ? y_am : 16'sd0;   // outside a CH1 burst packet - 0
             default: x2 = y_am;
         endcase
 
-    // --- inv-sinc, амплитуда, смещение, насыщение (как у CH1) -------------------
+    // --- inv-sinc, amplitude, offset, saturation (as in CH1) --------------------
     logic signed [15:0] y_is;
     logic               is_clip;
     invsinc_fir u_is (.clk, .x_i(x2), .c_i(invs_c_i), .y_o(y_is), .clip_o(is_clip));

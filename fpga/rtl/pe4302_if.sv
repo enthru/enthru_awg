@@ -1,19 +1,19 @@
-// Последовательный интерфейс аттенюатора PE4302 (6 бит, 0.5 дБ/LSB, 0..31.5 дБ).
+// Serial interface of the PE4302 attenuator (6 bits, 0.5 dB/LSB, 0..31.5 dB).
 //
-// Даташит: сдвиговый регистр загружается при LE = 0, старший бит (16 дБ)
-// первым, по фронту CLK; затем импульс LE защёлкивает код. Такт до 10 МГц —
-// здесь ~1 МГц (полупериод HALF тактов), с большим запасом на провода.
+// Datasheet: the shift register loads while LE = 0, MSB (16 dB)
+// first, on the CLK rising edge; then an LE pulse latches the code. Clock up to 10 MHz -
+// here ~1 MHz (half period of HALF clocks), with a big margin for the wires.
 //
-// Запись во время передачи не теряется: последний код передаётся после
-// текущего. После сброса передаётся код init_i, чтобы регистр и микросхема
-// совпадали.
+// A write during a transfer is not lost: the last code is sent after
+// the current one. After reset the code init_i is sent, so that the register and the chip
+// agree.
 module pe4302_if #(
-    parameter int HALF = 64            // 122.88 МГц / 128 ≈ 0.96 МГц
+    parameter int HALF = 64            // 122.88 MHz / 128 ~ 0.96 MHz
 ) (
     input  logic       clk,
     input  logic       rstn,
     input  logic [5:0] code_i,
-    input  logic       load_i,         // импульс: передать code_i
+    input  logic       load_i,         // pulse: send code_i
     output logic       busy_o,
     output logic       sclk_o,
     output logic       sdata_o,
@@ -23,12 +23,12 @@ module pe4302_if #(
     logic [5:0]  pend_code = '0, sh = '0;
     logic        pend = 1'b0;
     logic [7:0]  div = '0;
-    logic [3:0]  step = '0;            // 0..11: 6 бит × (данные, фронт); 12, 13: LE
+    logic [3:0]  step = '0;            // 0..11: 6 bits x (data, edge); 12, 13: LE
     logic        act = 1'b0;
 
     always_ff @(posedge clk) begin
         if (!rstn) begin
-            pend <= 1'b1;  pend_code <= code_i;   // после сброса — передать
+            pend <= 1'b1;  pend_code <= code_i;   // send after reset
             act  <= 1'b0;  sclk_o <= 1'b0;  le_o <= 1'b0;  sdata_o <= 1'b0;
         end else begin
             if (load_i) begin pend <= 1'b1; pend_code <= code_i; end
@@ -44,8 +44,8 @@ module pe4302_if #(
                 div  <= '0;
                 step <= step + 4'd1;
                 if (step < 4'd12) begin
-                    if (!step[0]) sclk_o <= 1'b1;          // фронт: бит защёлкнут
-                    else begin                             // спад: следующий бит
+                    if (!step[0]) sclk_o <= 1'b1;          // rising edge: bit latched
+                    else begin                             // falling edge: next bit
                         sclk_o  <= 1'b0;
                         sh      <= {sh[4:0], 1'b0};
                         sdata_o <= sh[4];

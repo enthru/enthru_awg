@@ -1,43 +1,43 @@
-"""Пересчёт частоты Arb для профиля z010 (в PL нет полифазного arb_resamp).
+"""Arb rate conversion for the z010 profile (the PL has no polyphase arb_resamp).
 
-В PL — CIC-интерполятор 5-го порядка ×R, R = 2^k (arb_cic.sv): из
-отсчётов с частотой Fc = fs/R делает fs. Программа при загрузке
-пересчитывает файл с частотой Fin в Fc с запасом не меньше OS = 4
-(Fc >= 4·Fin) и заодно компенсирует спад АЧХ CIC в полосе:
+The PL has a 5th-order CIC interpolator xR, R = 2^k (arb_cic.sv): from
+samples at Fc = fs/R it produces fs. When loading, the software
+resamples a file at Fin to Fc with a margin of at least OS = 4
+(Fc >= 4*Fin) and also compensates the CIC passband droop:
 
-  Fin -> [компенсатор 1/H_cic, частота Fin] -> [вставка up, ФНЧ, прореживание
+  Fin -> [compensator 1/H_cic, rate Fin] -> [insert up, low-pass, decimate
   down] -> Fc = Fin·up/down -> PL: CIC ×2^k -> fs
 
-Обе ступени — один полифазный фильтр (компенсатор, растянутый в up раз,
-свёрнут с ФНЧ). ФНЧ — как у arb_resamp: полоса 0.4·Fin, подавление с
-0.6·Fin (Кайзер, ~95 дБ). Образы CIC при полосе <= 0.1·Fc — ниже −95 дБ.
+Both stages are one polyphase filter (the compensator, stretched up times,
+convolved with the low-pass). Low-pass as in arb_resamp: passband 0.4*Fin, rejection from
+0.6*Fin (Kaiser, ~95 dB). CIC images with a passband <= 0.1*Fc are below -95 dB.
 
-Если Fin > fs/(2·OS) (CIC не нужен) — пересчёт прямо в fs, k = 0
-(PL в обходе). up/down — точная дробь Fc/Fin, если числитель <= UP_MAX,
-иначе ближайшая (ошибка частоты — в plan()['err']).
+If Fin > fs/(2*OS) (no CIC needed) - resampling straight to fs, k = 0
+(PL in bypass). up/down - the exact fraction Fc/Fin if the numerator <= UP_MAX,
+otherwise the nearest one (frequency error - in plan()['err']).
 
-Пересчёт потоковый, кусками (память платы): read(s, c) — отсчёты s…s+c−1
-исходной записи (вне 0…n−1 — по кругу для periodic, иначе нули).
+Resampling is streamed, in chunks (board memory): read(s, c) - samples s...s+c-1
+of the original recording (outside 0...n-1 - wrapped for periodic, otherwise zeros).
 
-Только numpy + scipy.signal (scipy 1.3 на плате).
+numpy + scipy.signal only (scipy 1.3 on the board).
 """
 from fractions import Fraction
 import math
 
 import numpy as np
 
-N = 5            # порядок CIC (= arb_cic.N)
+N = 5            # CIC order (= arb_cic.N)
 K_MAX = 16       # R <= 2^16 (= arb_cic.K_MAX)
 OS = 4           # Fc >= OS·Fin
 UP_MAX = 4096
-PASS = 0.40      # полоса пропускания, доля Fin (как resamp.PASS)
-ATTEN = 95.0     # дБ, ФНЧ
-COMP_TAPS = 31   # компенсатор спада CIC (на частоте Fin)
-BLOCK = 1 << 18  # выходных отсчётов на кусок
+PASS = 0.40      # passband, fraction of Fin (as resamp.PASS)
+ATTEN = 95.0     # dB, low-pass
+COMP_TAPS = 31   # CIC droop compensator (at rate Fin)
+BLOCK = 1 << 18  # output samples per chunk
 
 
 def cic_response(nu, k):
-    """АЧХ CIC ×2^k (порядок N) на частотах nu в долях входной частоты Fc."""
+    """CIC x2^k response (order N) at frequencies nu in fractions of the input rate Fc."""
     r = 1 << k
     nu = np.asarray(nu, dtype=float)
     num = np.sin(np.pi * nu)
@@ -48,8 +48,8 @@ def cic_response(nu, k):
 
 
 def plan(fin, fs):
-    """Параметры пересчёта для частоты Fin: dict k, fc, up, down,
-    rate (точная частота, к которой приводится запись), err (отн. ошибка)."""
+    """Resampling parameters for rate Fin: dict k, fc, up, down,
+    rate (the exact rate the recording is brought to), err (relative error)."""
     fin = float(fin)
     if not 0 < fin <= fs * (1 + 1e-6):
         raise ValueError("частота отсчётов %g Гц вне 0…%g" % (fin, fs))
@@ -58,7 +58,7 @@ def plan(fin, fs):
     k = 0
     if fin * OS <= fs / 2:
         k = min(K_MAX, int(math.floor(math.log2(fs / (OS * fin)))))
-        while k > 0 and fs / (1 << k) < OS * fin:      # округление log2
+        while k > 0 and fs / (1 << k) < OS * fin:      # log2 rounding
             k -= 1
     fc = Fraction(int(round(fs))) / (1 << k)
     ratio = fc / Fraction(fin).limit_denominator(1 << 40)
@@ -71,29 +71,29 @@ def plan(fin, fs):
 
 
 def comp_taps(fin, fc, k, taps=COMP_TAPS):
-    """Компенсатор спада CIC на частоте Fin: 1/H_cic(f/Fc) до Fin/2."""
+    """CIC droop compensator at rate Fin: 1/H_cic(f/Fc) up to Fin/2."""
     from scipy import signal
     if k == 0:
         return np.ones(1)
-    f = np.linspace(0, 0.5, 257)                         # доли Fin
+    f = np.linspace(0, 0.5, 257)                         # fractions of Fin
     g = 1.0 / cic_response(f * fin / fc, k)
     return signal.firwin2(taps, f * 2, g, window=("kaiser", 6.0))
 
 
 def _lowpass(up, cutoff, width):
-    """ФНЧ Кайзера на частоте up·F (cutoff, width — в долях Найквиста), усиление up."""
+    """Kaiser low-pass at rate up*F (cutoff, width - in fractions of Nyquist), gain up."""
     from scipy import signal
     ntaps, beta = signal.kaiserord(ATTEN, width)
     return signal.firwin(ntaps | 1, cutoff, window=("kaiser", beta)) * up
 
 
 def design(p, fin):
-    """Ступени пересчёта: список (up, down, h). Первая — компенсатор спада
-    CIC (КИХ на частоте Fin).
+    """Resampling stages: list of (up, down, h). The first is the CIC droop
+    compensator (FIR at rate Fin).
 
-    Fc/Fin >= 2 — две ступени: ×2 с крутым переходом 0.4…0.6·Fin (короткий
-    фильтр на 2·Fin), затем ×Fc/(2·Fin) с широким переходом 0.4…1.4·Fin —
-    в ~5 раз меньше умножений на отсчёт, чем одной ступенью."""
+    Fc/Fin >= 2 - two stages: x2 with a steep 0.4...0.6*Fin transition (a short
+    filter at 2*Fin), then xFc/(2*Fin) with a wide 0.4...1.4*Fin transition -
+    ~5 times fewer multiplications per sample than a single stage."""
     up, down = p["up"], p["down"]
     if up == 1 and down == 1:
         st = [[1, 1, np.ones(1)]]
@@ -102,27 +102,27 @@ def design(p, fin):
         u2, d2 = r.numerator, r.denominator
         st = [[2, 1, _lowpass(2, 0.5, 1 - 2 * PASS)]]
         if u2 != 1 or d2 != 1:
-            # вход ступени 2 занят до 0.6·Fin (переход ступени 1), его образ —
-            # от 2·Fin − 0.6·Fin: полоса 0.4·Fin, подавление с 1.4·Fin
+            # the stage 2 input is occupied up to 0.6*Fin (stage 1 transition), its image starts
+            # at 2*Fin - 0.6*Fin: passband 0.4*Fin, rejection from 1.4*Fin
             st.append([u2, d2, _lowpass(u2, 0.9 / u2, 1.0 / u2)])
     else:
         st = [[up, down, _lowpass(up, 1.0 / up, 2 * (1 - 2 * PASS) / up)]]
     c = comp_taps(fin, p["fc"], p["k"])
     if c.size > 1:
-        st.insert(0, [1, 1, c])                 # отдельной ступенью на Fin: дешевле, чем в свёртке
+        st.insert(0, [1, 1, c])                 # as a separate stage at Fin: cheaper than in the convolution
     return [tuple(x) for x in st]
 
 
 class _Stage:
-    """Одна ступень up/down: get(m0, m1) — выходные отсчёты m0…m1−1 при
-    входе src(s, c) (любые индексы: по кругу или нули — решает src)."""
+    """One up/down stage: get(m0, m1) - output samples m0...m1-1 given
+    input src(s, c) (any indices: wrapping or zeros is up to src)."""
 
     def __init__(self, src, up, down, h):
         self.src, self.up, self.down = src, up, down
-        d = (h.size - 1) // 2                     # задержка — кратна down
+        d = (h.size - 1) // 2                     # delay is a multiple of down
         z = (-d) % down
         h = np.concatenate([np.zeros(z), h]) if z else h
-        self.h = h.astype(np.float32)             # с complex64 — расчёт в одинарной точности
+        self.h = h.astype(np.float32)             # with complex64 - computed in single precision
         self.dly = (d + z) // down
 
     def get(self, m0, m1):
@@ -140,7 +140,7 @@ class _Stage:
 
 
 class Stream:
-    """Пересчитанная запись: n_out отсчётов на частоте p['fc'], chunks()."""
+    """Resampled recording: n_out samples at rate p['fc'], chunks()."""
 
     def __init__(self, read, n, fin, fs, iq, periodic, rep_max=1 << 20):
         self.p = p = plan(fin, fs)
@@ -151,7 +151,7 @@ class Stream:
         for u, d, h in self.stages:
             src = self._chain(src, u, d, h)
         self._out = src
-        # длина: для periodic — целое число периодов (n·up/down целое)
+        # length: for periodic - a whole number of periods (n*up/down is an integer)
         rep = 1
         if periodic:
             g = down // math.gcd(n * up, down)
@@ -167,7 +167,7 @@ class Stream:
         return lambda s, c: st.get(s, s + c)
 
     def _src(self, s, c):
-        """Отсчёты s…s+c−1 (по кругу или нули вне записи), float/complex."""
+        """Samples s...s+c-1 (wrapping or zeros outside the recording), float/complex."""
         n = self.n
         dt = np.complex64 if self.iq else np.float32
         out = np.zeros(c, dt)
@@ -195,10 +195,10 @@ class Stream:
 
 
 def cic_model(x, k):
-    """Точная (целочисленная) модель arb_cic: входные коды int16 на Fc ->
-    выход на fs, с нулевого состояния; первый выходной отсчёт — в такте
-    прихода x[0] на интеграторы. Как в PL: гребёнки, вставка нулей,
-    интеграторы по модулю (int64 вместо 80 бит — точно при k <= 11)."""
+    """Exact (integer) model of arb_cic: int16 input codes at Fc ->
+    output at fs, from the zero state; the first output sample is in the clock
+    when x[0] reaches the integrators. As in the PL: combs, zero insertion,
+    integrators modulo (int64 instead of 80 bits - exact for k <= 11)."""
     r = 1 << k
     c = np.asarray(x, dtype=np.int64)
     for _ in range(N):

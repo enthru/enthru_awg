@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Генерирует таблицы синуса (полный период, знаковые, hex) для PL.
+"""Generates sine tables (full period, signed, hex) for the PL.
 
-  sine_lut_4096x14.mem — bring-up NCO, 14 бит
-  sine_lut_4096x18.mem — DDS с коррекцией Тейлора, 18 бит
+  sine_lut_4096x14.mem - bring-up NCO, 14 bits
+  sine_lut_4096x18.mem - DDS with Taylor correction, 18 bits
 """
 import math
 import os

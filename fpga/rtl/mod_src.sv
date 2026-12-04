@@ -1,14 +1,14 @@
-// Источник модуляции: второй DDS (48-битная фаза, шаг 0.44 мкГц) и форма сигнала.
+// Modulation source: a second DDS (48-bit phase, 0.44 uHz step) and the signal shape.
 //
-// Выход m — знаковые 17 бит. Двуполярные формы: ±32767 (синус, меандр,
-// треугольник, пилы, шум). Униполярные (для FSK/PSK): 0 или 32768 ровно,
-// чтобы m·DEV >> 15 давало ровно DEV.
+// Output m - signed 17 bits. Bipolar shapes: +/-32767 (sine, square,
+// triangle, ramps, noise). Unipolar (for FSK/PSK): exactly 0 or 32768,
+// so that m*DEV >> 15 gives exactly DEV.
 //
-// PRBS-15 (x^15 + x^14 + 1) сдвигается при каждом переполнении фазы:
-// скорость символов = частота источника.
+// PRBS-15 (x^15 + x^14 + 1) shifts on every phase overflow:
+// symbol rate = source frequency.
 //
-// Латентность от ftw_i/phase_rst_i не важна (это модулирующий сигнал),
-// но постоянна для всех форм.
+// Latency from ftw_i/phase_rst_i does not matter (this is the modulating signal),
+// but is the same for all shapes.
 module mod_src (
     input  logic               clk,
     input  logic               phase_rst_i,
@@ -23,12 +23,12 @@ module mod_src (
     localparam logic [2:0] SH_RAMPUP = 3'd3;
     localparam logic [2:0] SH_RAMPDN = 3'd4;
     localparam logic [2:0] SH_NOISE  = 3'd5;
-    localparam logic [2:0] SH_USQ    = 3'd6;   // униполярный меандр 0 / +1
+    localparam logic [2:0] SH_USQ    = 3'd6;   // unipolar square 0 / +1
     localparam logic [2:0] SH_PRBS   = 3'd7;   // PRBS-15, 0 / +1
 
     localparam int SIN_LAT = 7;   // = sine_taylor.LATENCY
 
-    // --- фаза ---------------------------------------------------------------
+    // --- phase -----------------------------------------------------------------
     logic [47:0] acc = '0;
     logic [31:0] ph  = '0;
     logic        wrap = 1'b0;
@@ -40,7 +40,7 @@ module mod_src (
         ph   <= acc[47:16];
     end
 
-    // --- PRBS-15 и шум ------------------------------------------------------
+    // --- PRBS-15 and noise -----------------------------------------------------
     logic [14:0] lfsr = 15'h7FFF;
     always_ff @(posedge clk)
         if (phase_rst_i)  lfsr <= 15'h7FFF;
@@ -55,11 +55,11 @@ module mod_src (
     end
     always_ff @(posedge clk) xs <= xs_n;
 
-    // --- синус --------------------------------------------------------------
+    // --- sine ------------------------------------------------------------------
     logic signed [15:0] sine;
     sine_taylor u_sin (.clk(clk), .phase_i(ph), .sample_o(sine));
 
-    // --- остальные формы (1 такт) + выравнивание до SIN_LAT ------------------
+    // --- other shapes (1 clock) + alignment to SIN_LAT ------------------------
     logic [15:0] tri_u;
     assign tri_u = ph[31] ? ~ph[30:15] : ph[30:15];
 

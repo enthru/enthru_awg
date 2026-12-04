@@ -1,12 +1,12 @@
-"""Перевод сообщений (ошибок) на английский / message translation to English.
+"""Translation of (error) messages to English.
 
-Исходные сообщения в коде — русские (форматные строки с %s/%r/%d/%g/%x).
-tr(msg, "en") ищет шаблон, совпадающий с готовым сообщением, и подставляет
-значения в английский шаблон; вложенные сообщения ("Arb: %s") переводятся
-рекурсивно. Неизвестное сообщение возвращается как есть.
+The source messages in the code are Russian (format strings with %s/%r/%d/%g/%x).
+tr(msg, "en") looks for a pattern matching the finished message and substitutes
+the values into the English pattern; nested messages ("Arb: %s") are translated
+recursively. An unknown message is returned as is.
 
-lang_from_env() — язык командной строки: AWG_LANG, иначе LANG/LC_ALL
-(ru* — русский, иначе английский).
+lang_from_env() - command line language: AWG_LANG, otherwise LANG/LC_ALL
+(ru* - Russian, otherwise English).
 """
 import os
 import re
@@ -89,12 +89,12 @@ for _ru, _en in CATALOG.items():
     parts = _SPEC.split(_ru)
     rx = "(.+?)".join(re.escape(p) for p in parts)
     _PATTERNS.append((re.compile("^" + rx + "$", re.S), _SPEC.split(_en), len(parts) - 1))
-# длинные шаблоны раньше: "Arb: %s" — в последнюю очередь
+# long patterns first: "Arb: %s" - last
 _PATTERNS.sort(key=lambda p: -len(p[0].pattern))
 
 
 def tr(msg, lang="en"):
-    """Перевести готовое сообщение (русское) на язык lang ("ru" — как есть)."""
+    """Translate a finished (Russian) message to language lang ("ru" - as is)."""
     msg = str(msg)
     if lang != "en" or not re.search("[А-Яа-яЁё]", msg):
         return msg

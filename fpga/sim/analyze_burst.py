@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Проверка бурста по файлам tb_burst (bst_<name>.txt).
+"""Checking burst on the tb_burst files (bst_<name>.txt).
 
-Несущая — косинус с периодом 64 отсчёта (14 бит, ±8191). Пачка — участок,
-совпадающий с косинусом с фазы 0 (±2 LSB), перед ним — покой (0).
-Длина пачки должна быть кратна периоду (конец ровно на переходе фазы).
+The carrier is a cosine with a 64-sample period (14 bits, +/-8191). A packet is a section
+matching the cosine from phase 0 (+/-2 LSB), preceded by silence (0).
+The packet length must be a multiple of the period (it ends exactly at a phase crossing).
 """
 import math
 import sys
@@ -27,7 +27,7 @@ def bursts(name):
             i += k
         else:
             if y[i] != 0 and (not out or i >= out[-1][0] + out[-1][1]):
-                out.append((i, -1))    # мусор вне пачки
+                out.append((i, -1))    # garbage outside the packet
                 break
             i += 1
     return out, rows

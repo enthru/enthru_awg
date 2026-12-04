@@ -1,11 +1,11 @@
-// Тест arb_engine: модель S_AXI_HP0 (AXI3, 64 бита) с задержкой и паузами.
-//   1) по кругу: выход = буфер, проход за проходом, без пропусков;
-//   2) перезапуск с другой длиной и базой посреди прохода;
-//   3) проход на запуск: ровно N отсчётов, между проходами 0;
-//   4) I/Q: пары слов (I, Q), отсчёт в такт, по кругу.
-//   5) секвенсор: цепочка записей с повторами, маркер, по кругу — поток бит в бит;
-//   6) WAIT + STOP: последовательность один раз по запуску, затем done и 0;
-//   7) «до запуска» (LOOPS = 0): переход по запуску без пропусков, ровно один раз.
+// arb_engine test: an S_AXI_HP0 model (AXI3, 64 bits) with latency and stalls.
+//   1) loop: output = buffer, pass after pass, without gaps;
+//   2) restart with a different length and base in the middle of a pass;
+//   3) one pass per trigger: exactly N samples, 0 between passes;
+//   4) I/Q: word pairs (I, Q), one sample per clock, in a loop.
+//   5) sequencer: a chain of entries with repeats, marker, in a loop - bit-exact stream;
+//   6) WAIT + STOP: the sequence once per trigger, then done and 0;
+//   7) "until trigger" (LOOPS = 0): a transition on a trigger without gaps, exactly once.
 `timescale 1ns/1ps
 module tb_arb;
     logic clk = 0, rstn = 0;
@@ -43,7 +43,7 @@ module tb_arb;
         .m_rdata(rdata), .m_rlast(rlast), .m_rvalid(rvalid), .m_rready(rready)
     );
 
-    // --- память: 16-битный отсчёт по адресу a (байты) = f(a/2) ---------------
+    // --- memory: 16-bit sample at address a (bytes) = f(a/2) -------------------
     function automatic logic [15:0] f(input int k);
         return 16'(k * 40503 + (k >> 5));
     endfunction
@@ -52,7 +52,7 @@ module tb_arb;
         return {f(k + 3), f(k + 2), f(k + 1), f(k)};
     endfunction
 
-    // --- слейв: очередь запросов, задержка 20..40 тактов, паузы в R ----------
+    // --- slave: request queue, 20..40 clock latency, stalls in R ---------------
     logic [31:0] q_addr [$];
     int          q_time [$];
     int          cyc = 0;
@@ -76,7 +76,7 @@ module tb_arb;
             if (q_addr.size() && q_time[0] <= cyc) begin
                 a = q_addr.pop_front();  void'(q_time.pop_front());
                 for (int i = 0; i < 16; i++) begin
-                    while (($urandom % 10) < 3) begin      // паузы ~30 %
+                    while (($urandom % 10) < 3) begin      // stalls ~30 %
                         rvalid <= 0;  @(posedge clk);
                     end
                     rvalid <= 1;  rdata <= word(a + 8 * i);  rlast <= (i == 15);
@@ -88,12 +88,12 @@ module tb_arb;
         end
     end
 
-    // --- проверка выхода ---------------------------------------------------------
-    // sample в такте t+1 — отсчёт, выданный в PLAY в такте t (если был cur_v)
+    // --- output check ------------------------------------------------------------
+    // sample at clock t+1 - the sample issued in PLAY at clock t (if cur_v was set)
     logic v_d = 0;  logic [27:0] pos_d;  logic [31:0] base_d;
     int errs = 0, nsamp = 0, nunder = 0, npass = 0, nzero_err = 0;
     logic check_zero = 0;
-    logic seqchk = 0;                      // секвенсор: копить поток в got
+    logic seqchk = 0;                      // sequencer: accumulate the stream in got
     logic signed [15:0] got [$];
     logic               got_mark [$];
     logic mark_d = 0;
@@ -131,7 +131,7 @@ module tb_arb;
     endtask
     localparam logic [31:0] WAIT = 32'h100, MARK = 32'h200, STOP = 32'h400;
 
-    // ожидаемый поток: отсчёты сегмента (база b, n слов)
+    // expected stream: samples of the segment (base b, n words)
     logic signed [15:0] expq [$];
     logic               expm [$];
     task exp_seg(input logic [31:0] b, input int n, input logic m);
@@ -156,15 +156,15 @@ module tb_arb;
         repeat (10) @(posedge clk);
         rstn <= 1;
 
-        // 1) по кругу: 640 отсчётов (10 пакетов), ~20 проходов
+        // 1) loop: 640 samples (10 bursts), ~20 passes
         base <= 32'h0000_1000;  len <= 28'd640;  mode <= 0;  en <= 1;
         repeat (6000) @(posedge clk);
-        pulse_trig;                          // по кругу запуск ничего не меняет
+        pulse_trig;                          // in loop mode a trigger changes nothing
         repeat (8000) @(posedge clk);
         $display("loop: samples=%0d passes=%0d underruns=%0d errs=%0d", nsamp, npass, nunder, errs);
         if (npass < 15 || nunder != 0) errs++;
 
-        // 2) перезапуск посреди прохода: другая база и длина (64 — минимум)
+        // 2) restart in the middle of a pass: another base and length (64 - minimum)
         s0 = nsamp;  p0 = npass;
         base <= 32'h0002_0080;  len <= 28'd64;
         pulse_restart;
@@ -172,7 +172,7 @@ module tb_arb;
         $display("restart: samples=%0d passes=%0d underruns=%0d errs=%0d", nsamp - s0, npass - p0, nunder, errs);
         if (npass - p0 < 30 || nunder != 0) errs++;
 
-        // 3) проход на запуск: 192 отсчёта, три запуска
+        // 3) one pass per trigger: 192 samples, three triggers
         en <= 0;  repeat (200) @(posedge clk);
         base <= 32'h0000_4000;  len <= 28'd192;  mode <= 1;  en <= 1;
         wait (ready);
@@ -191,7 +191,7 @@ module tb_arb;
         $display("zero errs between passes=%0d, bad bursts=%0d, underruns=%0d", nzero_err, nburst_err, nunder);
         if (nzero_err || nburst_err || nunder) errs++;
 
-        // 4) I/Q по кругу: 320 пар (len 640 слов)
+        // 4) I/Q in a loop: 320 pairs (len 640 words)
         en <= 0;  repeat (200) @(posedge clk);
         s0 = nsamp;  p0 = npass;
         base <= 32'h0000_8000;  len <= 28'd640;  mode <= 0;  iq <= 1;  en <= 1;
@@ -199,7 +199,7 @@ module tb_arb;
         $display("iq: samples=%0d passes=%0d underruns=%0d errs=%0d", nsamp - s0, npass - p0, nunder, errs);
         if (npass - p0 < 15 || nunder != 0 || nsamp - s0 < 7000) errs++;
 
-        // 5) секвенсор по кругу: 0: A×3 (128) -> 1: B×2 (64, MARK) -> 2: C×1 (192) -> 0
+        // 5) sequencer in a loop: 0: Ax3 (128) -> 1: Bx2 (64, MARK) -> 2: Cx1 (192) -> 0
         en <= 0;  iq <= 0;  repeat (200) @(posedge clk);
         wr_entry(0, 32'h0001_0000, 128, 3, 1);
         wr_entry(1, 32'h0002_0000,  64, 2, 2 | MARK);
@@ -229,21 +229,21 @@ module tb_arb;
         if (got.size() != 0) begin $display("ERR played before trigger"); errs++; end
         pulse_trig;
         repeat (600) @(posedge clk);
-        pulse_trig;                          // после STOP — ничего
+        pulse_trig;                          // after STOP - nothing
         repeat (300) @(posedge clk);
         seqchk <= 0;
         cmp_stream("seq wait/stop");
         if (got.size() != 256) errs++;
         if (done !== 1'b1 || sample !== 0) begin $display("ERR done_o/sample after STOP"); errs++; end
 
-        // 7) «до запуска»: 0: A (64, LOOPS 0) -> 1: B×1 (128, MARK) -> 0
+        // 7) "until trigger": 0: A (64, LOOPS 0) -> 1: Bx1 (128, MARK) -> 0
         en <= 0;  repeat (200) @(posedge clk);
         wr_entry(0, 32'h0006_0000,  64, 0, 1);
         wr_entry(1, 32'h0007_0000, 128, 1, 0 | MARK);
         got.delete();  got_mark.delete();
         seqchk <= 1;  en <= 1;
         repeat (3000) @(posedge clk);
-        pulse_trig;                          // B — после проходов, уже лежащих в FIFO
+        pulse_trig;                          // B - after the passes already in the FIFO
         repeat (7000) @(posedge clk);
         seqchk <= 0;
         begin

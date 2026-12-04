@@ -1,5 +1,5 @@
-// wave_blep: запись отсчётов для спектрального анализа (fpga/sim/analyze_blep.py).
-// Для каждого режима — файл blep_<name>.txt, по отсчёту в строке.
+// wave_blep: dumping samples for spectral analysis (fpga/sim/analyze_blep.py).
+// For each mode - a file blep_<name>.txt, one sample per line.
 `timescale 1ns/1ps
 module tb_wave_blep;
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Проверка SCPI-сервера на модели регистров (Awg(sim=True)):
+"""Checking the SCPI server on the register model (Awg(sim=True)):
   python3 sw/awg/test_scpi.py
 """
 import os
@@ -50,7 +50,7 @@ def main():
     close("*RST -> 1 MHz", q("FREQ?"), 1e6)
     check("no error", err(), '0,"No error"')
 
-    # частота: единицы, MIN/MAX, длинная/короткая форма, суффикс канала
+    # frequency: units, MIN/MAX, long/short form, channel suffix
     q(":SOURce1:FREQuency:CW 10.7 MHz")
     close("FREQ 10.7 MHz", q("FREQ?"), 10.7e6)
     q("FREQ 455kHz")
@@ -68,7 +68,7 @@ def main():
     check("ESR CME+EXE", q("*ESR?"), str(0x20 | 0x10))
     check("ESR cleared", q("*ESR?"), "0")
 
-    # составные команды и наследование пути
+    # compound commands and path inheritance
     check("compound", q("FUNC SQU;FUNC?;:FUNC:SQU:DCYC 25;DCYC?"), "SQU;25")
     check("query list", q("FUNC SIN;:VOLT 0.5;VOLT?;:VOLT:OFFS -0.1;OFFS?"), "0.5;-0.1")
     close("POW -13.5 dBFS -> atten", q("POW -13.5 DBFS;:OUTP:ATT?"), 13.5)
@@ -76,7 +76,7 @@ def main():
     q("OUTP:ATT 0;:VOLT 1")
     check("OUTP ON", q("OUTP ON;OUTP?"), "1")
 
-    # модуляции
+    # modulation
     check("AM on", q("AM:STAT ON;DEPT 80;INT:FREQ 1kHz;FUNC TRI;:AM:STAT?"), "1")
     st = aw.state()
     check("AM state", (st["mod"], round(st["am_depth"], 4), st["mod_shape"]), ("am", 0.8, "triangle"))
@@ -91,7 +91,7 @@ def main():
     check("FSK:SOUR?", q("FSK:SOUR?"), "PRBS")
     q("FSK:STAT OFF")
 
-    # свип
+    # sweep
     q("FREQ:STAR 1kHz;STOP 1MHz;:SWE:TIME 2;SPAC LOG;STAT ON")
     st = aw.state()
     check("sweep log", (st["sweep"], st["swp_start"], st["swp_stop"]), ("log", 1e3, 1e6))
@@ -101,7 +101,7 @@ def main():
     q("FREQ:MODE CW")
     check("sweep off", q("SWE:STAT?;SPAC?"), "0;LIN")
 
-    # бурст / триггер
+    # burst / trigger
     q("BURS:NCYC 5;MODE TRIG;STAT ON;:TRIG:SOUR TIM;TIM 1ms;:OUTP:SYNC:SOUR BURS")
     st = aw.state()
     check("burst ncyc", (st["burst"], st["bst_cycles"], st["trig_src"], st["sync_src"]),
@@ -116,14 +116,14 @@ def main():
     q("*TRG;TRIG;ABOR")
     check("triggers ok", err(), '0,"No error"')
 
-    # двухтон: параметры задаются заранее
+    # two-tone: parameters are set in advance
     q("TWOT:SPAC 1kHz;BAL 0;:FREQ 7.1MHz;FUNC TWOT")
     st = aw.state()
     check("twotone", (st["wave"], round(st["tt_spacing"], 3)), ("twotone", 1000.0))
     close("FREQ? = center", q("FREQ?"), 7.1e6)
     q("FUNC SIN")
 
-    # inv-sinc: потеря уровня входит в POW
+    # inv-sinc: the level loss is part of POW
     q("ISIN:FMAX 49.152MHz;STAT ON")
     check("isinc on", q("ISIN?"), "1")
     close("isinc loss", float(q("ISIN:LOSS?")), -2.42007)
@@ -133,7 +133,7 @@ def main():
     check("isinc off", (q("ISIN?"), q("ISIN:LOSS?")), ("0", "0"))
     check("isinc err", err(), '0,"No error"')
 
-    # мультитон: гребёнка, отдельные тоны, норма, центр
+    # multitone: comb, individual tones, norm, center
     q("MTON:COMB 1MHz,100kHz,8,SCHR;:MTON:NORM PEAK;:FUNC MTON")
     st = aw.state()
     check("multitone", (st["wave"], st["mt_count"], st["mt_norm_used"], q("FUNC?")),
@@ -143,7 +143,7 @@ def main():
     st = aw.state()
     check("mt tone edits", (q("MTON:COUN?"), st["mt_tones"][1]["level"], st["mt_tones"][1]["phase"],
                             q("MTON8:STAT?")), ("7", -6.0, 45.0, "0"))
-    q("FREQ 10MHz")      # после MTON8:STAT? — путь сброшен, это :FREQ, а не MTON8:FREQ
+    q("FREQ 10MHz")      # after MTON8:STAT? the path is reset, this is :FREQ, not MTON8:FREQ
     close("mt center", aw.state()["mt_tones"][0]["freq"], 10e6 - 300e3)
     close("FREQ? = mt center", q("FREQ?"), 10e6)
     check("mt err", err(), '0,"No error"')
@@ -151,7 +151,7 @@ def main():
     check("mt comb missing", err()[:4], "-109")
     q("FUNC SIN;:FREQ 7.1MHz")
 
-    # опора 10 МГц
+    # 10 MHz reference
     check("ROSC:SOUR INT;VC", q("ROSC:SOUR INT;VC 1.2;SOUR?;VC?"), "INT;1.2")
     check("  ... DAC", aw.regs.read(0x184), int(1.2 / 3.3 * 2**24))
     check("ROSC:SOUR EXT;BWID", q("ROSC:SOUR EXT;BWID 0.2;SOUR?;BWID?;COND?"), "EXT;0.2;NOLP")
@@ -160,7 +160,7 @@ def main():
     check("ROSC:SOUR OFF", q("ROSC:SOUR OFF;SOUR?;:SYST:ERR?"), 'OFF;0,"No error"')
     check("  ... pin Z", aw.regs.read(0x180) & 1, 0)
 
-    # Arb: загрузка файла блоком по TCP, затем ARB:LOAD
+    # Arb: uploading a file as a block over TCP, then ARB:LOAD
     srv = scpi.Server(dev, "127.0.0.1", 0)
     import threading
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -175,7 +175,7 @@ def main():
 
     n = 4096
     data = b"".join(struct.pack("<hh", int(20000 * ((i % 64) < 32) - 10000), 0) for i in range(n))
-    data = data.replace(b"\n", b"\n")   # в данных есть байты 0x0A — блок их не режет
+    data = data.replace(b"\n", b"\n")   # the data contains 0x0A bytes - the block does not cut them
     ln = str(len(data)).encode()
     f.write(b'MMEM:DOWN:FNAM "sq.cs16"\n')
     f.write(b"MMEM:DOWN:DATA #" + str(len(ln)).encode() + ln + data + b"\n")
@@ -191,7 +191,7 @@ def main():
     check("FUNC ARB", tq("FUNC ARB;FUNC?"), "ARB")
     check("stop", tq("ARB:STOP;RUN?"), "0")
     check("missing file -> -256", tq('ARB:LOAD "nope.cs16";:SYST:ERR?').split(",")[0], "-256")
-    # секвенсор: второй файл (тот же формат), шаги, загрузка, таблица в регистрах
+    # sequencer: a second file (same format), steps, load, table in the registers
     f.write(b'MMEM:DOWN:FNAM "sq2.cs16"\n')
     f.write(b"MMEM:DOWN:DATA #" + str(len(ln)).encode() + ln + data + b"\n")
     f.flush()
@@ -215,7 +215,7 @@ def main():
     check("errors do not stop the message", tq('FREQ 1 V;FREQ?'), "7100000")
     check("  ... error queued", tq("SYST:ERR?").split(",")[0], "-131")
     check("no temp files left", [x for x in os.listdir(tmp) if x.endswith(".part")], [])
-    # второй канал
+    # channel 2
     check("OUTP2?", q("*RST;:OUTP2?;:SOUR2:MODE?;FUNC?"), "0;IND;SIN")
     check("SOUR2 track", q("SOUR2:MODE TRAC;PHAS 90;FREQ 2.5 MHz;:SOUR2:MODE?;PHAS?;FREQ?"),
           "TRAC;90;2500000")

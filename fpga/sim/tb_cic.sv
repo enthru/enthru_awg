@@ -1,8 +1,8 @@
-// Тест arb_cic (профиль z010): случайные отсчёты и тон, разные k; входы
-// (по adv) и выход (каждый такт) пишутся в cic_<имя>_x.txt / _y.txt,
-// analyze_cic.py сравнивает с точной моделью (cicresamp.cic_model) бит в бит.
-// Здесь же: bypass (y = x), hold (первый adv — в первом такте после снятия),
-// смена k на ходу (состояние сбрасывается, без мусора), k = 16 (DC).
+// arb_cic test (z010 profile): random samples and a tone, different k; the inputs
+// (per adv) and the output (every clock) are written to cic_<name>_x.txt / _y.txt,
+// analyze_cic.py compares them with the exact model (cicresamp.cic_model) bit for bit.
+// Also: bypass (y = x), hold (the first adv in the first clock after release),
+// k change on the fly (state is reset, no garbage), k = 16 (DC).
 `timescale 1ns/1ps
 module tb_cic;
     logic clk = 0;
@@ -18,7 +18,7 @@ module tb_cic;
         .xi_i(xi), .xq_i(xq), .yi_o(yi), .yq_o(yq)
     );
 
-    int mode = 0;           // 0 — случайные, 1 — тон, 2 — константа
+    int mode = 0;           // 0 - random, 1 - tone, 2 - constant
     real f = 0.1;
     longint n = 0;
     int fx = 0;
@@ -33,7 +33,7 @@ module tb_cic;
             endcase
             n <= n + 1;
         end
-    // записанный вход: отсчёт, пришедший через такт после adv
+    // recorded input: the sample that arrived one clock after adv
     logic adv1 = 0;
     always @(posedge clk) begin
         adv1 <= adv;
@@ -70,7 +70,7 @@ module tb_cic;
         run("k11r", 11, 0, 60000); $fdisplay(fl, "k11r 11");
         $fclose(fl);
 
-        // k = 16: константа -> на выходе та же константа после 5 отсчётов
+        // k = 16: a constant -> the same constant at the output after 5 samples
         @(posedge clk) hold <= 1;  step <= 32'h0001_0000;  mode = 2;
         repeat (4) @(posedge clk);
         @(posedge clk) hold <= 0;
@@ -79,7 +79,7 @@ module tb_cic;
         if (yi !== 16'sd20000 || yq !== -16'sd20000) begin
             $display("ERR k16 DC: %0d %0d", yi, yq);  errs++;
         end
-        // смена k на ходу (16 -> 3): сброс, затем снова точная константа
+        // k change on the fly (16 -> 3): reset, then an exact constant again
         @(posedge clk) step <= 32'h2000_0000;
         repeat (100) @(posedge clk);
         #1;
@@ -87,7 +87,7 @@ module tb_cic;
             $display("ERR k change: %0d %0d", yi, yq);  errs++;
         end
 
-        // bypass: adv каждый такт, y(t+1) = x(t)
+        // bypass: adv every clock, y(t+1) = x(t)
         bypass <= 1;  mode = 0;
         repeat (10) @(posedge clk);
         #1;
@@ -102,7 +102,7 @@ module tb_cic;
         end
         bypass <= 0;
 
-        // hold: пока 1 — adv нет; после снятия adv в первом же такте, затем через R
+        // hold: while 1 - no adv; after release adv in the very first clock, then every R
         step = 32'h0100_0000;                     // R = 256
         @(posedge clk) hold <= 1;
         nadv = 0;

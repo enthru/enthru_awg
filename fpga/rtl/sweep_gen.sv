@@ -1,48 +1,48 @@
-// Свип частоты: линейный и логарифмический.
+// Frequency sweep: linear and logarithmic.
 //
-// 80-битный аккумулятор x идёт от START к STOP (оба — 48-битные коды,
-// в аккумуляторе дополнены 32 дробными битами) с шагом STEP за такт,
-// затем стоит HOLD_STOP тактов, возвращается к START (шагом RSTEP или
-// скачком, если RSTEP = 0), стоит HOLD_START тактов и повторяет
-// (непрерывный режим) или останавливается на START (одиночный).
+// An 80-bit accumulator x runs from START to STOP (both 48-bit codes,
+// extended with 32 fractional bits in the accumulator) by STEP per clock,
+// then dwells HOLD_STOP clocks, returns to START (by RSTEP or
+// in a jump if RSTEP = 0), dwells HOLD_START clocks and repeats
+// (continuous mode) or stops at START (single).
 //
-//   линейный:          код = FTW,              ftw = x[79:32]
-//   логарифмический:   код = log2(FTW) · 2^42,  ftw = 2^(x[79:32] / 2^42)
+//   linear:            code = FTW,              ftw = x[79:32]
+//   logarithmic:       code = log2(FTW) * 2^42,  ftw = 2^(x[79:32] / 2^42)
 //
-// Направление (вверх/вниз) — по START ≤ STOP. Смена любого параметра
-// свипа (после APPLY) или trig_i перезапускает свип с START; в одиночном
-// режиме смена параметров только ставит на START и ждёт trig_i.
+// Direction (up/down) - from START <= STOP. Changing any sweep
+// parameter (after APPLY) or trig_i restarts the sweep from START; in single
+// mode a parameter change only parks at START and waits for trig_i.
 //
-// Маркер: 1 от начала прохода, пока частота не пересекла MARK
-// (ftw[47:16]); sync_o — импульс в начале каждого прохода.
+// Marker: 1 from the start of a sweep until the frequency crosses MARK
+// (ftw[47:16]); sync_o - a pulse at the start of each sweep.
 module sweep_gen #(
     parameter string TABLE_FILE = "exp2_table_1024.mem"
 ) (
     input  logic        clk,
-    input  logic [1:0]  mode_i,        // 0 выкл, 1 лин., 2 лог.
-    input  logic        single_i,      // 1 — один проход на trig_i
+    input  logic [1:0]  mode_i,        // 0 off, 1 lin., 2 log.
+    input  logic        single_i,      // 1 - one sweep per trig_i
     input  logic [47:0] start_i,
     input  logic [47:0] stop_i,
-    input  logic [63:0] step_i,        // модуль шага туда, 2^-32 кода за такт
-    input  logic [63:0] rstep_i,       // модуль шага обратно, 0 — скачок
-    input  logic [31:0] hold_stop_i,   // тактов на STOP
-    input  logic [31:0] hold_start_i,  // тактов на START
-    input  logic [31:0] mark_i,        // порог маркера, ftw[47:16]
-    input  logic        trig_i,        // импульс: запуск / перезапуск
-    input  logic [47:0] ftw_i,         // частота без свипа
+    input  logic [63:0] step_i,        // forward step magnitude, 2^-32 code per clock
+    input  logic [63:0] rstep_i,       // return step magnitude, 0 - jump
+    input  logic [31:0] hold_stop_i,   // clocks at STOP
+    input  logic [31:0] hold_start_i,  // clocks at START
+    input  logic [31:0] mark_i,        // marker threshold, ftw[47:16]
+    input  logic        trig_i,        // pulse: start / restart
+    input  logic [47:0] ftw_i,         // frequency without sweep
     output logic [47:0] ftw_o,
-    output logic        running_o,     // свип идёт (не ждёт триггер)
+    output logic        running_o,     // sweep running (not waiting for a trigger)
     output logic        marker_o,
     output logic        sync_o
 );
 
     localparam logic [1:0] M_OFF = 2'd0, M_LIN = 2'd1, M_LOG = 2'd2;
 
-    // ---- перезапуск при смене параметров ------------------------------------
+    // ---- restart on a parameter change --------------------------------------
     logic [295:0] cfg, cfg_q = '0;
     assign cfg = {mode_i, single_i, 5'd0, start_i, stop_i, step_i, rstep_i,
                   hold_stop_i, hold_start_i};
-    // chg задержан на такт: успевают посчитаться span/d0 (2 такта от входов)
+    // chg delayed by a clock: span/d0 have time to compute (2 clocks from the inputs)
     logic chg0 = 1'b0, chg = 1'b0, trig_q = 1'b0;
     always_ff @(posedge clk) begin
         cfg_q  <= cfg;
@@ -51,9 +51,9 @@ module sweep_gen #(
         trig_q <= trig_i;
     end
 
-    // ---- автомат ------------------------------------------------------------
-    // Конец участка — без сравнения в петле: d = (остаток до цели) − шаг − 1,
-    // каждый такт d −= шаг, x ± шаг; d < 0 ⇔ x + шаг достиг цели.
+    // ---- state machine ------------------------------------------------------
+    // End of a segment without a comparison in the loop: d = (remaining to target) - step - 1,
+    // every clock d -= step, x +/- step; d < 0 <=> x + step reached the target.
     typedef enum logic [2:0] {S_IDLE, S_RUN, S_HOLD_E, S_BACK, S_HOLD_S} state_t;
     state_t st = S_IDLE;
 
@@ -65,8 +65,8 @@ module sweep_gen #(
     logic [31:0] cnt = '0;
 
     logic [79:0]        span = '0;                  // |xe − xs|
-    logic signed [81:0] d0_f = '0, d0_b = '0;       // span − шаг − 1
-    logic [80:0]        sf = '0, sb = '0;           // ±шаг (доп. код, 81 бит)
+    logic signed [81:0] d0_f = '0, d0_b = '0;       // span - step - 1
+    logic [80:0]        sf = '0, sb = '0;           // +/-step (two's complement, 81 bits)
     logic signed [81:0] d = '0;
     always_ff @(posedge clk) begin
         up   <= (stop_i >= start_i);
@@ -128,7 +128,7 @@ module sweep_gen #(
     end
 
     // ---- exp2: 2^(L / 2^42), L = x[79:32] -----------------------------------
-    // таблица 2^(i/1024), i = L[41:32], + линейная интерполяция по L[31:14]
+    // table 2^(i/1024), i = L[41:32], + linear interpolation over L[31:14]
     (* rom_style = "block" *) logic [61:0] rom [0:1023];
     initial $readmemh(TABLE_FILE, rom);
 
@@ -147,7 +147,7 @@ module sweep_gen #(
     always_ff @(posedge clk) begin
         // c1
         l1    <= x[79:32];
-        // c2: адрес таблицы
+        // c2: table address
         q2    <= rom[l1[41:32]];
         n[0]  <= l1[47:42];
         fr[0] <= l1[31:14];
@@ -160,16 +160,16 @@ module sweep_gen #(
         n[2]  <= n[1];
         p5    <= p4;          t[5] <= t[4];   n[3] <= n[2];
         p6    <= p5;          t[6] <= t[5];   n[4] <= n[3];
-        // c7: мантисса 1.35
+        // c7: mantissa 1.35
         m7    <= {1'b0, t[6]} + 37'(p6 >> 18);
         n[5]  <= n[4];
-        // c8: сдвиг на 0..7 (младшие биты порядка), затем c9 — на 8·(0..5)
+        // c8: shift by 0..7 (low exponent bits), then c9 - by 8*(0..5)
         sh8   <= 84'(m7) << n[5][2:0];
         n[6]  <= n[5];
         ftw_log <= 48'((sh8 << {n[6][5:3], 3'd0}) >> 35);
     end
 
-    // линейный — с той же задержкой (ftw_log: c9)
+    // linear - with the same delay (ftw_log: c9)
     always_ff @(posedge clk) begin
         lin[0] <= x[79:32];
         for (int i = 1; i < 9; i++) lin[i] <= lin[i-1];
@@ -181,7 +181,7 @@ module sweep_gen #(
         for (int i = 1; i < 10; i++) mode_d[i] <= mode_d[i-1];
     end
 
-    // ---- выход --------------------------------------------------------------
+    // ---- output -------------------------------------------------------------
     logic sync_d [10];
     logic up_d = 1'b1;
     always_ff @(posedge clk) begin

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Проверка sweep_gen по файлам tb_sweep (swp_<name>.txt).
+"""Checking sweep_gen on the tb_sweep files (swp_<name>.txt).
 
-Модель автомата на Python (такт в такт) даёт ожидаемую последовательность
-аккумулятора x. Линейный режим — FTW совпадает побитно; логарифмический —
-относительная ошибка 2^(x/2^74) не более 2·10⁻⁷. Плюс маркер, sync, running.
+A Python model of the state machine (clock-accurate) gives the expected sequence
+of the accumulator x. Linear mode - FTW matches bit for bit; logarithmic -
+relative error of 2^(x/2^74) at most 2e-7. Plus marker, sync, running.
 """
 import math
 import sys
@@ -14,8 +14,8 @@ fail = False
 
 
 def model(md, sg, s, e, st, rs, he, hs, n, trig_rel):
-    """x по тактам начиная с такта перезапуска; trig_rel — такт триггера
-    относительно первого такта модели (одиночный режим), иначе None."""
+    """x per clock starting from the restart clock; trig_rel - the trigger clock
+    relative to the first model clock (single mode), otherwise None."""
     xs, xe = s << 32, e << 32
     up = e >= s
     lim = 1 << 80
@@ -83,8 +83,8 @@ for name in NAMES:
     first = lambda x48: exp2(x48) if log else x48   # noqa: E731
     ok, msgs = True, []
 
-    # выравнивание: первое изменение после START — x1; в непрерывном режиме
-    # модель стартует с x0 за такт до него, в одиночном — с IDLE на START
+    # alignment: the first change after START is x1; in continuous mode
+    # the model starts from x0 one clock before it, in single mode - from IDLE at START
     i0 = next(i for i, v in enumerate(ftw) if v != 0)
     i1 = next(i for i in range(i0, len(ftw)) if ftw[i] != ftw[i0])
     trig_rel = None
@@ -101,7 +101,7 @@ for name in NAMES:
             want = exp2(x >> 32)
             err = abs(got / want - 1)
             worst = max(worst, err)
-            if err > LOG_TOL + 1.5 / want:   # + округление FTW до целого
+            if err > LOG_TOL + 1.5 / want:   # + FTW rounded to an integer
                 ok = False
                 msgs.append("k=%d ftw=%d want=%.1f err=%.2e" % (k, got, want, err))
         elif got != x >> 32:
@@ -109,13 +109,13 @@ for name in NAMES:
             msgs.append("k=%d ftw=%x want=%x" % (k, got, x >> 32))
         if len(msgs) > 5:
             break
-    # sync: положения импульсов = модель + задержка (одинаковая для всех)
+    # sync: pulse positions = model + delay (the same for all)
     sp = [i - i0 for i, v in enumerate(syn) if v]
     if len(sp) != len(exp_sync) or len({a - b for a, b in zip(sp, exp_sync)}) != 1:
         ok = False
         msgs.append("sync %s vs model %s" % (sp[:6], exp_sync[:6]))
 
-    # маркер по предыдущему FTW выхода
+    # marker by the previous output FTW
     up = e >= s
     bad_m = sum(1 for i in range(i0 + 1, len(ftw))
                 if mkr[i] != int((ftw[i - 1] >> 16) < mk if up else (ftw[i - 1] >> 16) > mk))
@@ -126,7 +126,7 @@ for name in NAMES:
         ok = False
         msgs.append("marker never toggles")
 
-    # running: в непрерывном — всегда 1 после старта; в одиночном — 0 до триггера и после
+    # running: in continuous mode always 1 after the start; in single mode 0 before the trigger and after
     if not sg and not all(run[i0 + 2:]):
         ok = False
         msgs.append("running dropped in continuous mode")

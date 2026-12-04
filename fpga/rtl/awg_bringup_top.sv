@@ -1,25 +1,25 @@
-// Bring-up M1: проверка такта, шины и ЦАП без PS.
+// Bring-up M1: checking the clock, the bus and the DAC without the PS.
 //
-//   CVHD-950 (Y2) -> K17 -> BUFG -> clk (122.88 МГц)
-//   clk -> ODDR -> Y16 (J4.5)  -> CLK ЦАП
-//   clk -> тестовый сигнал -> IOB-регистры -> D13..D0 ЦАП
+//   CVHD-950 (Y2) -> K17 -> BUFG -> clk (122.88 MHz)
+//   clk -> ODDR -> Y16 (J4.5)  -> DAC CLK
+//   clk -> test signal -> IOB registers -> DAC D13..D0
 //
-// Тестовый режим задаётся при сборке (generic TEST_MODE):
-//   0 — синус с частотой FTW (по умолчанию 1 МГц)
-//   1 — пила по всем кодам (122.88e6 / 16384 = 7.5 кГц): проверка порядка бит
-//   2 — середина шкалы (код 0x2000): проверка постоянного уровня
-//   3 — меандр полной шкалы fs/2^(SQ_DIV+1): проверка фронтов, звона
+// The test mode is set at build time (generic TEST_MODE):
+//   0 - sine at frequency FTW (1 MHz by default)
+//   1 - ramp through all codes (122.88e6 / 16384 = 7.5 kHz): checks the bit order
+//   2 - mid-scale (code 0x2000): checks the DC level
+//   3 - full-scale square fs/2^(SQ_DIV+1): checks edges, ringing
 //
-// Светодиоды (активный 0):
-//   led[0] — мигает ~0.9 Гц, если 122.88 МГц приходит
-//   led[1] — горит постоянно (битстрим загружен)
-//   led[3:2] — номер TEST_MODE
+// LEDs (active low):
+//   led[0] - blinks ~0.9 Hz if 122.88 MHz is present
+//   led[1] - steady on (bitstream loaded)
+//   led[3:2] - TEST_MODE number
 module awg_bringup_top #(
     parameter int          TEST_MODE = 0,
-    parameter logic [31:0] FTW       = 32'd34952533,  // 1.000 МГц
-    parameter int          SQ_DIV    = 6              // 960 кГц
+    parameter logic [31:0] FTW       = 32'd34952533,  // 1.000 MHz
+    parameter int          SQ_DIV    = 6              // 960 kHz
 ) (
-    // PS7: выводы DDR и MIO (обязательны, см. fpga/scripts/ps7_bd.tcl)
+    // PS7: DDR and MIO pins (mandatory, see fpga/scripts/ps7_bd.tcl)
     inout  wire  [14:0] DDR_addr,
     inout  wire  [2:0]  DDR_ba,
     inout  wire         DDR_cas_n,
@@ -55,7 +55,7 @@ module awg_bringup_top #(
     IBUF u_ibuf (.I(clk_122m88_i), .O(clk_ibuf));
     BUFG u_bufg (.I(clk_ibuf),     .O(clk));
 
-    // --- тестовый сигнал ---------------------------------------------------
+    // --- test signal -----------------------------------------------------------
     logic signed [13:0] sine;
     logic        [13:0] ramp_q = '0;
     logic        [15:0] sq_cnt_q = '0;
@@ -72,7 +72,7 @@ module awg_bringup_top #(
         sq_cnt_q <= sq_cnt_q + 16'd1;
         unique case (TEST_MODE)
             0: sample_q <= sine;
-            1: sample_q <= signed'(ramp_q ^ 14'h2000);  // 0..3FFF на выходе ЦАП
+            1: sample_q <= signed'(ramp_q ^ 14'h2000);  // 0..3FFF at the DAC output
             2: sample_q <= '0;
             default:
                 sample_q <= sq_cnt_q[SQ_DIV] ? 14'sh1FFF : -14'sh1FFF;
@@ -87,7 +87,7 @@ module awg_bringup_top #(
         .dac_clk_o(dac_clk_o)
     );
 
-    // --- светодиоды ----------------------------------------------------------
+    // --- LEDs ------------------------------------------------------------------
     logic [26:0] hb_q = '0;
     always_ff @(posedge clk) hb_q <= hb_q + 27'd1;
 

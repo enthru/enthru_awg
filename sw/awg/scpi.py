@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""SCPI-сервер AWG: raw TCP (порт 5025), IEEE 488.2 + дерево команд в стиле
-привычных функциональных генераторов. Список команд — docs/scpi.md.
+"""AWG SCPI server: raw TCP (port 5025), IEEE 488.2 + a command tree in the style
+of common function generators. Command list - docs/scpi.md.
 
-Обычно запускается из web.py (--scpi-port, тот же объект Awg, общие
-сохранение настроек и каталог Arb). Отдельно:
+Usually started from web.py (--scpi-port, the same Awg object, shared
+settings persistence and Arb directory). Standalone:
   sudo python3 scpi.py [--port 5025] [--sim]
 
-Только stdlib (Python 3.8+). Сообщения об ошибках — по-английски (так принято
-в SCPI); тексты AwgError переводятся через i18n.
+stdlib only (Python 3.8+). Error messages are in English (as is customary
+in SCPI); AwgError texts are translated through i18n.
 """
 import argparse
 import collections
@@ -27,9 +27,9 @@ from i18n import tr  # noqa: E402
 
 PORT = 5025
 ERRQ_MAX = 20
-MSG_MAX = 1 << 16          # длина сообщения без блоков данных
+MSG_MAX = 1 << 16          # message length without data blocks
 NCYC_MAX = 2**32 - 1
-INF_NR = "9.9E+37"         # SCPI: «бесконечность» в ответах
+INF_NR = "9.9E+37"         # SCPI: "infinity" in responses
 
 ERRORS = {
     -100: "Command error", -102: "Syntax error", -104: "Data type error",
@@ -53,12 +53,12 @@ class ScpiError(Exception):
         return '%d,"%s"' % (self.code, s.replace('"', "'"))
 
 
-# ---- мнемоники и дерево команд ---------------------------------------------
+# ---- mnemonics and command tree ---------------------------------------------
 _SUFFIX = re.compile(r"^([A-Z_]+?)(\d+)$")
 
 
 class Mn:
-    """Мнемоника: короткая форма — заглавные буквы (FREQuency -> FREQ)."""
+    """Mnemonic: the short form is the capital letters (FREQuency -> FREQ)."""
     __slots__ = ("short", "long", "opt")
 
     def __init__(self, m, opt=False):
@@ -68,7 +68,7 @@ class Mn:
     def match(self, tok):
         if tok in (self.short, self.long):
             return True
-        m = _SUFFIX.match(tok)       # SOUR1, OUTP1 — канал один
+        m = _SUFFIX.match(tok)       # SOUR1, OUTP1 - channel one
         return bool(m) and m.group(2) == "1" and m.group(1) in (self.short, self.long)
 
 
@@ -86,7 +86,7 @@ def _match(pat, toks, i=0, j=0):
             or (n.opt and _match(pat, toks, i + 1, j)))
 
 
-CMDS = []      # (узлы, установка, запрос)
+CMDS = []      # (nodes, set, query)
 COMMON = {}    # "*IDN?" -> fn
 
 
@@ -109,9 +109,9 @@ def _lookup(toks, q):
     return None
 
 
-# ---- разбор параметров -------------------------------------------------------
+# ---- parameter parsing -------------------------------------------------------
 def _split(s, sep):
-    """Деление по sep вне кавычек."""
+    """Split by sep outside quotes."""
     out, cur, q = [], [], None
     for c in s:
         if q:
@@ -131,7 +131,7 @@ def _split(s, sep):
 
 
 class Block:
-    """Блок данных #<n><len><данные>; данные — во временном файле."""
+    """Data block #<n><len><data>; the data goes to a temporary file."""
 
     def __init__(self, path, size):
         self.path, self.size, self.used = path, size, False
@@ -155,8 +155,8 @@ def _text(p):
 
 
 def number(p, unit=None, lo=None, hi=None, mn=None, mx=None, dflt=None):
-    """Число с единицей (unit — базовая: HZ, S, PCT, DEG, DB…, кортеж — варианты)
-    и словами MIN/MAX/DEF. Вне [lo, hi] — ошибка -222."""
+    """Number with a unit (unit - base unit: HZ, S, PCT, DEG, DB..., a tuple - alternatives)
+    and the words MIN/MAX/DEF. Outside [lo, hi] - error -222."""
     s = _text(p).strip()
     u = s.upper()
     for kws, val in ((("MIN", "MINIMUM"), mn), (("MAX", "MAXIMUM"), mx), (("DEF", "DEFAULT"), dflt)):
@@ -173,7 +173,7 @@ def number(p, unit=None, lo=None, hi=None, mn=None, mx=None, dflt=None):
         for base in ((unit,) if isinstance(unit, str) else unit or ()):
             if sfx.endswith(base):
                 pre = sfx[:-len(base)]
-                k = 1e6 if base == "HZ" and pre == "M" else _PRE.get(pre)   # MHZ — мега
+                k = 1e6 if base == "HZ" and pre == "M" else _PRE.get(pre)   # MHZ - mega
                 if k is not None:
                     break
         if k is None:
@@ -250,7 +250,7 @@ def _none(args):
         raise ScpiError(-108)
 
 
-# ---- состояние прибора и сеанс ----------------------------------------------
+# ---- instrument state and session -------------------------------------------
 MEM_DEFAULTS = {
     "spacing": "lin", "bmode": "trig", "binf": False,
     "arb_fmt": None, "arb_rate": None, "arb_gain": 1.0, "arb_norm": True,
@@ -260,19 +260,19 @@ MEM_DEFAULTS = {
 
 
 class Device:
-    """Общее для всех подключений: Awg, каталог Arb и настройки SCPI, которых
-    нет в Awg (вид свипа и режим бурста, пока они выключены; параметры ARB:LOAD)."""
+    """Shared by all connections: Awg, the Arb directory and SCPI settings that
+    are not in Awg (sweep type and burst mode while they are off; ARB:LOAD parameters)."""
 
     def __init__(self, awg, arb_dir):
         self.awg, self.arb_dir = awg, arb_dir
         self.mem = dict(MEM_DEFAULTS)
-        self.mem2 = dict(MEM_DEFAULTS)   # то же для SOURce2
-        self.last = {}       # заданные значения: запрос вернёт их, а не квант регистра
+        self.mem2 = dict(MEM_DEFAULTS)   # the same for SOURce2
+        self.last = {}       # values as set: a query returns them, not the register quantum
         self._n = itertools.count()
 
     def shown(self, key, v):
-        """Значение для ответа: заданное, если прибор держит его с точностью до
-        шага регистра (VOLT 0.5 -> 0.5, а не 0.500015); иначе — фактическое."""
+        """Value for the response: the one set if the instrument holds it to within
+        a register step (VOLT 0.5 -> 0.5, not 0.500015); otherwise the actual one."""
         lv = self.last.get(key)
         if isinstance(v, float) and isinstance(lv, (int, float)) and not isinstance(lv, bool):
             if abs(v - lv) <= max(1e-4 * abs(lv), 1.0 / 32767):
@@ -291,7 +291,7 @@ class Device:
 
 
 class Session:
-    """Подключение: очередь ошибок, регистры состояния 488.2, текущий путь."""
+    """Connection: error queue, 488.2 status registers, current path."""
 
     def __init__(self, dev):
         self.dev, self.a = dev, dev.awg
@@ -314,10 +314,10 @@ class Session:
         return s | (0x40 if s & self.sre else 0)
 
     def execute(self, text, blocks=()):
-        """Одно сообщение (единицы через ';') -> список ответов на запросы.
-        Ошибочная единица пропускается (ошибка — в очередь), остальные выполняются."""
+        """One message (units separated by ';') -> list of responses to queries.
+        A failing unit is skipped (the error goes to the queue), the rest execute."""
         out = []
-        self.path = []        # новое сообщение — от корня (IEEE 488.2)
+        self.path = []        # a new message starts from the root (IEEE 488.2)
         try:
             units = _split(text, ";")
         except ScpiError as e:
@@ -341,7 +341,7 @@ class Session:
             except (ValueError, TypeError) as e:
                 self.push(ScpiError(-224, str(e)))
                 continue
-            except Exception as e:  # noqa: BLE001 — соединение не должно падать
+            except Exception as e:  # noqa: BLE001 - the connection must not drop
                 self.push(ScpiError(-200, "%s: %s" % (type(e).__name__, e)))
                 continue
             if r is not None:
@@ -372,8 +372,8 @@ class Session:
         toks = h.lstrip(":").upper().split(":")
         if "" in toks:
             raise ScpiError(-102, hdr)
-        # от текущего узла вверх до корня: после SOUR2:FUNC:SQU:DCYC команда POW
-        # найдётся как SOUR2:POW (канал 2), а не как корневая POW (канал 1)
+        # from the current node up to the root: after SOUR2:FUNC:SQU:DCYC the command POW
+        # is found as SOUR2:POW (channel 2), not as the root POW (channel 1)
         cands = ([toks] if h.startswith(":") or not self.path
                  else [self.path[:k] + toks for k in range(len(self.path), -1, -1)])
         for t in cands:
@@ -384,7 +384,7 @@ class Session:
                 return r if q else None
         raise ScpiError(-113, hdr)
 
-    # помощники
+    # helpers
     def st(self):
         return self.a.state()
 
@@ -392,7 +392,7 @@ class Session:
         self.a.set(**kw)
 
 
-# ---- общие команды IEEE 488.2 ------------------------------------------------
+# ---- IEEE 488.2 common commands ----------------------------------------------
 @common("*IDN?")
 def _idn(s, a):
     _none(a)
@@ -406,7 +406,7 @@ def _rst(s, a):
 
 
 def reset(dev):
-    """Исходное состояние: выход выключен, синус 1 МГц, 0 dBFS, всё остальное выключено."""
+    """Initial state: output off, 1 MHz sine, 0 dBFS, everything else off."""
     aw = dev.awg
     if aw.version >= 0x0003_0008:
         aw.arb_stop()
@@ -451,7 +451,7 @@ def _esr_q(s, a):
 
 
 @common("*OPC")
-def _opc(s, a):          # всё выполняется сразу
+def _opc(s, a):          # everything executes immediately
     _none(a)
     s.esr |= 1
 
@@ -505,16 +505,16 @@ def _err_next(s, a):
 cmd("SYSTem:ERRor:[NEXT]", query=_err_next)
 cmd("SYSTem:ERRor:COUNt", query=lambda s, a: (_none(a), str(len(s.err)))[1])
 cmd("SYSTem:VERSion", query=lambda s, a: (_none(a), "1999.0")[1])
-# профиль битстрима и что в нём есть: "z010,cic,ch2,multitone,…"
+# bitstream profile and what it contains: "z010,cic,ch2,multitone,..."
 cmd("SYSTem:FEATures", query=lambda s, a: (_none(a), '"%s"' % ",".join(
     [s.st().get("profile", "z020")] + s.st().get("features", [])))[1])
 cmd("STATus:PRESet", set=lambda s, a: _none(a))
 
 
-# ---- универсальные настройки ------------------------------------------------
+# ---- general settings -------------------------------------------------------
 def setting(pattern, key, parse, fmt=nr, conv=None):
-    """Команда/запрос для одного ключа Awg.set/state. parse(s, p) -> значение,
-    conv — обратное преобразование для ответа."""
+    """Command/query for one Awg.set/state key. parse(s, p) -> value,
+    conv - reverse conversion for the response."""
     def _set(s, a):
         v = parse(s, _one(a))
         s.set(**{key: v})
@@ -528,7 +528,7 @@ def setting(pattern, key, parse, fmt=nr, conv=None):
 
 
 def hz(s, p):
-    return number(p, "HZ", 0.0, s.a.fmax, 0.0, s.a.fmax)   # 0.4·fs: выше — зеркало
+    return number(p, "HZ", 0.0, s.a.fmax, 0.0, s.a.fmax)   # 0.4*fs: above that - the image
 
 
 def sec(lo, hi):
@@ -551,7 +551,7 @@ def kwr(table):
     return lambda v: short(table, v)
 
 
-# ---- выход -------------------------------------------------------------------
+# ---- output ------------------------------------------------------------------
 def _outp(s, a):
     s.a.enable(boolean(_one(a)))
 
@@ -569,7 +569,7 @@ POL_T = [("NORMal", False), ("INVerted", True)]
 setting("OUTPut:SYNC:SOURce", "sync_src", kw(SYNC_T), kwr(SYNC_T))
 setting("OUTPut:SYNC:POLarity", "sync_inv", kw(POL_T), kwr(POL_T))
 
-# ---- форма, частота, уровень --------------------------------------------------
+# ---- waveform, frequency, level ----------------------------------------------
 WAVE_T = [("SINusoid", "sine"), ("SQUare", "square"), ("TRIangle", "triangle"), ("RAMP", "saw"),
           ("NOISe", "noise"), ("DC", "dc"), ("TWOTone", "twotone"), ("ARBitrary", "arb"),
           ("MTONe", "multitone")]
@@ -579,7 +579,7 @@ def _func(s, a):
     w = choice(_one(a), WAVE_T)
     st = s.st()
     if w == "twotone" and st["wave"] != "twotone":
-        s.set(wave=w, freq=st["freq"])     # FREQ — центр двухтона
+        s.set(wave=w, freq=st["freq"])     # FREQ - two-tone center
     else:
         s.set(wave=w)
 
@@ -592,7 +592,7 @@ setting("[SOURce]:FUNCtion:BLIMit", "bandlimit", lambda s, p: boolean(p), nb)
 def _freq_q(s, a):
     _none(a)
     st = s.st()
-    return nr(st["tt_center"] if st["wave"] == "twotone" else st["freq"])   # мультитон: freq = центр
+    return nr(st["tt_center"] if st["wave"] == "twotone" else st["freq"])   # multitone: freq = center
 
 
 cmd("[SOURce]:FREQuency:[CW]", set=lambda s, a: s.set(freq=hz(s, _one(a))), query=_freq_q)
@@ -606,8 +606,8 @@ setting("[SOURce]:POWer:[LEVel]:[IMMediate]:[AMPLitude]", "level",
 setting("[SOURce]:PHASe:[ADJust]", "phase", deg(-360, 360))
 cmd("[SOURce]:PHASe:SYNChronize", set=lambda s, a: (_none(a), s.a.phase_reset())[1])
 
-# ---- модуляции ----------------------------------------------------------------
-_CH2_FROM = len(CMDS)    # команды модуляций, свипа и бурста повторяются для SOURce2
+# ---- modulation ---------------------------------------------------------------
+_CH2_FROM = len(CMDS)    # modulation, sweep and burst commands are repeated for SOURce2
 MSHAPE_T = [("SINusoid", "sine"), ("SQUare", "square"), ("TRIangle", "triangle"),
             ("RAMP", "ramp_up"), ("NRAMp", "ramp_down"), ("NOISe", "noise")]
 KEY_T = [("INTernal", "rate"), ("PRBS", "prbs")]
@@ -642,7 +642,7 @@ setting("[SOURce]:PSK:[PHASe]", "psk_phase", deg(0, 360))
 setting("[SOURce]:PWM:DCYCle:MINimum", "pwm_min", pct(0, 100), conv=lambda v: v * 100)
 setting("[SOURce]:PWM:DCYCle:MAXimum", "pwm_max", pct(0, 100), conv=lambda v: v * 100)
 
-# ---- свип -----------------------------------------------------------------------
+# ---- sweep ----------------------------------------------------------------------
 SPACE_T = [("LINear", "lin"), ("LOGarithmic", "log")]
 FMODE_T = [("CW", False), ("FIXed", False), ("SWEep", True)]
 
@@ -682,12 +682,12 @@ SMODE_T = [("CONTinuous", False), ("SINGle", True)]
 setting("[SOURce]:SWEep:MODE", "swp_single", kw(SMODE_T), kwr(SMODE_T))
 setting("[SOURce]:MARKer:FREQuency", "swp_marker", hz)
 
-# ---- бурст и триггер ------------------------------------------------------------
+# ---- burst and trigger ----------------------------------------------------------
 BMODE_T = [("TRIGgered", "trig"), ("GATed", "gat")]
 
 
 def _bsync(s):
-    """Режим бурста из прибора (его могли сменить из веба), пока бурст включён."""
+    """Burst mode from the instrument (it may have been changed from the web) while burst is on."""
     b = s.st()["burst"]
     if b != "off":
         s.dev.mem.update(bmode="gat" if b == "gated" else "trig", binf=b == "inf")
@@ -748,7 +748,7 @@ setting("TRIGger:TIMer", "trig_period",
 cmd("TRIGger:[IMMediate]", set=lambda s, a: (_none(a), s.a.trigger())[1])
 cmd("ABORt", set=lambda s, a: (_none(a), s.a.burst_stop())[1])
 
-# ---- двухтон ---------------------------------------------------------------------
+# ---- two-tone --------------------------------------------------------------------
 setting("[SOURce]:TWOTone:SPACing", "tt_spacing", hz)
 setting("[SOURce]:TWOTone:BALance", "tt_balance", lambda s, p: number(p, "DB", -60, 60, -60, 60, 0))
 setting("[SOURce]:TWOTone:PHASe", "tt_phase", deg(-360, 360))
@@ -759,8 +759,8 @@ setting("[SOURce]:ISINc:FMAX", "invsinc_fmax",
         lambda s, p: number(p, "HZ", 0.05 * s.a.fs, 0.45 * s.a.fs, 0.05 * s.a.fs, 0.45 * s.a.fs))
 cmd("[SOURce]:ISINc:LOSS", query=lambda s, a: (_none(a), nr(s.st()["invsinc_loss"]))[1])
 
-# ---- мультитон ---------------------------------------------------------------------
-# MTONe<n> (n = 1..8, без суффикса — тон 1): STATe, FREQuency, LEVel (дБ отн.), PHASe.
+# ---- multitone ---------------------------------------------------------------------
+# MTONe<n> (n = 1..8, no suffix - tone 1): STATe, FREQuency, LEVel (dB rel.), PHASe.
 def _mt_tone(n, key, parse, fmt):
     def _set(s, a):
         v = parse(s, _one(a))
@@ -784,7 +784,7 @@ setting("[SOURce]:MTONe:NORMalize", "mt_norm", kw(NORM_T), kwr(NORM_T))
 
 
 def _mt_comb(s, a):
-    """MTON:COMB <start>,<step>,<n>[,ZERO|SCHRoeder|RANDom[,<уровень дБ>]]"""
+    """MTON:COMB <start>,<step>,<n>[,ZERO|SCHRoeder|RANDom[,<level dB>]]"""
     if not 3 <= len(a) <= 5:
         raise ScpiError(-109 if len(a) < 3 else -108,
                         "missing parameter" if len(a) < 3 else "parameter not allowed")
@@ -890,7 +890,7 @@ cmd("[SOURce]:ARB:IQ", query=lambda s, a: (_none(a), nb(_arb_st(s)["arb_iq"]))[1
 cmd("[SOURce]:ARB:UNDerrun", query=lambda s, a: (_none(a), nb(_arb_st(s)["arb_underrun"]))[1])
 cmd("[SOURce]:ARB:CENTer", query=_center_q)
 
-# ---- секвенсор: шаги копятся в Device.mem, ARB:SEQ:LOAD — в прибор ----------------
+# ---- sequencer: steps accumulate in Device.mem, ARB:SEQ:LOAD sends them to the instrument --
 def _seq_step(s, a):
     if len(a) < 2:
         raise ScpiError(-109)
@@ -954,7 +954,7 @@ cmd("[SOURce]:ARB:SEQuence:CURRent", query=lambda s, a: (_none(a), str(_seq_st(s
 cmd("[SOURce]:ARB:SEQuence:WAITing", query=lambda s, a: (_none(a), nb(_seq_st(s)["arb_armed"]))[1])
 cmd("[SOURce]:ARB:SEQuence:DONE", query=lambda s, a: (_none(a), nb(_seq_st(s)["arb_done"]))[1])
 
-# ---- опора 10 МГц (v3.13+) ------------------------------------------------------------
+# ---- 10 MHz reference (v3.13+) --------------------------------------------------------
 ROSC_T = [("OFF", "off"), ("INTernal", "manual"), ("EXTernal", "lock")]
 
 
@@ -976,7 +976,7 @@ cmd("[SOURce]:ROSCillator:FERRor",
 cmd("[SOURce]:ROSCillator:LOCKed", query=lambda s, a: (_none(a), nb(_ref_st(s)["ref_locked"]))[1])
 cmd("[SOURce]:ROSCillator:CONDition", query=lambda s, a: (_none(a), _ref_st(s)["ref_loop"].upper())[1])
 
-# ---- второй канал (v3.15+): SOURce2 / OUTPut2 ------------------------------------------
+# ---- channel 2 (v3.15+): SOURce2 / OUTPut2 ----------------------------------------------
 CH2_WAVE_T = [("SINusoid", "sine"), ("SQUare", "square"), ("TRIangle", "triangle"), ("RAMP", "saw"),
               ("NOISe", "noise"), ("DC", "dc")]
 CH2_MODE_T = [("INDependent", "dds"), ("TRACk", "track"), ("COPY", "copy"), ("ARB", "arb")]
@@ -990,7 +990,7 @@ def _ch2_st(s):
 
 
 def setting2(pattern, key, parse, fmt=nr, conv=None):
-    """Как setting(), но с проверкой, что CH2 есть в битстриме."""
+    """Like setting(), but checks that CH2 is in the bitstream."""
     def _set(s, a):
         _ch2_st(s)
         v = parse(s, _one(a))
@@ -1019,13 +1019,13 @@ setting2("SOURce2:POWer:[LEVel]:[IMMediate]:[AMPLitude]", "ch2_level",
 setting2("SOURce2:PHASe:[ADJust]", "ch2_phase", deg(-360, 360))
 
 
-# модуляции, свип и бурст CH2 — те же обработчики, что у CH1, через сессию-«вид»,
-# в которой ключи CH2 (ch2_*) выглядят как ключи CH1
+# CH2 modulation, sweep and burst use the same handlers as CH1, through a "view" session
+# in which the CH2 keys (ch2_*) look like CH1 keys
 _CH2_MAP = set(MOD_DEFAULTS) | set(SWEEP_DEFAULTS) | {"burst", "bst_cycles", "phase"}
 
 
 class _Ch2Last:
-    """dev.last под именами CH1: запись уходит в ключ ch2_*."""
+    """dev.last under CH1 names: the write goes to the ch2_* key."""
     def __init__(self, last):
         self.d = last
 
@@ -1069,7 +1069,7 @@ for _pat, _set, _q in list(CMDS[_CH2_FROM:_CH2_TO]):
         CMDS.append(([Mn("SOURce2")] + _pat[1:], _ch2_wrap(_set), _ch2_wrap(_q)))
 cmd("SOURce2:SWEep:TRIGger", set=lambda s, a: (_none(a), _ch2_st(s), s.a.ch2_sweep_trigger())[2])
 
-# маршрут выходов и связки каналов
+# output routing and channel couplings
 ROUTE_T = [("DAC1", "dac1"), ("DAC2", "dac2")]
 setting2("ROUTe:CHANnel1", "route_ch1", kw(ROUTE_T), kwr(ROUTE_T))
 setting2("ROUTe:COMBine", "combine", lambda s, p: boolean(p), nb)
@@ -1081,7 +1081,7 @@ setting2("SOURce2:FREQuency:COUPle:OFFSet", "ch2_foffset",
 setting2("SOURce2:VOLTage:COUPle", "ch2_acouple", lambda s, p: boolean(p), nb)
 cmd("SOURce2:COPY", set=lambda s, a: (_none(a), _ch2_st(s), s.set(ch2_copy=True))[2])
 
-# ---- MMEMory: файлы форм в каталоге Arb ----------------------------------------------
+# ---- MMEMory: waveform files in the Arb directory ---------------------------------------
 
 
 def _files(d):
@@ -1132,11 +1132,11 @@ cmd("MMEMory:DOWNload:FNAMe", set=_fnam,
 cmd("MMEMory:DOWNload:DATA", set=_ddata)
 
 
-# ---- транспорт: raw TCP ------------------------------------------------------------
+# ---- transport: raw TCP ------------------------------------------------------------
 def read_message(rf, spill):
-    """Одно сообщение до '\\n' (вне кавычек и блоков). Блоки #<n><len> пишутся
-    во временные файлы, в тексте вместо них — метка \\x01<i>\\x01.
-    -> (текст, блоки, переполнение) или None при закрытии соединения."""
+    """One message up to '\\n' (outside quotes and blocks). Blocks #<n><len> are written
+    to temporary files, replaced in the text by the marker \\x01<i>\\x01.
+    -> (text, blocks, overflow) or None when the connection closes."""
     buf, blocks, q, over = bytearray(), [], None, False
     while True:
         c = rf.read(1)
@@ -1148,7 +1148,7 @@ def read_message(rf, spill):
             return None
         b = c[0]
         if q:
-            if b == 0x0A:            # незакрытая строка — конец сообщения всё равно
+            if b == 0x0A:            # an unterminated line still ends the message
                 return buf.decode("utf-8", "replace"), blocks, over
             if b == q:
                 q = None
@@ -1233,7 +1233,7 @@ class Server(socketserver.ThreadingTCPServer):
 
 
 def serve(awg, bind="0.0.0.0", port=PORT, arb_dir=ARB_DIR):
-    """Запустить сервер в фоновом потоке, вернуть его."""
+    """Start the server in a background thread, return it."""
     srv = Server(Device(awg, arb_dir), bind, port)
     threading.Thread(target=srv.serve_forever, daemon=True, name="scpi").start()
     return srv

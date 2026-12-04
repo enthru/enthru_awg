@@ -1,18 +1,18 @@
-// Меандр и пила с фронтами ограниченной полосы (BLEP).
+// Square and saw with band-limited edges (BLEP).
 //
-// Наивная форма строится по фазе, к ней добавляется поправка у каждого
-// разрыва: T(d) = 2A·(1 − step_bl(d)) из таблицы (fpga/scripts/gen_blep_table.py),
-// d — расстояние от отсчёта до разрыва в отсчётах (0..4, шаг 1/64).
+// The naive waveform is built from the phase, and a correction is added at each
+// discontinuity: T(d) = 2A*(1 - step_bl(d)) from a table (fpga/scripts/gen_blep_table.py),
+// d - distance from the sample to the discontinuity in samples (0..4, step 1/64).
 //
-// Расстояние в отсчётах = Δфазы / f, f = phase increment за отсчёт (32 бит).
-// Деления нет: d·64 = (Δфазы · INV) >> 40, INV = 2^46 / f считает Linux.
-// При малых f (INV не помещается в 32 бита) BLEP выключается программно.
+// Distance in samples = delta_phase / f, f = phase increment per sample (32 bits).
+// No division: d*64 = (delta_phase * INV) >> 40, INV = 2^46 / f is computed by Linux.
+// At small f (INV does not fit in 32 bits) BLEP is turned off by the software.
 //
-// Разрывы: подъём меандра и спад пилы — при переходе фазы через 0,
-// спад меандра — при фазе = DUTY. Для каждого берутся ближайший прошедший
-// и ближайший будущий.
+// Discontinuities: square rise and saw fall - when the phase crosses 0,
+// square fall - at phase = DUTY. For each one the nearest past
+// and the nearest future are taken.
 //
-// Латентность LATENCY тактов от phase_i до sample_o.
+// Latency of LATENCY clocks from phase_i to sample_o.
 module wave_blep #(
     parameter string TABLE_FILE = "blep_table_256.mem"
 ) (
@@ -20,19 +20,19 @@ module wave_blep #(
     input  logic [31:0]        phase_i,
     input  logic [31:0]        duty_i,
     input  logic [31:0]        inv_i,      // 2^46 / f
-    input  logic               saw_i,      // 0 — меандр, 1 — пила
-    input  logic               blep_i,     // 1 — сглаживание фронтов
+    input  logic               saw_i,      // 0 - square, 1 - saw
+    input  logic               blep_i,     // 1 - edge smoothing
     output logic signed [15:0] sample_o
 );
 
     localparam int LATENCY = 10;
-    localparam int A_BL    = 28000;   // амплитуда в режиме BLEP (запас под выброс)
+    localparam int A_BL    = 28000;   // amplitude in BLEP mode (headroom for the overshoot)
     localparam int A_RAW   = 32767;
 
     logic signed [15:0] tbl [0:255];
     initial $readmemh(TABLE_FILE, tbl);
 
-    // ---- c1: фаза и расстояния до разрывов по фазе ----
+    // ---- c1: phase and phase distances to the discontinuities ----
     logic [31:0] p1, q1, d1, inv1;
     logic        saw1, en1;
     always_ff @(posedge clk) begin
@@ -44,8 +44,8 @@ module wave_blep #(
         en1  <= blep_i;
     end
 
-    // ---- c2: операнды (33 бит: «будущее» расстояние 2^32 − x, при x=0 = 2^32) ----
-    logic [32:0] x2 [4];   // 0: прошедший 0, 1: будущий 0, 2: прошедший DUTY, 3: будущий DUTY
+    // ---- c2: operands (33 bits: "future" distance 2^32 - x, at x=0 = 2^32) ----
+    logic [32:0] x2 [4];   // 0: past 0, 1: future 0, 2: past DUTY, 3: future DUTY
     logic [31:0] inv2;
     always_ff @(posedge clk) begin
         x2[0] <= {1'b0, p1};
@@ -55,7 +55,7 @@ module wave_blep #(
         inv2  <= inv1;
     end
 
-    // ---- c3..c6: произведения (конвейер для DSP) ----
+    // ---- c3..c6: products (DSP pipeline) ----
     (* use_dsp = "yes" *) logic [64:0] m3 [4];
     logic [64:0] m4 [4], m5 [4], m6 [4];
     always_ff @(posedge clk)
@@ -66,7 +66,7 @@ module wave_blep #(
             m6[i] <= m5[i];
         end
 
-    // ---- c7: индекс таблицы и попадание в окно ±4 отсчёта ----
+    // ---- c7: table index and hit within the +/-4 sample window ----
     logic [7:0] idx7 [4];
     logic       val7 [4];
     always_ff @(posedge clk)
@@ -75,13 +75,13 @@ module wave_blep #(
             val7[i] <= (m6[i][64:48] == '0);
         end
 
-    // ---- c8: чтение таблицы ----
+    // ---- c8: table read ----
     logic signed [15:0] t8 [4];
     always_ff @(posedge clk)
         for (int i = 0; i < 4; i++)
             t8[i] <= val7[i] ? tbl[idx7[i]] : 16'sd0;
 
-    // ---- наивная форма (c2) и её задержка до c9 ----
+    // ---- naive waveform (c2) and its delay to c9 ----
     logic signed [15:0] naive2;
     always_ff @(posedge clk) begin
         if (saw1)
@@ -104,20 +104,20 @@ module wave_blep #(
         end
     end
 
-    // ---- c9: сумма поправок ----
+    // ---- c9: sum of corrections ----
     logic signed [17:0] corr9;
     logic signed [15:0] naive9;
     always_ff @(posedge clk) begin
         naive9 <= nd[ND-1];
         if (!en_d[6])
             corr9 <= '0;
-        else if (saw_d[6])     // спад высотой −2A в 0
+        else if (saw_d[6])     // fall of height -2A at 0
             corr9 <=  18'(t8[0]) - 18'(t8[1]);
-        else                   // подъём +2A в 0, спад −2A в DUTY
+        else                   // rise of +2A at 0, fall of -2A at DUTY
             corr9 <= -18'(t8[0]) + 18'(t8[1]) + 18'(t8[2]) - 18'(t8[3]);
     end
 
-    // ---- c10: сумма и насыщение ----
+    // ---- c10: sum and saturation ----
     logic signed [18:0] s10;
     assign s10 = 19'(naive9) + 19'(corr9);
     always_ff @(posedge clk)

@@ -1,23 +1,23 @@
-"""Подстройка VCXO 122.88 МГц по опоре 10 МГц — программная петля.
+"""Tuning the 122.88 MHz VCXO to a 10 MHz reference - a software loop.
 
-PL (ref_unit) раз в окно (REF_GATE тиков 40 кГц, по умолчанию 0.1 с) отдаёт
-число тактов за окно и сумму фаз; петля здесь пишет Vc (REF_DAC). Работает в
-веб-сервисе (web.py), пока режим ref_mode = lock (метка в REF_CTRL — её видно и
-из awgctl). Этапы:
+The PL (ref_unit) reports once per window (REF_GATE ticks of 40 kHz, 0.1 s by default) the
+number of clocks per window and the sum of phases; the loop here writes Vc (REF_DAC). It runs in
+the web service (web.py) while ref_mode = lock (a tag in REF_CTRL - visible
+from awgctl too). Stages:
 
-  cal  — крутизна Vc (kv: доля частоты на единицу Vc): шаг Vc на 0.1 и замер.
-         Если частота почти не меняется — Vc не подключён (novc), петля ждёт
-         смены режима. kv запоминается (snapshot), следующий раз этап пропускается;
-  fll  — по частоте: Vc -= 0.7·ошибка/kv, до |ошибка| < 300 ppb три окна подряд;
-  pll  — по фазе: ПИ, собственная частота 2π·ref_bw, ζ = 0.707; уставка фазы —
-         фаза в момент входа, медленно (50 нс/с) уводится к середине окна
-         детектора (±12.5 мкс), чтобы не подойти к перескоку;
-  locked — |фаза − уставка| < 20 нс 20 окон подряд;
-  noref / holdover — опоры нет: Vc не трогаем (holdover — если до этого была
-         подстройка).
+  cal  - Vc slope (kv: fraction of frequency per unit of Vc): a 0.1 Vc step and a measurement.
+         If the frequency barely changes, Vc is not connected (novc), the loop waits for
+         a mode change. kv is remembered (snapshot), next time the stage is skipped;
+  fll  - by frequency: Vc -= 0.7*error/kv, until |error| < 300 ppb for three windows in a row;
+  pll  - by phase: PI, natural frequency 2*pi*ref_bw, zeta = 0.707; the phase setpoint is
+         the phase at entry, slowly (50 ns/s) moved to the middle of the detector
+         window (+/-12.5 us), so as not to approach a wrap;
+  locked - |phase - setpoint| < 20 ns for 20 windows in a row;
+  noref / holdover - no reference: Vc is left alone (holdover - if there was
+         tracking before).
 
-Фазовый детектор квантован тактом 8.14 нс: в захвате фаза гуляет в пределах
-такта, частота — в среднем точная (дрейф фазы ноль).
+The phase detector is quantized by the 8.14 ns clock: when locked the phase wanders within
+a clock, the frequency is exact on average (zero phase drift).
 """
 import math
 import threading
@@ -30,12 +30,12 @@ class RefLoop(threading.Thread):
     CAL_STEP = 0.1
     FLL_GAIN = 0.7
     FLL_EXIT = 300e-9
-    PLL_EXIT_TICKS = 1200          # из ±1536
+    PLL_EXIT_TICKS = 1200          # from +/-1536
     LOCK_S = 20e-9
     LOCK_N = 20
-    KV_MIN = 0.3e-6                # < 0.3 ppm на весь диапазон Vc — Vc не действует
-    SLEW = 50e-9                   # уход уставки к 0, с/с
-    FERR_MAX = 1e-3                # больше — это не 10 МГц
+    KV_MIN = 0.3e-6                # < 0.3 ppm over the whole Vc range - Vc has no effect
+    SLEW = 50e-9                   # drift of the setpoint to 0, s/s
+    FERR_MAX = 1e-3                # more than that is not 10 MHz
 
     def __init__(self, awg, poll=0.02):
         super().__init__(daemon=True, name="refloop")
@@ -49,7 +49,7 @@ class RefLoop(threading.Thread):
 
     def _reset(self):
         self.stage = "fll"
-        self.skip = 1            # первое окно могло начаться до смены условий
+        self.skip = 1            # the first window may have started before the conditions changed
         self.good = 0
         self.cal = None
         self.integ = None
@@ -65,11 +65,11 @@ class RefLoop(threading.Thread):
             time.sleep(self.poll)
             try:
                 self.step()
-            except Exception as e:      # noqa: BLE001 — петля не должна умирать
+            except Exception as e:      # noqa: BLE001 - the loop must not die
                 self.msg = "%s: %s" % (type(e).__name__, e)
                 time.sleep(1.0)
 
-    # ---- один шаг: новое окно измерителя ---------------------------------------
+    # ---- one step: a new meter window -------------------------------------------
     def _mode(self):
         c = self.a.regs.read(R_REF_CTRL)
         tag = c >> 2 & 0x3F
@@ -81,7 +81,7 @@ class RefLoop(threading.Thread):
     RAIL_MSG = "Vc у края диапазона — генератор не дотягивается до опоры"
 
     def _write(self, u, track=True):
-        """Записать Vc; track — следить за упором в край (FLL/PLL)."""
+        """Write Vc; track - watch for hitting the end of the range (FLL/PLL)."""
         want = u
         u = min(max(u, 0.0), 1.0 - 2**-24)
         with self.a.lock:
@@ -90,7 +90,7 @@ class RefLoop(threading.Thread):
             self.msg = self.RAIL_MSG if (want <= 1e-3 or want >= 1 - 1e-3) else ""
         return u
 
-    STALL = 0.5                    # с без нового окна — опоры нет (окна идут по её тикам)
+    STALL = 0.5                    # s without a new window - no reference (windows follow its ticks)
 
     def step(self, now=None):
         now = time.monotonic() if now is None else now
@@ -117,11 +117,11 @@ class RefLoop(threading.Thread):
         if self.dead:
             return True
         nom = REF_DIV * m["gate"]
-        ferr = (m["nclk"] - nom) / nom                   # + — такт быстрее опоры
+        ferr = (m["nclk"] - nom) / nom                   # + means the clock is faster than the reference
         if not m["ok"] or abs(ferr) > self.FERR_MAX:
             self.st = "holdover" if self.was_locked else "noref"
             self.msg, self.phase_ns = "", None
-            self._reset()                    # Vc не трогаем; kv остаётся
+            self._reset()                    # leave Vc alone; kv stays
             return True
         if self.skip:
             self.skip -= 1
@@ -129,10 +129,10 @@ class RefLoop(threading.Thread):
         u = self._u()
         T = m["gate"] / REF_TICK
         fs = REF_DIV * REF_TICK
-        ph = m["phsum"] / m["gate"] / fs                 # средняя фаза, с
+        ph = m["phsum"] / m["gate"] / fs                 # average phase, s
 
         kv = self.a.ref_kv
-        if kv is None:                                   # крутизна Vc
+        if kv is None:                                   # Vc slope
             self.st = "cal"
             if self.cal is None:
                 self.cal = (u, ferr)

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Проверка arb_resamp по файлам tb_resamp (rs_<имя>.txt).
+"""Checking arb_resamp on the tb_resamp files (rs_<name>.txt).
 
-Вход — комплексный тон f (циклов на входной отсчёт), STEP = Fin/fs·2^32.
-На выходе должен быть один тон на частоте f·STEP/2^32 (циклов на такт),
-всё остальное (образы, шум) — ниже SPUR_MAX дБн. Уровень — A·усиление
-фильтра (полоса плоская, ±0.01 дБ).
+Input - a complex tone f (cycles per input sample), STEP = Fin/fs*2^32.
+The output must be a single tone at f*STEP/2^32 (cycles per clock),
+everything else (images, noise) below SPUR_MAX dBc. Level - A*filter
+gain (flat passband, +/-0.01 dB).
 """
 import numpy as np
 
@@ -30,7 +30,7 @@ for line in open("rs_cases.txt"):
     for j in range(-24, 25):
         excl[(k + j) % n] = False
     spur = db[excl].max()
-    # уровень — по энергии главного лепестка (без потерь окна между бинами)
+    # level from the main lobe energy (no window loss between bins)
     Yr = np.fft.fft(y * w)
     lob = ~excl
     lvl = 10 * np.log10((np.abs(Yr[lob]) ** 2).sum() / (n * (w ** 2).sum())) - 20 * np.log10(A)

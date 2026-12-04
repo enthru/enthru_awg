@@ -1,44 +1,44 @@
 #!/usr/bin/env python3
-"""Веб-интерфейс AWG. Только stdlib (Python 3.8+).
+"""AWG web interface. stdlib only (Python 3.8+).
 
   sudo python3 web.py [--port 8080] [--sim]
 
 API (JSON):
-  GET  /api/state            текущее состояние
+  GET  /api/state            current state
   POST /api/state            {"freq":..,"wave":..,"ampl":..,"offset":..,
                               "duty":..,"phase":..,"enabled":..,
-                              "dac_phase":.., "atten":.., "mod":.., ...} — любые поля
-                             (модуляция, свип, двухтон — см. Awg.set)
+                              "dac_phase":.., "atten":.., "mod":.., ...} - any fields
+                             (modulation, sweep, two-tone - see Awg.set)
   POST /api/phase_reset
-  POST /api/sweep_trigger    запуск/перезапуск свипа
-  POST /api/ch2_sweep_trigger  то же для свипа канала 2
-  POST /api/trigger          программный триггер (бурст, одиночный свип)
-  POST /api/burst_stop       остановить пачку
+  POST /api/sweep_trigger    start/restart the sweep
+  POST /api/ch2_sweep_trigger  the same for the channel 2 sweep
+  POST /api/trigger          software trigger (burst, single sweep)
+  POST /api/burst_stop       stop the packet
   POST /api/clear_clip
-  GET  /api/clock            замер частоты такта PL (~1 с)
+  GET  /api/clock            PL clock frequency measurement (~1 s)
 
-Arb (файлы форм — в --arb-dir, по умолчанию /var/lib/enthru_awg/arb):
-  GET  /api/arb/files        список файлов
-  POST /api/arb/upload?name=X  тело запроса — содержимое файла
+Arb (waveform files - in --arb-dir, default /var/lib/enthru_awg/arb):
+  GET  /api/arb/files        list of files
+  POST /api/arb/upload?name=X  request body - the file contents
   POST /api/arb/delete       {"name"}
   POST /api/arb/probe        {"name","fmt","rate","start","count","gain","normalize"}
-                             -> сведения о файле и превью (буфер не трогается)
-  POST /api/arb/load         те же поля + "periodic", "mode", "play" — загрузить
-                             в буфер; play — запустить и выбрать форму Arb
+                             -> file information and preview (the buffer is not touched)
+  POST /api/arb/load         the same fields + "periodic", "mode", "play" - load
+                             into the buffer; play - start and select the Arb waveform
   POST /api/arb/seq          {"steps": [{"file","loops","wait","mark","stop","next"}],
-                              "rate", "normalize", "play"} — секвенсор: файлы шагов
-                             -> сегменты в буфере (загружаются, только если набор
-                             файлов/частота изменились), таблица шагов; play — запуск
+                              "rate", "normalize", "play"} - sequencer: step files
+                             -> segments in the buffer (loaded only if the set of
+                             files/rate changed), step table; play - start
   POST /api/arb/start        {"mode": "loop"|"single"|"seq"}
   POST /api/arb/stop
-  GET  /api/arb/preview      превью загруженной формы
+  GET  /api/arb/preview      preview of the loaded waveform
 
-SCPI (raw TCP, по умолчанию порт 5025, --scpi-port 0 — выключить) — scpi.py,
-тот же объект Awg; команды — docs/scpi.md.
+SCPI (raw TCP, port 5025 by default, --scpi-port 0 - off) - scpi.py,
+the same Awg object; commands - docs/scpi.md.
 
-Настройки сохраняются в --state (по умолчанию /var/lib/enthru_awg/state.json,
-в --sim не сохраняются) не чаще раза в 3 с и восстанавливаются при запуске —
-вместе с включённым выходом.
+Settings are saved to --state (default /var/lib/enthru_awg/state.json,
+not saved with --sim) at most once per 3 s and restored at startup -
+together with the output on.
 """
 import argparse
 import json
@@ -74,7 +74,7 @@ def _num(v, conv=float):
 class Handler(BaseHTTPRequestHandler):
     awg = None  # type: Awg
     arb_dir = ARB_DIR
-    _pv_cache = {}           # превью по параметрам источника
+    _pv_cache = {}           # preview by the source parameters
     _pv_lock = threading.Lock()
 
     # ---- Arb ----------------------------------------------------------------
@@ -116,8 +116,8 @@ class Handler(BaseHTTPRequestHandler):
         return out
 
     def _arb_seq(self, req):
-        """Секвенсор из веба: шаги ссылаются на файлы каталога Arb; одинаковые
-        файлы — один сегмент."""
+        """Sequencer from the web: steps refer to files in the Arb directory; identical
+        files - one segment."""
         a = self.awg
         steps = req.get("steps") or []
         files, out = [], []
@@ -152,7 +152,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not os.path.isfile(p) or n.startswith(".") or n.endswith(".part"):
                     continue
                 if n.endswith(".sigmf-data") and n[:-4] + "meta" in names:
-                    continue                      # пара SigMF — показываем .sigmf-meta
+                    continue                      # SigMF pair - show the .sigmf-meta
                 out.append({"name": n, "size": os.path.getsize(p), "mtime": os.path.getmtime(p),
                             "known": n.lower().endswith(arbfile.FILE_EXTS)})
         return out
@@ -175,7 +175,7 @@ class Handler(BaseHTTPRequestHandler):
         os.replace(tmp, path)
         return {"name": name, "size": n, "files": self._arb_files()}
 
-    def log_message(self, fmt, *args):  # без лога на каждый опрос
+    def log_message(self, fmt, *args):  # no log on every poll
         pass
 
     def _json(self, obj, code=200):
@@ -214,7 +214,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not src:
                     return self._json({"info": None, "preview": None})
                 gain = None
-                if "seq" in src:          # секвенсор — первый сегмент первого шага
+                if "seq" in src:          # sequencer - the first segment of the first step
                     q, steps = src["seq"], src.get("steps") or [{"seg": 0}]
                     sg = q["segs"][steps[0]["seg"]]
                     gain = (src.get("info") or {}).get("gain_eff")
@@ -313,7 +313,7 @@ def restore_state(awg, path):
 
 
 def save_loop(awg, path, period=3.0):
-    """Сохраняет снимок, если он изменился (в т.ч. после awgctl)."""
+    """Saves the snapshot if it changed (incl. after awgctl)."""
     last = None
     while True:
         time.sleep(period)
@@ -326,7 +326,7 @@ def save_loop(awg, path, period=3.0):
                     json.dump(snap, f, indent=1)
                 os.replace(tmp, path)
                 last = snap
-        except Exception as e:  # noqa: BLE001 — сохранение не должно ронять сервер
+        except Exception as e:  # noqa: BLE001 - saving must not bring the server down
             print("сохранение настроек: %s" % e, flush=True)
 
 
@@ -351,10 +351,10 @@ def main():
     if path:
         restore_state(Handler.awg, path)
         threading.Thread(target=save_loop, args=(Handler.awg, path), daemon=True).start()
-    if Handler.awg._ref_avail():                  # опора 10 МГц: петля подстройки VCXO
+    if Handler.awg._ref_avail():                  # 10 MHz reference: VCXO tuning loop
         import refloop
         refloop.RefLoop(Handler.awg).start()
-    if not a.sim:                                 # D3: зелёный — выход включён
+    if not a.sim:                                 # D3: green - output on
         import led
         led.run(Handler.awg)
     if a.scpi_port:

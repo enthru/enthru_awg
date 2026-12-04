@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Проверка arbfile: тон в каждом формате -> чтение -> сравнение.
+"""arbfile check: a tone in each format -> read -> compare.
 
-  python3 test_arbfile.py        (numpy; без железа)
+  python3 test_arbfile.py        (numpy; no hardware)
 """
 import json
 import os
@@ -18,7 +18,7 @@ import arbfile  # noqa: E402
 N, F, RATE = 5000, 0.0123, 2.4e6
 t = np.arange(N)
 Z = 0.7 * np.exp(2j * np.pi * F * t)          # I/Q
-X = 0.7 * np.cos(2 * np.pi * F * t)            # вещественный
+X = 0.7 * np.cos(2 * np.pi * F * t)            # real
 fails = 0
 
 
@@ -120,7 +120,7 @@ with tempfile.TemporaryDirectory() as d:
     check("npy c64", p("a.npy"), Z, 1e-6)
     np.save(p("b.npy"), q(X, 16).astype("<i2"))
     check("npy i16", p("b.npy"), X, 1 / 32767)
-    # превью: тон IQ 0.7 -> пик спектра -3.1 дБ на бине F·nfft
+    # preview: IQ tone 0.7 -> spectrum peak -3.1 dB at bin F*nfft
     w = arbfile.open_wave(p("a.cfile"))
     pv = arbfile.preview(w)
     k = int(np.argmax(pv["spec"]))

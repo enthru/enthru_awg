@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Спектральный анализ отсчётов tb_wave_blep.
+"""Spectral analysis of the tb_wave_blep samples.
 
-Для каждого файла: основная частота, максимальная составляющая в полосе
-0..0.35·fs, НЕ являющаяся гармоникой основной (т.е. наложение спектра), дБн.
-Критерий PASS: для *_bl файлов наложение <= -50 дБн и нет насыщения;
-для *_raw — просто печать (для сравнения).
+For each file: the fundamental, the largest component in the band
+0..0.35*fs that is NOT a harmonic of the fundamental (i.e. aliasing), dBc.
+PASS criterion: for *_bl files aliasing <= -50 dBc and no saturation;
+for *_raw - just printed (for comparison).
 """
 import sys
 
@@ -27,7 +27,7 @@ for n, fexp in names.items():
     f0 = f[k0]
     ref = Y[k0]
     mask = f <= BAND * FS
-    guard = 6  # бинов вокруг гармоник (окно Блэкмана)
+    guard = 6  # bins around the harmonics (Blackman window)
     for h in range(1, int(FS / 2 / f0) + 2):
         kh = int(round(h * f0 / (FS / N)))
         mask[max(0, kh - guard):kh + guard + 1] = False

@@ -103,7 +103,7 @@ canvas { width: 100%; height: 180px; display: block; border-radius: 8px; backgro
 .frow .span2 { grid-column: 2 / -1; }
 .frow.hidden, .mgrid.hidden, .status.hidden, .btn.hidden { display: none; }
 .outbtn.hidden, .tabs button.hidden, .waves.hidden, .freq.hidden, .seg.hidden, .dest.hidden { display: none; }
-/* выбор канала для функций (модуляция, свип, бурст) и куда идёт сигнал */
+/* channel selection for the functions (modulation, sweep, burst) and where the signal goes */
 .fnbar { display: none; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; }
 body[data-tab="mod"] .fnbar, body[data-tab="sweep"] .fnbar, body[data-tab="burst"] .fnbar,
 body[data-tab="arb"] .fnbar { display: flex; }
@@ -747,26 +747,26 @@ body[data-tab="ch2"]     section[data-tab="ch2"] { display: block; }
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-// ---------- язык / language ----------
+// ---------- language ----------
 const LANG = (() => {
   try { const l = localStorage.getItem("awg_lang"); if (l === "ru" || l === "en") return l; } catch (e) {}
   return (navigator.language || "").toLowerCase().startsWith("ru") ? "ru" : "en";
 })();
 const LOC = LANG === "en" ? "en-US" : "ru-RU";
 const EN = {
-  // шапка, вкладки
+  // header, tabs
   "подключение…": "connecting…", "подключено": "connected", "симуляция": "simulation", "нет связи": "no connection",
   "Сигнал": "Signal", "Модуляция": "Modulation", "Свип": "Sweep", "Бурст": "Burst", "Настройки": "Settings",
-  // формы
+  // waveforms
   "Форма": "Waveform", "Синус": "Sine", "Меандр": "Square", "Треуг.": "Triangle", "Пила": "Saw", "Шум": "Noise",
   "Двухтон": "Two-tone",
-  // двухтон
+  // two-tone
   "Центр": "Center", "Единицы": "Units", "центральная частота": "center frequency", "Разнос Δf": "Spacing Δf",
   "Тон 2 / тон 1, дБ": "Tone 2 / tone 1, dB", "Фаза тона 2, °": "Tone 2 phase, °",
   "Амплитуда (карточка «Уровень») — пиковая (PEP): при равных тонах каждый тон на 6 дБ ниже.":
     "Amplitude (Level card) is peak (PEP): with equal tones each tone is 6 dB lower.",
   "Тон 1 · тон 2": "Tone 1 · tone 2", "Уровень тона 1 · 2": "Tone 1 · 2 level", "Пик (PEP)": "Peak (PEP)",
-  // частота, уровень
+  // frequency, level
   "Частота": "Frequency", "Фаза, °": "Phase, °", "Сброс фазы": "Reset phase", "Уровень": "Level",
   "Уровень, dBFS": "Level, dBFS", "Амплитуда, %": "Amplitude, %", "Смещение, %": "Offset, %",
   "Аттен., дБ": "Atten., dB", "Скважн., %": "Duty, %",
@@ -778,7 +778,7 @@ const EN = {
   "PE4302: итого {0} dB от полной шкалы ЦАП": "PE4302: total {0} dB re DAC full scale",
   "PE4302, шаг 0.5 дБ": "PE4302, 0.5 dB step",
   "Включён свип {0} → {1} — <a href=\"#sweep\">вкладка «Свип»</a>": "Sweep {0} → {1} is on — <a href=\"#sweep\">Sweep tab</a>",
-  // модуляция
+  // modulation
   "Выкл": "Off", "синус": "sine", "меандр": "square", "треугольник": "triangle", "пила ↑": "ramp ↑", "пила ↓": "ramp ↓",
   "шум": "noise", "Манипуляция": "Keying", "чередование 0/1": "alternating 0/1", "Частота мод.": "Mod. frequency",
   "Скорость, сим/с": "Rate, sym/s", "Частота изменения": "Sweep rate",
@@ -805,7 +805,7 @@ const EN = {
   " Общий период тонов слишком длинный — нормировка по сумме.": " The common period of the tones is too long — normalized by sum.",
   " Тоны на {0} дБ громче, чем при нормировке по сумме.": " Tones are {0} dB louder than with sum normalization.",
   "ШИМ действует только на меандр.": "PWM applies to the square wave only.",
-  // свип
+  // sweep
   "Линейный": "Linear", "Логарифм.": "Log", "Старт": "Start", "Стоп": "Stop", "Маркер": "Marker",
   "Время прохода": "Sweep time", "Возврат (0 — скачок)": "Return (0 — jump)", "Стоянка на стопе": "Hold at stop",
   "Стоянка на старте": "Hold at start", "Одиночный (по запуску)": "Single (on trigger)", "Пуск": "Run",
@@ -814,7 +814,7 @@ const EN = {
     "The carrier frequency is ignored while sweeping. Changing parameters restarts the sweep.",
   " Мин. время прохода для этого диапазона: {0}.": " Min. sweep time for this range: {0}.",
   " Маркер: 1 от начала прохода до частоты маркера (выход — в M3c).": " Marker: 1 from sweep start to the marker frequency.",
-  // бурст, триггер, sync
+  // burst, trigger, sync
   "N периодов": "N cycles", "Бесконечно": "Infinite", "По уровню входа": "Gated by input",
   "Ручной": "Manual", "Таймер": "Timer", "Внешний": "External",
   "Периодов в пачке": "Cycles per burst", "Запуск": "Trigger", "Стоп пачки": "Stop burst",
@@ -859,7 +859,7 @@ const EN = {
   "Форма Arb": "Arb waveform", "выбрана": "selected", "не выбрана (вкладка «Канал 1»)": "not selected (Channel 1 tab)",
   "стоп": "stopped", "играет": "playing", "ждёт триггер": "waiting for trigger", "готов": "ready", "заполнение…": "filling…",
   " отсч.": " samples", "относительно несущей": "relative to carrier", "буфер Arb пуст — вкладка «Arb/IQ»": "Arb buffer is empty — Arb/IQ tab",
-  // секвенсор
+  // sequencer
   "Секвенсор": "Sequencer", "+ шаг": "+ step", "из файлов": "from files", "Нормировать": "Normalize",
   "шаг секвенсора с маркером": "sequencer step with marker", "По шагам": "Sequence", "по шагам": "sequence",
   "Файл шага": "Step file", "Повт.": "Loops", "Ждать": "Wait", "Далее": "Next",
@@ -870,7 +870,7 @@ const EN = {
   "Шаг — файл из списка выше, сыгранный N раз подряд без пауз; 0 повторов — до триггера (переход после уже прочитанных ~4096 отсчётов). «Ждать» — перед шагом ждать триггер, «Маркер» — sync J6.15 «шаг секвенсора с маркером», «Стоп» — после шага остановиться. Частота отсчётов у всех файлов одна; нормировка — общая (соотношение уровней сохраняется). Длина файла дополняется нулями до кратной 64 отсчётам (I/Q — 32) — для повторов без шва берите кратную.":
     "A step is a file from the list above played N times back to back; 0 loops — until a trigger (the switch comes after the ~4096 samples already fetched). “Wait” — wait for a trigger before the step, “Marker” — sync J6.15 “sequencer step with marker”, “Stop” — stop after the step. All files must have the same sample rate; normalization is common (level ratios are kept). A file is zero-padded to a multiple of 64 samples (I/Q — 32) — use a multiple for seamless loops.",
   "секвенсор, {0} шагов": "sequencer, {0} steps",
-  // превью, настройки
+  // preview, settings
   "Превью": "Preview", "Сбросить": "Clear", "Режимы": "Modes",
   "Уровень одним числом — аттенюатор PE4302 и ЦАП вместе. В карточке «Уровень» вместо амплитуды и аттенюатора будет один ползунок в dBFS":
     "Level as one number — PE4302 attenuator and DAC together. The Level card shows one dBFS slider instead of amplitude and attenuator",
@@ -893,10 +893,10 @@ const EN = {
   "Сервис": "Service", "Фаза такта ЦАП": "DAC clock phase", "Шаг": "Step", "Такт PL": "PL clock",
   "Замерить такт": "Measure clock", "замер…": "measuring…", "ошибка": "error",
   "{0} пс · {1}° · текущее {2}": "{0} ps · {1}° · current {2}",
-  // единицы
+  // units
   " с": " s", " мс": " ms", " мкс": " µs", " дБ": " dB", " ГБ": " GB", " МБ": " MB", " КБ": " KB", " Б": " B",
   "Язык / Language": "Language / Язык",
-  // канал 2
+  // channel 2
   "Канал 2": "Channel 2", "Канал 2 (DAC2)": "Channel 2 (DAC2)", "Свой DDS": "Own DDS", "Фаза CH1": "CH1 phase",
   "Копия CH1": "CH1 copy", "Arb: Q / правый": "Arb: Q / right",
   "Свой генератор: частота, фаза, форма. При равных частотах с CH1 после сброса фазы каналы когерентны.":
@@ -937,7 +937,7 @@ function t(s, ...a) {
   const r = LANG === "en" && EN[s] !== undefined ? EN[s] : s;
   return a.length ? r.replace(/\{(\d)\}/g, (_, i) => a[+i]) : r;
 }
-const tx = t;   // там, где имя t занято локальной переменной
+const tx = t;   // where the name t is taken by a local variable
 function translateDom() {
   document.documentElement.lang = LANG;
   const lb = document.getElementById("lang");
@@ -1000,8 +1000,8 @@ const SWP_KEYS = ["swp_start", "swp_stop", "swp_marker", "swp_time", "swp_return
                   "swp_hold_stop", "swp_hold_start"];
 const BURSTS = [["off", "Выкл"], ["ncyc", "N периодов"], ["inf", "Бесконечно"], ["gated", "По уровню входа"]];
 const TSRCS = [["manual", "Ручной"], ["timer", "Таймер"], ["ext", "Внешний"]];
-let st = null;            // последнее состояние с сервера
-let pending = {};         // несохранённые изменения
+let st = null;            // last state from the server
+let pending = {};         // unsaved changes
 let timer = null;
 
 // ---------- API ----------
@@ -1014,14 +1014,14 @@ async function api(path, body) {
   return j;
 }
 function setErr(msg) { $("err").textContent = msg || ""; }
-// модуляция, свип, бурст: ключи CH1; при выборе «Канал 2» уходят как ch2_*
+// modulation, sweep, burst: CH1 keys; with "Channel 2" selected they are sent as ch2_*
 const FN_KEYS = new Set(["mod", "mod_shape", "key_src", "mod_freq", "am_depth", "am_dsbsc", "fm_dev",
   "pm_dev", "fsk_freq", "psk_phase", "pwm_min", "pwm_max", "sweep", "swp_start", "swp_stop", "swp_marker",
   "swp_time", "swp_return", "swp_hold_stop", "swp_hold_start", "swp_single", "burst", "bst_cycles"]);
 const FN_VIEW = [...FN_KEYS, "swp_running", "swp_freq", "swp_time_min", "bst_running"];
-let fch = 1;   // канал, чьи функции показаны на вкладках модуляции, свипа, бурста
+let fch = 1;   // the channel whose functions are shown on the modulation, sweep, burst tabs
 try { if (localStorage.getItem("awg_fch") === "2") fch = 2; } catch (e) {}
-// состояние глазами вкладок функций: при fch = 2 — параметры канала 2 под именами CH1
+// state as seen by the function tabs: with fch = 2 - channel 2 parameters under CH1 names
 function fview(s) {
   if (fch !== 2 || !s.ch2_avail) return s;
   const v = Object.assign({}, s);
@@ -1120,7 +1120,7 @@ function fmtFreq(f) {
   if (f >= 1e3) return +(f / 1e3).toPrecision(6) + " kHz";
   return +f.toPrecision(6) + " Hz";
 }
-// пара ползунок + число
+// slider + number pair
 function bindPair(key, scale) {
   const r = $(key + "_r"), n = $(key);
   const send = (v) => { if (!isNaN(v)) push({ [key]: v / scale }); };
@@ -1204,7 +1204,7 @@ function render(s) {
   draw();
 }
 
-// куда идёт сигнал канала: разъём, аттенюатор, сложение, выход вкл/выкл
+// where the channel signal goes: connector, attenuator, combine, output on/off
 function destText(s, ch) {
   if (!s.ch2_avail) return ch === 1 ? t("разъём <b>DAC1</b> · через PE4302") : "";
   const dac1 = (ch === 1) === (s.route_ch1 === "dac1");
@@ -1401,7 +1401,7 @@ function renderTT(s) {
   ];
   $("ttinfo").innerHTML = rows.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join("");
 }
-// мультитон: строки таблицы создаются один раз, значения — из состояния
+// multitone: table rows are created once, values come from the state
 const MT_UNITS = [["1", "Hz"], ["1e3", "kHz"], ["1e6", "MHz"]];
 function mtEdit(k, key, v) {
   const tones = st.mt_tones.map((x) => ({ ...x }));
@@ -1425,7 +1425,7 @@ function mtRows() {
     const sendF = () => { const v = parseFloat($("mt_f" + k).value) * +$("mt_u" + k).value;
                           if (!isNaN(v)) mtEdit(k, "freq", v); };
     $("mt_f" + k).onchange = sendF;
-    $("mt_u" + k).onchange = sendF;   // число остаётся, меняется частота
+    $("mt_u" + k).onchange = sendF;   // the number stays, the frequency changes
     $("mt_l" + k).onchange = () => { const v = parseFloat($("mt_l" + k).value); if (!isNaN(v)) mtEdit(k, "level", v); };
     $("mt_p" + k).onchange = () => { const v = parseFloat($("mt_p" + k).value); if (!isNaN(v)) mtEdit(k, "phase", v); };
   }
@@ -1464,8 +1464,8 @@ function fmtTime(t) {
   return +(t * 1e6).toPrecision(4) + tx(" мкс");
 }
 
-// ---------- превью ----------
-function sample(w, x, duty) {          // x — фаза в периодах, результат -1..1
+// ---------- preview ----------
+function sample(w, x, duty) {          // x - phase in periods, result -1..1
   const p = x - Math.floor(x);
   switch (w) {
     case "sine": return Math.sin(2 * Math.PI * p);
@@ -1482,7 +1482,7 @@ function draw() {
   const c = $("scope"), g = c.getContext("2d");
   const dpr = window.devicePixelRatio || 1;
   const W = c.clientWidth, H = c.clientHeight;
-  if (!W) return;   // вкладка скрыта
+  if (!W) return;   // tab hidden
   if (c.width !== W * dpr) { c.width = W * dpr; c.height = H * dpr; }
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   const css = getComputedStyle(document.documentElement);
@@ -1508,7 +1508,7 @@ function draw() {
   g.stroke(); g.globalAlpha = 1;
 }
 
-// мультитон: окно — два периода наименьшей разности частот; несущая не помещается — огибающая
+// multitone: window - two periods of the smallest frequency difference; if the carrier does not fit - envelope
 function drawMT(g, W, y) {
   if (!st.mt_tones || !st.mt_levels) return;
   const on = [];
@@ -1542,7 +1542,7 @@ function drawMT(g, W, y) {
   g.globalAlpha *= 0.35; g.fill(); g.globalAlpha /= 0.35; g.stroke();
 }
 
-// двухтон: окно — два периода биений; если несущая не помещается — огибающая
+// two-tone: window - two beat periods; if the carrier does not fit - envelope
 function drawTT(g, W, y) {
   const r = Math.pow(10, st.tt_balance / 20), a1 = 1 / (1 + r), a2 = r / (1 + r);
   const df = st.tt_spacing, f1 = st.tt_f1, f2 = st.tt_f2, p2 = st.tt_phase * Math.PI / 180;
@@ -1567,7 +1567,7 @@ function drawTT(g, W, y) {
   g.globalAlpha *= 0.35; g.fill(); g.globalAlpha /= 0.35; g.stroke();
 }
 
-// ---------- события ----------
+// ---------- events ----------
 $("out").onclick = () => push({ enabled: !st.enabled });
 $("out2").onclick = () => push({ ch2_on: !st.ch2_on });
 for (const b of $("fnch").children)
@@ -1590,7 +1590,7 @@ $("ch2_freq").onchange = () => {
   const v = parseFloat($("ch2_freq").value) * +$("ch2_freq_u").value;
   if (!isNaN(v)) push({ ch2_freq: v });
 };
-$("ch2_freq_u").onchange = () => $("ch2_freq").onchange();  // число остаётся, меняется частота
+$("ch2_freq_u").onchange = () => $("ch2_freq").onchange();  // the number stays, the frequency changes
 bindPair("ch2_phase", 1); bindPair("ch2_level", 1); bindPair("ch2_ampl", 100);
 bindPair("ch2_offset", 100); bindPair("ch2_duty", 100);
 $("ch2_clip").onclick = async () => { try { render(await api("/api/clear_clip", {})); } catch (e) { setErr(e.message); } };
@@ -1598,7 +1598,7 @@ $("freq").onchange = () => {
   const v = parseFloat($("freq").value) * +$("funit").value;
   if (!isNaN(v)) push({ freq: v });
 };
-$("funit").onchange = () => $("freq").onchange();  // число остаётся, меняется частота
+$("funit").onchange = () => $("freq").onchange();  // the number stays, the frequency changes
 for (const k of ["tt_center", "tt_spacing"]) {
   $(k).onchange = () => { const v = parseFloat($(k).value) * +$(k + "_u").value; if (!isNaN(v)) push({ [k]: v }); };
   $(k + "_u").onchange = () => $(k).onchange();
@@ -1699,7 +1699,7 @@ async function arbFiles() {
       for (const f of r.formats) { const o = document.createElement("option"); o.value = f; o.textContent = f; $("a_fmt").appendChild(o); }
       A.fmtsDone = true;
     }
-    if (!A.init && st && st.arb_src) {          // выбрать файл, который сейчас в буфере
+    if (!A.init && st && st.arb_src) {          // select the file that is in the buffer now
       A.init = true;
       const src = st.arb_src, n = base(src.path);
       if (A.files.some(f => f.name === n)) {
@@ -1713,7 +1713,7 @@ async function arbFiles() {
         arbProbe();
       }
     }
-    if (st) A.init = true;              // без состояния — повторим из renderArb
+    if (st) A.init = true;              // no state yet - renderArb will repeat this
     renderFiles();
   } catch (e) { setErr(e.message); }
 }
@@ -1740,7 +1740,7 @@ function renderFiles() {
     t.appendChild(tr);
   }
 }
-// новый файл — параметры по умолчанию (формат и частота — из файла)
+// new file - default parameters (format and rate - from the file)
 function arbSelect(name) {
   A.sel = name;
   for (const id of ["a_fmt", "a_rate", "a_start", "a_count"]) $(id).value = "";
@@ -1821,9 +1821,9 @@ function renderArb(s) {
   arbPreviewCur(s);
   renderSeqStat(s);
 }
-// ---------- секвенсор ----------
-const Q = { steps: null, busy: false };   // шаги: {file, loops, wait, mark, stop, next ("" — след.)}
-function seqFromState(s) {               // шаги из загруженного источника
+// ---------- sequencer ----------
+const Q = { steps: null, busy: false };   // steps: {file, loops, wait, mark, stop, next ("" - following)}
+function seqFromState(s) {               // steps from the loaded source
   const src = s.arb_src;
   if (!src || !src.seq || !src.steps) return [];
   const segs = src.seq.segs;
@@ -1909,7 +1909,7 @@ function prepCanvas(id) {
   g.clearRect(0, 0, W, H);
   return [g, W, H, getComputedStyle(document.documentElement)];
 }
-// огибающая; I/Q — две полосы: I сверху, Q снизу (y2 — функция для полосы Q)
+// envelope; I/Q - two bands: I on top, Q below (y2 - function for the Q band)
 function drawEnv(g, W, y, pv, scale, off, y2) {
   const nb = pv.bins;
   const ch = pv.iq ? [["i_min", "i_max", null, y], ["q_min", "q_max", IQ_COLOR, y2 || y]] : [["i_min", "i_max", null, y]];
@@ -1935,7 +1935,7 @@ function drawArbPv() {
   }
   if (!res || !res.preview || !res.preview.n) return;
   const pv = res.preview, info = res.info || {};
-  { // огибающая
+  { // envelope
     const [g, W, H, css] = e;
     const lanes = pv.iq ? 2 : 1, h = H / lanes;
     const yl = (k) => (v) => h * k + h / 2 - v * (h / 2 - 6);
@@ -1950,7 +1950,7 @@ function drawArbPv() {
     const rate = info.rate;
     g.fillText(rate ? fmtDur(pv.n / rate) : pv.n + t(" отсч."), W - 80, H - 6);
   }
-  if (pv.spec) { // спектр
+  if (pv.spec) { // spectrum
     const [g, W, H, css] = f;
     const sp = pv.spec, n = sp.length, top = 0, bot = -120;
     const y = (d) => 14 + (top - Math.max(bot, Math.min(top, d))) / (top - bot) * (H - 32);
@@ -1980,7 +1980,7 @@ function drawArbScope(g, W, y) {
     g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--muted");
     g.font = "12px system-ui"; g.fillText(t("буфер Arb пуст — вкладка «Arb/IQ»"), 10, 20); return;
   }
-  drawEnv(g, W, y, Object.assign({}, pv, { iq: false }), st.ampl, st.offset);   // I/Q — только I
+  drawEnv(g, W, y, Object.assign({}, pv, { iq: false }), st.ampl, st.offset);   // I/Q - I only
 }
 for (const [id, name] of [["loop", "По кругу"], ["single", "По триггеру"], ["seq", "По шагам"]]) {
   const b = document.createElement("button");
@@ -2037,10 +2037,10 @@ $("a_upl").onclick = async () => {
 };
 window.addEventListener("resize", () => { if (document.body.dataset.tab === "arb") drawArbPv(); });
 
-// ---------- вкладки ----------
+// ---------- tabs ----------
 const TABS = ["signal", "mod", "sweep", "burst", "arb", "ch2", "settings"];
 function showTab(t) {
-  if (t === "service") t = "settings";      // старая ссылка
+  if (t === "service") t = "settings";      // old link
   if (!TABS.includes(t)) t = "signal";
   document.body.dataset.tab = t;
   for (const b of $("tabs").children) b.classList.toggle("sel", b.dataset.tab === t);

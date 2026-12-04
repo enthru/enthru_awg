@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Проверка модуляций по отсчётам tb_mod (файлы mod_<name>.txt).
+"""Checking modulation on the tb_mod samples (files mod_<name>.txt).
 
-  fm, pm — синусоидальная модуляция с β = 2.4048 (ноль J0): несущая
-           должна пропасть (<= -40 дБ от наибольшей составляющей),
-           первые боковые J1(β) = 0.519.
-  am     — глубина 50 %: боковые −12.04 дБн (±0.2 дБ).
-  fsk    — два пика на 5 и 7 МГц примерно равной мощности.
-  psk    — демодуляция по символам: фазы 0/180° (±5°), последовательность
-           бит удовлетворяет рекуррентности PRBS-15.
-  pwm    — скважность по периодам в диапазоне 25..75 % (±1 отсчёт).
-  tt     — двухтон: баланс тонов −6.02 дБ, IMD3 ниже −80 дБн.
-  mt     — мультитон, 8 тонов: отсчёты совпадают с точной моделью
-           Σ A_k·sin(фаза_k) (фазы всех тонов — от одного сброса) до 2 LSB.
-  pwmfull — меандр ±32767, 0 ↔ 100 %: края достигаются точно — целые
-           периоды без импульса и сплошной «1».
+  fm, pm - sinusoidal modulation with beta = 2.4048 (zero of J0): the carrier
+           must vanish (<= -40 dB below the largest component),
+           first sidebands J1(beta) = 0.519.
+  am     - depth 50 %: sidebands -12.04 dBc (+/-0.2 dB).
+  fsk    - two peaks at 5 and 7 MHz of about equal power.
+  psk    - per-symbol demodulation: phases 0/180 deg (+/-5 deg), the bit
+           sequence satisfies the PRBS-15 recurrence.
+  pwm    - duty per period within 25..75 % (+/-1 sample).
+  tt     - two-tone: tone balance -6.02 dB, IMD3 below -80 dBc.
+  mt     - multitone, 8 tones: samples match the exact model
+           sum A_k*sin(phase_k) (phases of all tones from one reset) to within 2 LSB.
+  pwmfull - square +/-32767, 0 <-> 100 %: the extremes are reached exactly - whole
+           periods without a pulse and a solid "1".
 """
 import sys
 
@@ -55,7 +55,7 @@ for n in ("fm", "pm"):
     ref = Y.max()
     car = db(peak(Y, f, fc) / ref)
     j1 = db((peak(Y, f, fc + FM) + peak(Y, f, fc - FM)) / 2 / ref)
-    # при β = 2.4048 наибольшая составляющая — J1 = 0.519
+    # at beta = 2.4048 the largest component is J1 = 0.519
     report(n, car <= -40 and abs(j1) < 0.3,
            "carrier %6.1f dB, J1 %5.2f dB (rel. max)" % (car, j1))
 
@@ -69,7 +69,7 @@ p5, p7, ref = peak(Y, f, 5e6, 40), peak(Y, f, 7e6, 40), Y.max()
 report("fsk", max(p5, p7) == ref and abs(db(p5 / p7)) < 1.0,
        "5 MHz %5.1f dB, 7 MHz %5.1f dB (rel. max)" % (db(p5 / ref), db(p7 / ref)))
 
-# BPSK: символ = 128 отсчётов, несущая fs/16
+# BPSK: symbol = 128 samples, carrier fs/16
 y = load("psk")
 L = 128
 best = None
@@ -93,17 +93,17 @@ report("psk", err < 5 and okrec and 0 < b.sum() < len(b),
        "phase err %.2f°, %d symbols, PRBS-15 recurrence %s"
        % (err, len(b), "ok" if okrec else "broken"))
 
-# PWM: период несущей 128 отсчётов
+# PWM: carrier period 128 samples
 y = load("pwm")
 L = 128
 pos = y > 0
-start = np.argmax(pos[1:] & ~pos[:-1]) + 1   # первый подъём
+start = np.argmax(pos[1:] & ~pos[:-1]) + 1   # first rise
 nper = (len(y) - start) // L
 d = pos[start:start + nper * L].reshape(nper, L).sum(1) / L
 report("pwm", abs(d.min() - 0.25) <= 1.5 / L and abs(d.max() - 0.75) <= 1.5 / L,
        "duty %.3f .. %.3f over %d periods" % (d.min(), d.max(), nper))
 
-# PWM 0..100 %: на краях — целые периоды без импульса и сплошная «1»
+# PWM 0..100 %: at the extremes - whole periods without a pulse and a solid "1"
 y = load("pwmfull")
 pos = y > 0
 start = np.argmax(pos[1:] & ~pos[:-1]) + 1
@@ -113,7 +113,7 @@ report("pwm0..100", (d == 0).sum() >= 25 and (d == 1).sum() >= 25 and ((d == 0) 
        "duty %.3f .. %.3f, periods at 0%%: %d, at 100%%: %d"
        % (d.min(), d.max(), (d == 0).sum(), (d == 1).sum()))
 
-# двухтон 10 / 10.48 МГц, A2/A1 = 1/2: баланс −6.02 дБ, IMD3 — только квантование
+# two-tone 10 / 10.48 MHz, A2/A1 = 1/2: balance -6.02 dB, IMD3 - quantization only
 y = load("tt")
 Y, f = spectrum(y)
 f1, f2 = 10e6, 10e6 + 4 * FM
@@ -124,7 +124,7 @@ report("tt", abs(bal - db(0.5)) < 0.1 and imd < -80 and np.abs(y).max() <= 8192,
        "tone2 %5.2f dB (exp %.2f), IMD3 %6.1f dBc, peak %d"
        % (bal, db(0.5), imd, np.abs(y).max()))
 
-# мультитон: точная модель по FTW/POFF/A из mod_mt_params.txt, сдвиг n0 ищем
+# multitone: exact model from FTW/POFF/A in mod_mt_params.txt, searching for the offset n0
 y = load("mt")
 prm = np.loadtxt("mod_mt_params.txt", dtype=np.int64)
 best = (1e9, -1)

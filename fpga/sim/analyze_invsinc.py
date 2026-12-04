@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Проверка invsinc_fir по файлам tb_invsinc (is_<name>.txt: x y).
+"""Checking invsinc_fir on the tb_invsinc files (is_<name>.txt: x y).
 
-  delta — коэффициенты δ: y[n] = x[n − 16] бит в бит.
-  tones — рабочие коэффициенты (invsinc_coef.mem): y совпадает с целочисленной
-          моделью бит в бит; усиление на частотах тонов = H(f) модели.
-  sq    — меандр ±32767 на fs/2 (усиление фильтра там > 1): выход насыщается
-          до ±32767, не заворачивается, совпадает с моделью.
+  delta - delta coefficients: y[n] = x[n - 16] bit for bit.
+  tones - working coefficients (invsinc_coef.mem): y matches the integer
+          model bit for bit; gain at the tone frequencies = H(f) of the model.
+  sq    - a +/-32767 square at fs/2 (filter gain > 1 there): the output saturates
+          to +/-32767, does not wrap, matches the model.
 """
 import os
 import sys
@@ -15,7 +15,7 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../sw/awg"))
 import invsinc  # noqa: E402
 
-LAT = 15   # центральный отвод: y[n] <- x[n-15] (как пишет tb)
+LAT = 15   # center tap: y[n] <- x[n-15] (as written by the tb)
 fail = False
 
 
@@ -33,7 +33,7 @@ def load(n):
 def model(x, c):
     y = np.zeros(len(x), dtype=np.int64)
     for n in range(24, len(x)):
-        d = [x[n - 7 - i] for i in range(17)]     # d[i] — линия задержки + конвейер
+        d = [x[n - 7 - i] for i in range(17)]     # d[i] - delay line + pipeline
         acc = sum(c[k] * (d[k] + d[16 - k]) for k in range(8)) + c[8] * d[8] + 32768
         y[n] = max(-32767, min(32767, acc >> 16))
     return y
@@ -55,7 +55,7 @@ x, y, _ = load("tones")
 ym = model(x, c)
 sl = slice(64, None)
 d = np.abs(ym[sl] - y[sl]).max()
-# усиление по тонам: проекция на синус/косинус
+# gain per tone: projection onto sine/cosine
 gains = []
 for f in (0.013, 0.211, 0.377, 0.444):
     n = np.arange(len(x))[sl]

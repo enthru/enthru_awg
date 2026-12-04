@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Проверка arb_cic по файлам tb_cic: выход бит в бит с точной моделью
-cicresamp.cic_model (с поиском постоянной задержки конвейера)."""
+"""Checking arb_cic on the tb_cic files: output bit for bit against the exact model
+cicresamp.cic_model (with a search for the constant pipeline delay)."""
 import os
 import sys
 

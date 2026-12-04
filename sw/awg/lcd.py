@@ -1,15 +1,15 @@
-"""Дисплей ILI9341 (240×320, SPI, RGB565) на J7/J8.
+"""ILI9341 display (240x320, SPI, RGB565) on J7/J8.
 
-С битстрима v3.14 выводов нет: J7/J8 отданы второму ЦАП, PS SPI0 и регистр LCD
-остались без ножек; дисплей переезжает на ST7789 (SCL/SDA). Файл — заготовка.
+Since bitstream v3.14 there are no pins: J7/J8 went to the second DAC, PS SPI0 and the LCD register
+have no pins; the display moves to an ST7789 (SCL/SDA). This file is a stub.
 
-SPI — контроллер PS SPI0 (Cadence) через EMIO, из Linux — /dev/spidevN.0
-(оверлей spi0-lcd.dtbo + модуль spidev.ko, см. start.sh).
-DC / RST / подсветка — регистр LCD (0xC4) в PL.
+SPI - the PS SPI0 controller (Cadence) through EMIO, from Linux - /dev/spidevN.0
+(overlay spi0-lcd.dtbo + module spidev.ko, see start.sh).
+DC / RST / backlight - the LCD register (0xC4) in the PL.
 
-Python 3.8, только stdlib.
+Python 3.8, stdlib only.
 
-    sudo python3 lcd.py            # тест: ID, заливки, полосы, время кадра
+    sudo python3 lcd.py            # test: ID, fills, bars, frame time
 """
 import ctypes
 import fcntl
@@ -24,10 +24,10 @@ R_LCD = 0xC4
 LCD_DC, LCD_RST, LCD_BL = 1, 2, 4
 
 SPI_IOC_MESSAGE_1 = 0x40206B00          # _IOW('k', 0, struct spi_ioc_transfer)
-SPEED_HZ = 25_000_000                    # предел SPI0 через EMIO
+SPEED_HZ = 25_000_000                    # SPI0 limit through EMIO
 CHUNK = 65536                            # bufsiz spidev (start.sh: insmod bufsiz=65536)
 
-W, H = 320, 240                          # альбомная ориентация
+W, H = 320, 240                          # landscape orientation
 
 # MADCTL: MY 0x80, MX 0x40, MV 0x20, BGR 0x08
 MADCTL_LANDSCAPE = 0x20 | 0x08
@@ -38,7 +38,7 @@ def rgb565(r, g, b):
 
 
 def find_spidev():
-    """spidev, чей узел DT — lcd@0 (номер шины динамический)."""
+    """spidev whose DT node is lcd@0 (the bus number is dynamic)."""
     for d in sorted(glob.glob("/sys/class/spidev/spidev*")):
         try:
             name = open(d + "/device/of_node/name").read().strip("\0\n")
@@ -55,8 +55,8 @@ class Spi:
         self.speed = speed
 
     def xfer(self, tx, rx_len=0):
-        """Одна передача с CS: tx, затем rx_len байт чтения (полудуплекс
-        в одну транзакцию: читаем, отправляя нули после tx)."""
+        """One transfer with CS: tx, then rx_len bytes read (half duplex
+        in one transaction: we read while sending zeros after tx)."""
         n = len(tx) + rx_len
         txb = ctypes.create_string_buffer(bytes(tx) + bytes(rx_len), n)
         rxb = ctypes.create_string_buffer(n) if rx_len else None
@@ -82,7 +82,7 @@ class Lcd:
     def _ctl(self, mask, on):
         self.ctl = (self.ctl | mask) if on else (self.ctl & ~mask)
         self.regs.write(R_LCD, self.ctl)
-        self.regs.read(R_LCD)            # дождаться записи до начала SPI
+        self.regs.read(R_LCD)            # wait for the write before SPI starts
 
     def backlight(self, on):
         self._ctl(LCD_BL, on)
@@ -95,8 +95,8 @@ class Lcd:
             self.spi.write(bytes(data))
 
     def read(self, c, n):
-        """Чтение регистра: команда и n байт в одной транзакции (DC = 0).
-        Для 24/32-битных чтений ILI9341 первый бит — пустой такт."""
+        """Register read: command and n bytes in one transaction (DC = 0).
+        For 24/32-bit ILI9341 reads the first bit is a dummy clock."""
         self._ctl(LCD_DC, False)
         return self.spi.xfer(bytes([c]), n)
 
@@ -112,7 +112,7 @@ class Lcd:
         time.sleep(0.12)
         self.cmd(0x11)                   # SLPOUT
         time.sleep(0.12)
-        self.cmd(0x3A, [0x55])           # COLMOD: 16 бит
+        self.cmd(0x3A, [0x55])           # COLMOD: 16 bits
         self.cmd(0x36, [MADCTL_LANDSCAPE])
         self.cmd(0x29)                   # DISPON
         self.backlight(True)
@@ -125,7 +125,7 @@ class Lcd:
         self._ctl(LCD_DC, True)
 
     def blit(self, x, y, w, h, data):
-        """data — w*h пикселей RGB565, старший байт первым."""
+        """data - w*h RGB565 pixels, high byte first."""
         self.window(x, y, x + w - 1, y + h - 1)
         self.spi.write(data)
 
@@ -157,7 +157,7 @@ def _test():
             rgb565(255, 0, 255), rgb565(255, 0, 0), rgb565(0, 0, 255), 0x0000]
     for i, c in enumerate(bars):
         lcd.fill(i * W // 8, 0, W // 8, H, c)
-    lcd.fill(0, 0, 40, 20, rgb565(255, 0, 0))   # метка: левый верхний угол
+    lcd.fill(0, 0, 40, 20, rgb565(255, 0, 0))   # marker: top left corner
     print("полосы: белый..чёрный слева направо, красная метка в левом верхнем углу")
 
 

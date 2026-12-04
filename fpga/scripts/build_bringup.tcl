@@ -1,11 +1,11 @@
-# Сборка bring-up битстрима (project mode, нужен BD с PS7).
+# Build of the bring-up bitstream (project mode, needs a BD with PS7).
 #
 #   cd build && vivado -mode batch -source ../fpga/scripts/build_bringup.tcl \
 #                      -tclargs [TEST_MODE] [F_OUT_HZ]
 #
-# Результат: build/bringup_m<MODE>/
-#   awg_bringup.bit      — для JTAG
-#   awg_bringup.bit.bin  — для fpgautil / fpga_manager
+# Result: build/bringup_m<MODE>/
+#   awg_bringup.bit      - for JTAG
+#   awg_bringup.bit.bin  - for fpgautil / fpga_manager
 
 set test_mode [expr {[llength $argv] > 0 ? [lindex $argv 0] : 0}]
 set f_out     [expr {[llength $argv] > 1 ? [lindex $argv 1] : 1.0e6}]

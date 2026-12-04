@@ -1,11 +1,11 @@
-// Такт ЦАП со сдвигом фазы: MMCM с динамическим fine phase shift.
+// DAC clock with a phase shift: MMCM with dynamic fine phase shift.
 //
-// clk (122.88) -> MMCM (VCO 983.04 МГц) -> clk_dac_o (122.88, сдвинутый)
-// Шаг сдвига = 1/56 периода VCO = 18.16 пс, полный оборот = STEPS шагов.
-// target_i задаёт нужное положение 0..STEPS-1, контроллер сам шагает
-// вперёд (по кругу) до совпадения. Положение 0 — сразу после захвата.
+// clk (122.88) -> MMCM (VCO 983.04 MHz) -> clk_dac_o (122.88, shifted)
+// Shift step = 1/56 of the VCO period = 18.16 ps, a full turn = STEPS steps.
+// target_i sets the desired position 0..STEPS-1, the controller steps
+// forward (wrapping) until it matches. Position 0 - right after lock.
 module dac_clk_phase #(
-    parameter int STEPS = 448            // 8 (делитель) * 56
+    parameter int STEPS = 448            // 8 (divider) * 56
 ) (
     input  logic       clk,
     input  logic [8:0] target_i,
@@ -41,7 +41,7 @@ module dac_clk_phase #(
     BUFG u_fb  (.I(clkfb),  .O(clkfb_buf));
     BUFG u_out (.I(clk_ps), .O(clk_dac_o));
 
-    // --- контроллер ---------------------------------------------------------
+    // --- controller ------------------------------------------------------------
     logic [8:0] pos  = '0;
     logic       busy = 1'b0;
     logic [8:0] tgt;

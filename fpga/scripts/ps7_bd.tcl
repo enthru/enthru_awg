@@ -1,13 +1,13 @@
-# Block design "ps": экземпляр PS7 для S9.
+# Block design "ps": PS7 instance for the S9.
 #
-# PS7 обязателен в каждом битстриме: без него сигналы PL->PS (IRQ_F2P,
-# DDRARB и т.д.) не заданы, и после загрузки PL система виснет
-# (проверено на плате 2026-12-02).
-# Настройки PS здесь на PS не влияют: PS настраивает FSBL образа.
+# PS7 is mandatory in every bitstream: without it the PL->PS signals (IRQ_F2P,
+# DDRARB etc.) are undefined, and the system hangs after the PL is loaded
+# (verified on the board 2026-12-02).
+# The PS settings here do not affect the PS: the PS is configured by the image's FSBL.
 #
-# Если перед source задано `set ps7_gp0 1`, наружу выводится AXI4-Lite
-# мастер M_AXI (PS M_AXI_GP0 -> протокол-конвертер), адрес 0x4000_0000,
-# 64 КБ. Такт aclk и сброс aresetn подаются извне (из PL).
+# If `set ps7_gp0 1` is set before source, an AXI4-Lite master M_AXI is exported
+# (PS M_AXI_GP0 -> protocol converter), address 0x4000_0000,
+# 64 KB. Clock aclk and reset aresetn come from outside (from the PL).
 
 if {![info exists ps7_gp0]} { set ps7_gp0 0 }
 
@@ -19,9 +19,9 @@ set_property -dict [list \
     CONFIG.PCW_EN_RST0_PORT  0 \
 ] $ps
 
-# Если задано `set ps7_fclk0 1`, наружу выводится FCLK_CLK0 (такт PL от PS для
-# сборок без VCXO). Частота здесь — только для констрейнта: в железе её ставит
-# start.sh (DDR PLL 1066.67 / 10 = 106.667 МГц).
+# If `set ps7_fclk0 1` is set, FCLK_CLK0 is exported (PL clock from the PS for
+# builds without a VCXO). The frequency here is for the constraint only: in hardware it is set
+# by start.sh (DDR PLL 1066.67 / 10 = 106.667 MHz).
 if {![info exists ps7_fclk0]} { set ps7_fclk0 0 }
 if {$ps7_fclk0} {
     set_property -dict [list \
@@ -63,9 +63,9 @@ if {$ps7_gp0} {
         [get_bd_addr_segs M_AXI/Reg] -force
 }
 
-# Если задано `set ps7_spi0 1`, SPI0 (контроллер Cadence) выводится через
-# EMIO: порты SPI0_SCLK_O, SPI0_MOSI_O, SPI0_MISO_I, SPI0_SS_O (CS0).
-# Такт и включение контроллера делает Linux (оверлей + драйвер spi-cadence).
+# If `set ps7_spi0 1` is set, SPI0 (Cadence controller) is exported through
+# EMIO: ports SPI0_SCLK_O, SPI0_MOSI_O, SPI0_MISO_I, SPI0_SS_O (CS0).
+# The controller clock and enable are handled by Linux (overlay + spi-cadence driver).
 if {![info exists ps7_spi0]} { set ps7_spi0 0 }
 if {$ps7_spi0} {
     set_property -dict [list \
@@ -76,13 +76,13 @@ if {$ps7_spi0} {
         create_bd_port -dir $dir $pin
         connect_bd_net [get_bd_pins ps7/$pin] [get_bd_ports $pin]
     }
-    # входы, которые в режиме мастера не нужны: SS_I = 1 (нет mode fault)
+    # inputs not needed in master mode: SS_I = 1 (no mode fault)
     set one [create_bd_cell -type ip -vlnv xilinx.com:ip:xlconstant one]
     connect_bd_net [get_bd_pins one/dout] [get_bd_pins ps7/SPI0_SS_I]
 }
 
-# Если задано `set ps7_hp0 1`, наружу выводится S_AXI_HP0 (AXI3, 64 бита):
-# PL читает DDR (буфер Arb/IQ). Такт — тот же aclk, окно — вся DDR (1 ГБ).
+# If `set ps7_hp0 1` is set, S_AXI_HP0 (AXI3, 64 bits) is exported:
+# the PL reads DDR (Arb/IQ buffer). Clock - the same aclk, window - all of DDR (1 GB).
 if {![info exists ps7_hp0]} { set ps7_hp0 0 }
 if {$ps7_hp0} {
     set_property -dict [list \

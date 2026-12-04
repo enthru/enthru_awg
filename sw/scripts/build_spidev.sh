@@ -1,12 +1,12 @@
 #!/bin/bash
-# Сборка spidev.ko под ядро платы (6.6.0-xilinx-gd8528968a1b3) на машине сборки.
+# Building spidev.ko for the board's kernel (6.6.0-xilinx-gd8528968a1b3) on the build machine.
 #
-# Ядро платы — Xilinx/linux-xlnx, коммит d8528968a1b3; конфиг берётся с платы
-# (/proc/config.gz). MODVERSIONS включён, поэтому собираем vmlinux целиком
-# (нужен Module.symvers с теми же CRC). Подпись модулей выключена.
+# The board kernel is Xilinx/linux-xlnx, commit d8528968a1b3; the config is taken from the board
+# (/proc/config.gz). MODVERSIONS is on, so we build the whole vmlinux
+# (needs a Module.symvers with the same CRCs). Module signing is off.
 #
-#   sw/scripts/build_spidev.sh [board-host]     # по умолчанию 192.168.100.21
-# Результат: ~/kbuild/linux-xlnx/drivers/spi/spidev.ko -> /opt/enthru_awg/
+#   sw/scripts/build_spidev.sh [board-host]     # default 192.168.100.21
+# Result: ~/kbuild/linux-xlnx/drivers/spi/spidev.ko -> /opt/enthru_awg/
 set -e
 board=${1:-192.168.100.21}
 sha=d8528968a1b313254305cfdc224c39db2d7bf562

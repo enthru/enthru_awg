@@ -1,5 +1,5 @@
-// sweep_gen: запись FTW по тактам для fpga/sim/analyze_sweep.py.
-// Файл swp_<name>.txt: первая строка — параметры, затем по такту в строке
+// sweep_gen: dumping FTW per clock for fpga/sim/analyze_sweep.py.
+// File swp_<name>.txt: the first line - parameters, then one clock per line
 // "ftw running marker sync" (ftw — hex).
 `timescale 1ns/1ps
 module tb_sweep;
@@ -23,7 +23,7 @@ module tb_sweep;
         .ftw_o, .running_o(running), .marker_o(marker), .sync_o(sync)
     );
 
-    // L = log2(f) · 2^42 для лог. режима (точно считает Python; здесь — real)
+    // L = log2(f) * 2^42 for log mode (Python computes it exactly; here - real)
     function automatic logic [47:0] lg(input longint f);
         return 48'(longint'($ln(real'(f)) / $ln(2.0) * 4398046511104.0));
     endfunction
@@ -34,7 +34,7 @@ module tb_sweep;
                        input int he, input int hs, input logic [31:0] mk,
                        input int n, input int trig_at);
         int fd;
-        // выключить: на выходе ftw_i = 0
+        // off: ftw_i = 0 at the output
         @(negedge clk) mode = 0; ftw = 0;
         repeat (20) @(negedge clk);
         fd = $fopen({"swp_", name, ".txt"}, "w");
@@ -51,25 +51,25 @@ module tb_sweep;
         $display("%s written", name);
     endtask
 
-    localparam logic [47:0] F1M  = 48'h0215_5555_5555;   // 1 МГц
-    localparam logic [47:0] F2M  = 48'h042A_AAAA_AAAB;   // 2 МГц
+    localparam logic [47:0] F1M  = 48'h0215_5555_5555;   // 1 MHz
+    localparam logic [47:0] F2M  = 48'h042A_AAAA_AAAB;   // 2 MHz
 
     initial begin
         repeat (20) @(negedge clk);
-        // лин. вверх, скачок назад, hold 50/20
+        // lin. up, jump back, hold 50/20
         run("lin_up", 2'd1, 0, F1M, F2M, {F2M - F1M, 32'd0} / 2000, 64'd0, 50, 20,
             32'((F1M + (F2M - F1M) / 3) >> 16), 5000, -1);
-        // лин. вниз туда-обратно (треугольник), шаг обратно вдвое больше
+        // lin. down and back (triangle), the return step twice as large
         run("lin_tri", 2'd1, 0, F2M, F1M, {F2M - F1M, 32'd0} / 2400, {F2M - F1M, 32'd0} / 1200,
             0, 0, 32'((F1M + F2M) / 2 >> 16), 8000, -1);
-        // одиночный: стоит на START до триггера, один проход, снова START
+        // single: stays at START until the trigger, one sweep, START again
         run("lin_single", 2'd1, 1, F1M, F2M, {F2M - F1M, 32'd0} / 1500, 64'd0, 10, 10,
             32'd0, 3000, 300);
-        // лог.: 1 Гц .. 61 МГц (26 октав) за 60000 тактов (минимум ~53000: шаг < 2^63)
+        // log.: 1 Hz .. 61 MHz (26 octaves) in 60000 clocks (minimum ~53000: step < 2^63)
         run("log_wide", 2'd2, 0, lg(48'd2290649), lg(48'h7FFF_FFFF_FFFF),
             {lg(48'h7FFF_FFFF_FFFF) - lg(48'd2290649), 32'd0} / 60000, 64'd0, 5, 5,
             32'(F1M >> 16), 62000, -1);
-        // лог. вниз 10 МГц -> 9.9 МГц медленно (дробная часть, интерполяция)
+        // log. down 10 MHz -> 9.9 MHz slowly (fractional part, interpolation)
         run("log_fine", 2'd2, 0, lg(48'h14D5_5555_5555), lg(48'h14A0_0000_0000),
             {lg(48'h14D5_5555_5555) - lg(48'h14A0_0000_0000), 32'd0} / 4000, 64'd0, 0, 0,
             32'd0, 4500, -1);

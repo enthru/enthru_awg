@@ -1,19 +1,19 @@
-// Тест ref_unit:
-//   1) ΣΔ: средняя доля единиц = dac/2^24 (несколько кодов);
-//   2) опора ровно 10 МГц: nclk = 3072·gate, фаза стоит (Δ средней < 1 такта);
-//   3) опора +1 ppm... точнее +50 ppm: nclk меньше на 3072·gate·50e-6 (±1),
-//      средняя фаза за окно уходит на −3072·gate·50e-6 тактов;
-//   4) опора пропала — ref_ok = 0, окна не идут.
+// ref_unit test:
+//   1) sigma-delta: average fraction of ones = dac/2^24 (several codes);
+//   2) reference exactly 10 MHz: nclk = 3072*gate, the phase stands still (average delta < 1 clock);
+//   3) reference +1 ppm... rather +50 ppm: nclk smaller by 3072*gate*50e-6 (+/-1),
+//      the average phase per window drifts by -3072*gate*50e-6 clocks;
+//   4) reference lost - ref_ok = 0, no windows.
 `timescale 1ns/1fs
 module tb_ref;
     logic clk = 0, rstn = 0;
-    localparam real TCLK = 1000.0 / 122.88;          // нс
+    localparam real TCLK = 1000.0 / 122.88;          // ns
     always #(TCLK / 2) clk = ~clk;
 
-    real   tref = 100.0;                             // период опоры, нс
+    real   tref = 100.0;                             // reference period, ns
     logic  ref_on = 0, refc = 0;
-    // начальный сдвиг: фронты опоры не совпадают с фронтами такта (при точных
-    // 10 МГц каждый 250-й фронт иначе попадает ровно на фронт такта — гонка)
+    // initial offset: the reference edges do not coincide with the clock edges (at exactly
+    // 10 MHz every 250th edge would otherwise land exactly on a clock edge - a race)
     initial begin
         #13.7;
         forever begin
@@ -23,7 +23,7 @@ module tb_ref;
     end
 
     logic [23:0] dac = 24'h80_0000;
-    logic [15:0] gate = 16'd200;                     // 5 мс — быстрее в симуляции
+    logic [15:0] gate = 16'd200;                     // 5 ms - faster in simulation
     logic        vc, ok;
     logic [31:0] nclk;
     logic signed [31:0] phsum;
@@ -34,7 +34,7 @@ module tb_ref;
 
     int errs = 0;
 
-    // доля единиц ΣΔ за n тактов
+    // fraction of sigma-delta ones over n clocks
     task automatic duty(input logic [23:0] code, input int n);
         int ones = 0;
         real d, want;
@@ -46,7 +46,7 @@ module tb_ref;
         if (d - want > 2.0 / n || want - d > 2.0 / n) errs++;
     endtask
 
-    // ждать k новых окон, вернуть последние nclk/phsum
+    // wait for k new windows, return the last nclk/phsum
     task automatic windows(input int k, output logic [31:0] n, output logic signed [31:0] p);
         logic [15:0] s0;
         for (int i = 0; i < k; i++) begin
@@ -68,7 +68,7 @@ module tb_ref;
         duty(24'hC0_0001, 4096);
         duty(24'hFF_FFFF, 4096);
 
-        // 2) ровно 10 МГц
+        // 2) exactly 10 MHz
         ref_on = 1;  tref = 100.0;
         windows(2, n1, p1);
         windows(1, n1, p1);
@@ -77,7 +77,7 @@ module tb_ref;
         $display("ref0 nclk %0d (exp %0d) phase %.3f -> %.3f ok=%0d", n2, 3072 * gate, m1, m2, ok);
         if (n2 > 3072 * gate + 1 || n2 < 3072 * gate - 1 || (m2 - m1) > 0.2 || (m1 - m2) > 0.2 || !ok) errs++;
 
-        // 3) опора быстрее на 50 ppm: окно короче
+        // 3) reference faster by 50 ppm: shorter window
         tref = 100.0 / (1.0 + 50e-6);
         windows(2, n1, p1);
         windows(1, n2, p2);
@@ -89,7 +89,7 @@ module tb_ref;
             3072.0 * gate / (1.0 + 50e-6) - real'(n2) > 1.5) errs++;
         if ((m2 - m1) - exp_d > 0.3 || exp_d - (m2 - m1) > 0.3) errs++;
 
-        // 4) опора пропала
+        // 4) reference lost
         ref_on = 0;
         repeat (500) @(posedge clk);
         n1 = seq;

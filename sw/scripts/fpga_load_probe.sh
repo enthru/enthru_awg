@@ -1,5 +1,5 @@
 #!/bin/sh
-# Диагностическая загрузка битстрима: лог на SD, авто-reboot если сеть пропала.
+# Diagnostic bitstream load: log on the SD card, auto-reboot if the network is lost.
 FW="$1"; LOG=/var/tmp/awg_load.log; MGR=/sys/class/fpga_manager/fpga0
 { date; echo "load $FW"; ip -br link; } > $LOG; sync
 echo 0 > $MGR/flags

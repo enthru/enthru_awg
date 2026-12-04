@@ -1,9 +1,9 @@
-"""Светодиод D3 платы S9 (два светодиода, PS MIO через 2N7002): MIO38 — зелёный,
-MIO37 — красный. Управление — sysfs GPIO (gpiochip zynq_gpio), PL не нужен.
-MIO39 рядом — пищалка, не трогать.
+"""D3 LED of the S9 board (two LEDs, PS MIO through 2N7002): MIO38 - green,
+MIO37 - red. Controlled through sysfs GPIO (gpiochip zynq_gpio), no PL needed.
+MIO39 next to them is the buzzer, do not touch.
 
-Зелёный — выход включён (CH1 или CH2). Опрос регистров в потоке веб-сервиса:
-ловит и включение из awgctl / SCPI.
+Green - output on (CH1 or CH2). Registers are polled in a web service thread:
+this also catches enabling from awgctl / SCPI.
 """
 import glob
 import os
@@ -27,9 +27,9 @@ def _base():
 
 
 def _mio_out(pins):
-    """FSBL образа оставляет MIO37/38 с TRI_ENABLE (выход выключен, подтяжка
-    вверх). Снять TRI_ENABLE (бит 0 MIO_PIN_n в SLCR;
-    мультиплексор там уже GPIO). Действует до перезагрузки."""
+    """The image's FSBL leaves MIO37/38 with TRI_ENABLE (output off, pulled
+    up). Clear TRI_ENABLE (bit 0 of MIO_PIN_n in the SLCR;
+    the mux there is already GPIO). Lasts until reboot."""
     import mmap
     import struct
     fd = os.open("/dev/mem", os.O_RDWR | os.O_SYNC)
@@ -41,17 +41,17 @@ def _mio_out(pins):
     w[0x008 >> 2] = 0xDF0D                           # SLCR_UNLOCK
     for p in pins:
         v = w[(0x700 + 4 * p) >> 2]
-        if v & 0xFE == 0:                            # только если пин — GPIO
+        if v & 0xFE == 0:                            # only if the pin is a GPIO
             w[(0x700 + 4 * p) >> 2] = v & ~1
-    # SLCR обратно не запирать: ядро отпирает его при загрузке и пишет в него
-    # без проверки (fpga manager: сдвигатели уровней PS<->PL, сбросы PL) —
-    # в запертом SLCR эти записи теряются, и первое чтение регистра вешает PS
+    # do not lock the SLCR again: the kernel unlocks it at boot and writes to it
+    # without checking (fpga manager: PS<->PL level shifters, PL resets) -
+    # in a locked SLCR these writes are lost, and the first register read hangs the PS
     w.release()
     m.close()
 
 
 class Led:
-    """GPIO-выход MIO n (0/1). Недоступен (нет sysfs, нет прав) — молча ничего."""
+    """GPIO output MIO n (0/1). Unavailable (no sysfs, no permission) - silently does nothing."""
 
     def __init__(self, mio):
         self.path, self.val = None, None
@@ -82,14 +82,14 @@ class Led:
 
 
 def run(awg, period=0.2):
-    """Поток: зелёный D3 = выход включён (любой канал); красный — выключен."""
+    """Thread: green D3 = output on (any channel); red - off."""
     green, red = Led(GREEN), Led(RED)
     if green.path is None:
         return None
     red.set(False)
     green.set(False)
     try:
-        _mio_out((GREEN, RED))           # после записи 0: пин включается уже погашенным
+        _mio_out((GREEN, RED))           # after writing 0: the pin is enabled already dark
     except OSError:
         return None
 
@@ -97,7 +97,7 @@ def run(awg, period=0.2):
         while True:
             try:
                 green.set(awg.output_on())
-            except Exception:  # noqa: BLE001 — индикация не должна ронять сервис
+            except Exception:  # noqa: BLE001 - the indication must not bring the service down
                 pass
             time.sleep(period)
     t = threading.Thread(target=loop, daemon=True)

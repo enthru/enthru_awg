@@ -1,34 +1,34 @@
-"""Коэффициенты полифазного интерполятора Arb (arb_resamp в PL).
+"""Coefficients of the Arb polyphase interpolator (arb_resamp in the PL).
 
-Прототип ФНЧ: окно Кайзера × sinc, длина TAPS·P + 1 при частоте P·Fin
-(P фаз на входной отсчёт). Таблица отвода k: запись e = h[k·P + e],
-e = 0..P (последняя запись — нужна для интерполяции между фазами).
-Формат Q2.16, 18 бит. Каждая фаза нормирована на единичное усиление по
-постоянному току.
+Low-pass prototype: Kaiser window x sinc, length TAPS*P + 1 at rate P*Fin
+(P phases per input sample). Table of tap k: entry e = h[k*P + e],
+e = 0..P (the last entry is needed for interpolation between phases).
+Format Q2.16, 18 bits. Every phase is normalized to unity DC
+gain.
 
-Только numpy (работает с numpy 1.17 на плате).
+numpy only (works with numpy 1.17 on the board).
 """
 import numpy as np
 
 TAPS = 32          # = arb_resamp.TAPS
 PH_BITS = 9        # = arb_resamp.PH_BITS
 P = 1 << PH_BITS
-ROW = 1024         # записей на отвод в адресном пространстве (адрес {k, e[9:0]})
+ROW = 1024         # entries per tap in the address space (address {k, e[9:0]})
 FRAC = 16          # Q2.16
 CMAX = (1 << 17) - 1
 
-# полоса пропускания до PASS·Fin, подавление начиная с (1 - PASS)·Fin
+# passband up to PASS*Fin, rejection from (1 - PASS)*Fin
 PASS = 0.40
 BETA = 9.5
 
 
 def prototype(passband=PASS, beta=BETA, taps=TAPS, p=P):
-    """Непрерывный прототип, отсчитанный с шагом 1/p входного отсчёта."""
+    """Continuous prototype sampled with a step of 1/p input sample."""
     n = taps * p
-    t = (np.arange(n + 1) - n / 2) / p              # в входных отсчётах
-    fc = 0.5                                         # середина перехода
+    t = (np.arange(n + 1) - n / 2) / p              # in input samples
+    fc = 0.5                                         # middle of the transition
     h = 2 * fc * np.sinc(2 * fc * t) * np.kaiser(n + 1, beta)
-    # усиление 1 на каждой фазе: Σ_k h[k·p + e] = 1
+    # unity gain at every phase: sum_k h[k*p + e] = 1
     hp = h[:n].reshape(taps, p)
     g = hp.sum(axis=0)
     h[:n] = (hp / g).reshape(-1)
@@ -37,7 +37,7 @@ def prototype(passband=PASS, beta=BETA, taps=TAPS, p=P):
 
 
 def tables(h=None, taps=TAPS, p=P):
-    """Целые коэффициенты: массив [taps][ROW] (int32), записи > p — нули."""
+    """Integer coefficients: array [taps][ROW] (int32), entries > p - zeros."""
     if h is None:
         h = prototype()
     q = np.zeros((taps, ROW), dtype=np.int32)
@@ -48,7 +48,7 @@ def tables(h=None, taps=TAPS, p=P):
 
 
 def response(h, nfft=1 << 20, p=P):
-    """АЧХ прототипа (дБ) на частотах в долях Fin: (f, db)."""
+    """Prototype response (dB) at frequencies in fractions of Fin: (f, db)."""
     H = np.abs(np.fft.rfft(h / p, nfft))
     f = np.arange(len(H)) * p / nfft
     return f, 20 * np.log10(np.maximum(H, 1e-12))

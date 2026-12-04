@@ -1,5 +1,5 @@
-// dds_core с модуляцией: запись отсчётов для fpga/sim/analyze_mod.py.
-// Для каждого случая — файл mod_<name>.txt, по отсчёту в строке.
+// dds_core with modulation: dumping samples for fpga/sim/analyze_mod.py.
+// For each case - a file mod_<name>.txt, one sample per line.
 `timescale 1ns/1ps
 module tb_mod;
 
@@ -49,7 +49,7 @@ module tb_mod;
         mdev = 32'(dev); amc = 16'(c); duty = 32'(longint'(d * 4294967295.0));
         @(negedge clk) phase_rst = 1;
         @(negedge clk) phase_rst = 0;
-        repeat (64) @(negedge clk);   // установка конвейера
+        repeat (64) @(negedge clk);   // pipeline settling
         fd = $fopen({"mod_", name, ".txt"}, "w");
         for (int i = 0; i < n; i++) begin
             @(negedge clk);
@@ -59,32 +59,32 @@ module tb_mod;
         $display("%s written", name);
     endtask
 
-    localparam real BETA = 2.404826;   // первый ноль J0
-    localparam real FM   = FS / 1024;  // 120 кГц
+    localparam real BETA = 2.404826;   // first zero of J0
+    localparam real FM   = FS / 1024;  // 120 kHz
 
     initial begin
-        repeat (100) @(negedge clk);  // заполнить конвейеры (иначе X копится в фазе)
-        // FM: синус, девиация β·fm -> несущая пропадает
+        repeat (100) @(negedge clk);  // fill the pipelines (otherwise X accumulates in the phase)
+        // FM: sine, deviation beta*fm -> the carrier vanishes
         run("fm",  65536, 10e6, 3'd0, 3'd2, 3'd0, FM, longint'(BETA * FM / FS * P2), 0, 0.5);
-        // PM: β рад
+        // PM: beta rad
         run("pm",  65536, 10e6, 3'd0, 3'd3, 3'd0, FM, longint'(BETA / (2 * 3.141592653589793) * P2), 0, 0.5);
-        // AM 50 %: C = 1/1.5, K = 0.5/1.5 -> боковые −12.04 дБн
+        // AM 50 %: C = 1/1.5, K = 0.5/1.5 -> sidebands -12.04 dBc
         run("am",  65536, 10e6, 3'd0, 3'd1, 3'd0, FM, longint'(32767.0 * 0.5 / 1.5),
             int'(32767.0 / 1.5), 0.5);
-        // FSK 5 / 7 МГц, униполярный меандр 120 кГц
+        // FSK 5 / 7 MHz, unipolar square 120 kHz
         run("fsk", 65536, 5e6,  3'd0, 3'd2, 3'd6, FM, longint'(2e6 / FS * P2), 0, 0.5);
-        // BPSK: PRBS-15, 960 кс/с, несущая 7.68 МГц, 180° (DEV = -2^31)
+        // BPSK: PRBS-15, 960 ksym/s, carrier 7.68 MHz, 180 deg (DEV = -2^31)
         run("psk", 128 * 600, FS / 16, 3'd0, 3'd3, 3'd7, FS / 128, -64'sd2147483648, 0, 0.5);
-        // PWM: меандр 960 кГц, скважность 50 ± 25 % (DEV 2^31 = 100 %), синус fs/8192
+        // PWM: square 960 kHz, duty 50 +/- 25 % (DEV 2^31 = 100 %), sine fs/8192
         run("pwm", 8192 * 2, FS / 128, 3'd1, 3'd4, 3'd0, FS / 8192, 64'sd536870912, 0, 0.5);
-        // PWM 0 ↔ 100 % меандром ±32767 (худший случай для краёв):
-        // DEV = ⌈2^30 · 32768/32767⌉ + 1 (запас драйвера)
-        // двухтон 10.0 / 10.48 МГц (разнос 480 кГц), тон 2 на 6 дБ ниже:
-        // A1 = 2/3, A2 = 1/3 -> пик 1.0; IMD3 в цифре — только шум квантования
+        // PWM 0 <-> 100 % with a +/-32767 square (worst case for the extremes):
+        // DEV = ceil(2^30 * 32768/32767) + 1 (driver margin)
+        // two-tone 10.0 / 10.48 MHz (480 kHz spacing), tone 2 6 dB lower:
+        // A1 = 2/3, A2 = 1/3 -> peak 1.0; digital IMD3 - quantization noise only
         mt_ftw[1] = f48(10e6 + FM * 4); mt_amp[0] = 16'sd21845; mt_amp[1] = 16'sd10922;
         run("tt",  65536, 10e6, 3'd6, 3'd0, 3'd0, 0, 0, 0, 0.5);
-        // мультитон: 8 тонов, разные частоты/фазы/уровни (один — отрицательный);
-        // analyze_mod.py сравнивает отсчёты с точной моделью (фазы от сброса)
+        // multitone: 8 tones, different frequencies/phases/levels (one negative);
+        // analyze_mod.py compares the samples with the exact model (phases from reset)
         begin
             real fr [8] = '{1.0e6, 3.3e6, 7.7e6, 10.0e6, 12.5e6, 20.0e6, 33.3e6, 45.0e6};
             int  am [8] = '{6000, 5000, -4000, 4000, 3000, 3500, 2500, 4000};

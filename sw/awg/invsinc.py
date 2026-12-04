@@ -1,23 +1,23 @@
-"""Inv-sinc: коэффициенты КИХ invsinc_fir (17 отводов, симметричный).
+"""Inv-sinc: coefficients of the invsinc_fir FIR (17 taps, symmetric).
 
-ЦАП держит отсчёт весь такт (NRZ), его АЧХ — sinc(f/fs) = sin(πf/fs)/(πf/fs):
-−0.9 дБ на fs/4, −2.4 дБ на 0.4·fs, −3.9 дБ на fs/2. Фильтр H(f) делает
-H·sinc = g = const на 0…fmax, g = sinc(fmax/fs) — так пик усиления фильтра в
-полосе равен 1 (полная шкала не переполняется); выше fmax общая АЧХ держится
-около g. Цена — уровень ниже на 20·log10(g) дБ на всех частотах.
+The DAC holds a sample for the whole clock (NRZ), its response is sinc(f/fs) = sin(pi*f/fs)/(pi*f/fs):
+-0.9 dB at fs/4, -2.4 dB at 0.4*fs, -3.9 dB at fs/2. The filter H(f) makes
+H*sinc = g = const over 0...fmax, g = sinc(fmax/fs) - so the filter gain peak in
+the band is 1 (full scale does not overflow); above fmax the total response stays
+near g. The price is a level lower by 20*log10(g) dB at all frequencies.
 
-  taps(fmax_rel) -> (коэффициенты c[0..8] Q2.16 int, g)
-  c[k] (k < 8) умножает x[n-k] + x[n-16+k], c[8] — центральный x[n-8].
+  taps(fmax_rel) -> (coefficients c[0..8] Q2.16 int, g)
+  c[k] (k < 8) multiplies x[n-k] + x[n-16+k], c[8] - the center x[n-8].
 
-Расчёт — взвешенный МНК с перевзвешиванием (≈ минимакс), только numpy.
+Computed by iteratively reweighted least squares (~ minimax), numpy only.
 """
 import math
 
-NT = 17          # отводов
-NC = 9           # независимых коэффициентов (симметрия)
+NT = 17          # taps
+NC = 9           # independent coefficients (symmetry)
 QS = 1 << 16     # Q2.16
 DELTA = [0] * (NC - 1) + [QS]
-FMAX_MIN, FMAX_MAX = 0.05, 0.45   # доля fs
+FMAX_MIN, FMAX_MAX = 0.05, 0.45   # fraction of fs
 
 
 def sinc(x):
@@ -25,14 +25,14 @@ def sinc(x):
 
 
 def taps(fmax_rel):
-    """fmax_rel — верх полосы коррекции в долях fs."""
+    """fmax_rel - upper edge of the correction band as a fraction of fs."""
     import numpy as np
     fp = min(max(float(fmax_rel), FMAX_MIN), FMAX_MAX)
     M = NC - 1
     g = sinc(fp)
     f = np.concatenate([np.linspace(0, fp, 600), np.linspace(fp, 0.5, 200)[1:]])
     s = np.sinc(f)
-    # в полосе — g/sinc; выше — не больше 1 (держим общую АЧХ ≈ g·sinc/sinc(fp))
+    # in the band - g/sinc; above - at most 1 (keeps the total response ~ g*sinc/sinc(fp))
     t = np.where(f <= fp, g / s, 1.0)
     w0 = np.where(f <= fp, 1.0, 0.05)
     A = np.column_stack([np.ones_like(f)] + [2 * np.cos(2 * np.pi * k * f) for k in range(1, M + 1)])
@@ -42,13 +42,13 @@ def taps(fmax_rel):
         e = np.abs(A @ c - t) * w0
         w = w * (1 + e / max(e.max(), 1e-12))
         w /= w.mean()
-    # c[0] — центр, c[k] — отвод ±k; в PL порядок обратный: c_pl[k] = c[M-k]
+    # c[0] - center, c[k] - tap +/-k; the PL order is reversed: c_pl[k] = c[M-k]
     q = [int(round(c[M - k] * QS)) for k in range(M)] + [int(round(c[0] * QS))]
     return q, g
 
 
 def response(q, f_rel):
-    """АЧХ фильтра с коэффициентами q (Q2.16) на частоте f_rel (доля fs)."""
+    """Response of the filter with coefficients q (Q2.16) at f_rel (fraction of fs)."""
     M = NC - 1
     h = q[M] / QS
     for k in range(M):

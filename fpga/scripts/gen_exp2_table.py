@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Таблица 2^x для exp2 в sweep_gen.sv (логарифмический свип).
+"""2^x table for exp2 in sweep_gen.sv (logarithmic sweep).
 
-1024 строки, i = 0..1023: T(i) = round(2^(i/1024) · 2^35) (1.35, 36 бит),
-D(i) = T(i+1) − T(i) (26 бит). Строка — 62 бита {D, T} в hex.
-Линейная интерполяция между узлами: ошибка ≤ (ln2/1024)²/8 ≈ 6·10⁻⁸.
+1024 rows, i = 0..1023: T(i) = round(2^(i/1024) * 2^35) (1.35, 36 bits),
+D(i) = T(i+1) - T(i) (26 bits). A row is 62 bits {D, T} in hex.
+Linear interpolation between nodes: error <= (ln2/1024)^2/8 ~ 6e-8.
 """
 import os
 

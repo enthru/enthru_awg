@@ -1,23 +1,23 @@
-"""Чтение форм для Arb из открытых форматов (numpy 1.17+).
+"""Reading Arb waveforms from open formats (numpy 1.17+).
 
-Вещественные (на выходе — форма как есть) и комплексные I/Q (перенос на
-несущую DDS). Файл не читается в память целиком: данные — np.memmap,
-преобразование кусками (на плате ~470 МБ ОЗУ, буфер Arb — 512 МБ).
+Real (the waveform is output as is) and complex I/Q (upconverted to the
+DDS carrier). The file is never read into memory whole: data - np.memmap,
+conversion in chunks (the board has ~470 MB RAM, the Arb buffer is 512 MB).
 
-Форматы (тип данных — в обозначениях SigMF: c/r — комплексный/вещественный,
-i/u/f — целое/беззнаковое/float, разрядность, _le/_be):
-  SigMF       .sigmf-meta + .sigmf-data, или архив .sigmf (tar):
-              core:datatype, core:sample_rate, core:frequency (несущая)
-  WAV         PCM 8/16/24/32, float 32/64; 1 канал — вещественный,
-              2 канала — I/Q (левый — I); блок auxi (SDR#, HDSDR) — несущая
+Formats (data type in SigMF notation: c/r - complex/real,
+i/u/f - integer/unsigned/float, bit width, _le/_be):
+  SigMF       .sigmf-meta + .sigmf-data, or a .sigmf archive (tar):
+              core:datatype, core:sample_rate, core:frequency (carrier)
+  WAV         PCM 8/16/24/32, float 32/64; 1 channel - real,
+              2 channels - I/Q (left - I); auxi chunk (SDR#, HDSDR) - carrier
   raw         .cu8 (rtl_sdr), .cs8 (hackrf), .cs16/.sc16, .cf32/.cfile
-              (GNU Radio), .cf64; вещественные .u8 .s8 .s16 .s32 .f32 .f64
-              (частота отсчётов — отдельно, rate=)
-  CSV/TXT     1 столбец — вещественный, 2 — I/Q; строка "# rate=…" или
-              "# sample_rate=…" задаёт частоту отсчётов
-  NPY         .npy: complex — I/Q, вещественный; целые — коды полной шкалы
+              (GNU Radio), .cf64; real .u8 .s8 .s16 .s32 .f32 .f64
+              (sample rate given separately, rate=)
+  CSV/TXT     1 column - real, 2 - I/Q; a line "# rate=..." or
+              "# sample_rate=..." sets the sample rate
+  NPY         .npy: complex - I/Q, real; integers - full-scale codes
 
-Шкала: целые — к ±1 по полной шкале разрядности, float — как есть.
+Scale: integers - to +/-1 by the full scale of the bit width, float - as is.
 """
 import json
 import os
@@ -27,7 +27,7 @@ import tarfile
 
 import numpy as np
 
-# расширение -> тип SigMF
+# extension -> SigMF type
 EXT_TYPES = {
     ".cu8": "cu8", ".cs8": "ci8", ".cs16": "ci16_le", ".sc16": "ci16_le",
     ".ci16": "ci16_le", ".cf32": "cf32_le", ".cfile": "cf32_le", ".fc32": "cf32_le",
@@ -35,7 +35,7 @@ EXT_TYPES = {
     ".u8": "ru8", ".s8": "ri8", ".s16": "ri16_le", ".s32": "ri32_le",
     ".f32": "rf32_le", ".f64": "rf64_le",
 }
-# короткие имена -> тип SigMF
+# short names -> SigMF type
 ALIASES = {"cs8": "ci8", "cs16": "ci16_le", "sc16": "ci16_le", "cfile": "cf32_le",
            "cf32": "cf32_le", "fc32": "cf32_le", "cf64": "cf64_le", "ci16": "ci16_le",
            "u8": "ru8", "s8": "ri8", "s16": "ri16_le", "s32": "ri32_le",
@@ -51,7 +51,7 @@ class ArbFileError(Exception):
 
 
 def parse_type(t):
-    """Тип SigMF -> (iq, kind, bits, byteorder)."""
+    """SigMF type -> (iq, kind, bits, byteorder)."""
     t = ALIASES.get(t.lower(), t.lower())
     m = re.fullmatch(r"([cr])([fiu])(8|16|24|32|64)(_le|_be)?", t)
     if not m:
@@ -63,21 +63,21 @@ def parse_type(t):
 
 
 class Wave:
-    """Форма из файла: memmap + декодер. n — отсчётов (комплексных для I/Q)."""
+    """Waveform from a file: memmap + decoder. n - samples (complex for I/Q)."""
 
     def __init__(self, raw, iq, kind, bits, order, rate=None, center=None,
                  fmt="", path="", channels=None):
         self.iq, self.kind, self.bits, self.order = iq, kind, bits, order
         self.rate, self.center, self.fmt, self.path = rate, center, fmt, path
-        self.ch = channels or (2 if iq else 1)       # слов на отсчёт
-        if bits == 24:                               # 3 байта, little-endian
+        self.ch = channels or (2 if iq else 1)       # words per sample
+        if bits == 24:                               # 3 bytes, little-endian
             self.raw = raw.reshape(-1, 3 * self.ch)
         else:
             self.raw = raw.reshape(-1, self.ch) if self.ch > 1 else raw
         self.n = self.raw.shape[0]
 
     def _dec(self, r):
-        """Кусок raw -> float32 (n, ch) или (n,)."""
+        """A raw chunk -> float32 (n, ch) or (n,)."""
         k, b = self.kind, self.bits
         if b == 24:
             u = r.reshape(r.shape[0], self.ch, 3).astype(np.int32)
@@ -92,7 +92,7 @@ class Wave:
         return r.astype(np.float32) / np.float32(2.0 ** (b - 1))
 
     def chunks(self, start=0, count=None, size=1 << 21):
-        """Отсчёты кусками: complex64 (I/Q) или float32."""
+        """Samples in chunks: complex64 (I/Q) or float32."""
         end = self.n if count is None else min(self.n, start + count)
         for i in range(start, end, size):
             v = self._dec(self.raw[i:min(end, i + size)])
@@ -116,7 +116,7 @@ class Wave:
                 "duration": self.n / self.rate if self.rate else None}
 
 
-# ---- разбор форматов -----------------------------------------------------------
+# ---- format parsing ------------------------------------------------------------
 
 def _mm(path, dtype, offset=0, nbytes=None):
     size = os.path.getsize(path) - offset if nbytes is None else nbytes
@@ -150,7 +150,7 @@ def _sigmf_meta(meta):
 
 
 def _sigmf(path):
-    if path.endswith(".sigmf"):                       # архив tar
+    if path.endswith(".sigmf"):                       # tar archive
         with tarfile.open(path) as tf:
             mems = tf.getmembers()
             mm = [m for m in mems if m.name.endswith(".sigmf-meta")]
@@ -265,8 +265,8 @@ def _npy(path):
 
 
 def open_wave(path, fmt=None, rate=None):
-    """Открыть файл. fmt — тип SigMF/короткое имя (для raw, переопределяет
-    расширение); rate — частота отсчётов, Гц (переопределяет файл)."""
+    """Open a file. fmt - SigMF type/short name (for raw, overrides
+    the extension); rate - sample rate, Hz (overrides the file)."""
     if not os.path.exists(path):
         raise ArbFileError("нет файла %s" % path)
     low = path.lower()
@@ -290,15 +290,15 @@ def open_wave(path, fmt=None, rate=None):
     return w
 
 
-# ---- превью ---------------------------------------------------------------------
+# ---- preview --------------------------------------------------------------------
 
 def preview(w, start=0, count=None, gain=1.0, bins=600, nfft=1024, spec_max=1 << 22,
             full_max=1 << 23, win_len=8192):
-    """Огибающая (min/max по bins интервалам) и спектр (средний по окнам
-    Ханна, первые spec_max отсчётов). I/Q: огибающая I и Q, спектр
-    двусторонний (центр — несущая). Уровни — в дБ полной шкалы.
-    Длиннее full_max — огибающая по окну win_len в начале каждого
-    интервала (файл целиком не читается)."""
+    """Envelope (min/max over bins intervals) and spectrum (averaged over Hann
+    windows, the first spec_max samples). I/Q: envelope of I and Q, two-sided
+    spectrum (center - the carrier). Levels are in dB of full scale.
+    Longer than full_max - the envelope over a win_len window at the start of each
+    interval (the file is not read whole)."""
     end = w.n if count is None else min(w.n, start + count)
     n = max(0, end - start)
     if n == 0:
@@ -324,7 +324,7 @@ def preview(w, start=0, count=None, gain=1.0, bins=600, nfft=1024, spec_max=1 <<
                     hi[j, b] = max(hi[j, b], part.max())
     for c in w.chunks(start, min(n, spec_max) if big else n):
         c = c * np.float32(gain)
-        # огибающая
+        # envelope
         b0 = np.searchsorted(edges, pos, "right") - 1
         b1 = -1 if big else np.searchsorted(edges, pos + c.size - 1, "right") - 1
         for b in range(max(b0, 0), min(b1, nb - 1) + 1):
@@ -333,7 +333,7 @@ def preview(w, start=0, count=None, gain=1.0, bins=600, nfft=1024, spec_max=1 <<
                 for j, part in enumerate((s.real, s.imag) if w.iq else (s,)):
                     lo[j, b] = min(lo[j, b], part.min())
                     hi[j, b] = max(hi[j, b], part.max())
-        # спектр
+        # spectrum
         if pos < spec_max:
             d = np.concatenate([tail, c[: max(0, spec_max - pos)]])
             k = d.size // nfft
@@ -350,7 +350,7 @@ def preview(w, start=0, count=None, gain=1.0, bins=600, nfft=1024, spec_max=1 <<
     if w.iq:
         out.update(q_min=lo[1].tolist(), q_max=hi[1].tolist())
     if navg:
-        p = acc / navg / (win.sum() ** 2) * (1 if w.iq else 4)   # полная шкала синуса = 0 дБ
+        p = acc / navg / (win.sum() ** 2) * (1 if w.iq else 4)   # full-scale sine = 0 dB
         db = 10 * np.log10(np.maximum(p, 1e-20))
         if w.iq:
             db = np.fft.fftshift(db)

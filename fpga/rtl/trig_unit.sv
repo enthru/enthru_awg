@@ -1,28 +1,28 @@
-// Триггер: внешний вход, внутренний таймер, программный запуск; задержка.
+// Trigger: external input, internal timer, software trigger; delay.
 //
-// Событие источника (внешний фронт/спад или период таймера) или программный
-// запуск (работает при любом источнике) взводит задержку; через delay_i
-// тактов — импульс trig_o. Событие во время отсчёта задержки теряется.
+// A source event (external rising/falling edge or a timer period) or a software
+// trigger (works with any source) arms the delay; after delay_i
+// clocks - a trig_o pulse. An event while the delay is counting is lost.
 //
-// gate_o — уровень внешнего входа с учётом полярности (edge_i = 1: активный 0),
-// для бурста по уровню. Вход асинхронный: два триггера синхронизации.
+// gate_o - external input level with polarity applied (edge_i = 1: active low),
+// for level-gated burst. The input is asynchronous: two synchronizer flip-flops.
 module trig_unit (
     input  logic        clk,
-    input  logic [1:0]  src_i,      // 0 программный, 1 таймер, 2 внешний
-    input  logic        edge_i,     // внешний: 0 — фронт / активная 1, 1 — спад / активный 0
-    input  logic [31:0] period_i,   // таймер: период в тактах (< 2 — выкл.)
-    input  logic [31:0] delay_i,    // задержка, тактов
-    input  logic        sw_i,       // импульс: программный запуск
-    input  logic        ext_i,      // вывод, асинхронно
+    input  logic [1:0]  src_i,      // 0 software, 1 timer, 2 external
+    input  logic        edge_i,     // external: 0 - rising edge / active high, 1 - falling edge / active low
+    input  logic [31:0] period_i,   // timer: period in clocks (< 2 - off)
+    input  logic [31:0] delay_i,    // delay, clocks
+    input  logic        sw_i,       // pulse: software trigger
+    input  logic        ext_i,      // pin, asynchronous
     output logic        trig_o,
     output logic        gate_o,
-    output logic        ext_lvl_o,  // уровень вывода (как есть)
-    output logic [15:0] count_o     // число событий trig_o
+    output logic        ext_lvl_o,  // pin level (as is)
+    output logic [15:0] count_o     // number of trig_o events
 );
 
     localparam logic [1:0] S_SW = 2'd0, S_TIMER = 2'd1, S_EXT = 2'd2;
 
-    // синхронизация внешнего входа
+    // external input synchronization
     (* ASYNC_REG = "TRUE" *) logic [1:0] sync = '0;
     logic ext_q = 1'b0;
     always_ff @(posedge clk) begin
@@ -35,7 +35,7 @@ module trig_unit (
     assign ext_lvl_o = sync[1];
     assign gate_o    = act;
 
-    // таймер
+    // timer
     logic [31:0] tcnt = '0;
     logic        tick = 1'b0;
     always_ff @(posedge clk) begin
@@ -54,7 +54,7 @@ module trig_unit (
                 (src_i == S_TIMER && tick) ||
                 (src_i == S_EXT && act && !act_q);
 
-    // задержка
+    // delay
     logic        pend = 1'b0;
     logic [31:0] dcnt = '0;
     always_ff @(posedge clk) begin
